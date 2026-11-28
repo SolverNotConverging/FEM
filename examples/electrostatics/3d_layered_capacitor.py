@@ -10,6 +10,7 @@ solver.add_box(x_range=solver.x_range, y_range=solver.y_range, z_range=(gap/2, g
                material=fem.Material(epsilon=4.), name="dielectric")
 solver.set_potential(geometry="z-", potential=0., name="ground")
 solver.set_potential(geometry="z+", potential=volts, name="drive")
+# A 1.5 mm target subdivides each 2 mm dielectric layer.
 solver.mesh(max_element_size=.0015, boundary_refinement=None, interface_refinement=None)
 result = solver.solve(backend="auto")
 expected = fem.EPSILON_0 * width * height / (gap/2 + gap/8)

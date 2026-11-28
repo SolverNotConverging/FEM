@@ -12,6 +12,8 @@ solver = fem.PeriodicModeSolver3D(frequency=12e9, x_range=(0.0, 22.86 * MM), y_r
 solver.add_geometry(name='left_iris', shape=fem.shapes.Box(bounds=((0.0, 4.0 * MM), (0.0, 10.16 * MM), (3.6 * MM, 4.4 * MM))), material=fem.materials.PEC)
 solver.add_geometry(name='right_iris', shape=fem.shapes.Box(bounds=((18.86 * MM, 22.86 * MM), (0.0, 10.16 * MM), (3.6 * MM, 4.4 * MM))), material=fem.materials.PEC)
 
+# Use smaller tetrahedra near the iris edges where the field varies rapidly.
+solver.mesh("Fine")
 modes = solver.solve(backend="auto",
     direction='all',
     eigensolver='auto',

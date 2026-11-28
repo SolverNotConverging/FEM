@@ -13,6 +13,8 @@ solver = fem.ModeSolver2D(frequency=frequency, x_range=(-2e-06, 2e-06), y_range=
 solver.add_rectangle(x_range=(-1e-07, 1e-07), y_range=(-1.1e-07, 1.1e-07), name='silicon_core', material=silicon)
 solver.add_rectangle(x_range=(-1e-06, 1e-06), y_range=(-2e-07, -1.1e-07), name='slab', material=silica)
 
+# Material-aware sizing already shortens the edges inside the silicon ridge.
+solver.mesh("Normal")
 modes = solver.solve(backend="auto", max_refinements=2, num_modes=4)
 
 for number, mode in enumerate(modes):

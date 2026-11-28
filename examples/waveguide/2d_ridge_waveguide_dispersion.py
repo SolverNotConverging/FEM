@@ -17,6 +17,8 @@ solver.add_rectangle(x_range=(-100e-9, 100e-9), y_range=(-110e-9, 110e-9),
     name="silicon_core", material=silicon)
 solver.add_rectangle(x_range=(-1e-6, 1e-6), y_range=(-200e-9, -110e-9),
     name="slab", material=silica)
+# Material-aware sizing already shortens the edges inside the silicon ridge.
+solver.mesh("Normal")
 cases = solver.sweep(frequencies=frequencies, max_refinements=2, backend="auto", num_modes=4)
 for case, modes in enumerate(cases, start=1):
     modes.save(OUTPUT / f"case_{case:03d}.h5")

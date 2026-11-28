@@ -18,7 +18,13 @@ def report_refinement(owner, step, limit, cells, residual, tolerance, status, fi
                       *, criterion=None):
     if limit:
         dofs = f"  field_dofs={field_dofs}" if field_dofs is not None else ""
-        target = criterion if criterion is not None else f"tolerance={tolerance:g}"
+        goal = getattr(owner, "_goal_check", None)
+        if goal is not None:
+            target = f"goal_rtol={goal.relative_tolerance:g}  goal_atol={goal.absolute_tolerance:g}"
+            if criterion is not None:
+                target += f"  {criterion}"
+        else:
+            target = criterion if criterion is not None else f"tolerance={tolerance:g}"
         tqdm.write(f"{type(owner).__name__}  refinement {step}/{limit}  "
                    f"elements={cells}{dofs}  residual={residual:.4g}  "
                    f"{target}  {status}", file=sys.stderr)

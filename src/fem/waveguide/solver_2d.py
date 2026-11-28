@@ -24,7 +24,7 @@ from typing import Any, Literal
 
 from fem.common.discretization import DEFAULT_QUADRATURE_ORDER
 import numpy as np
-from fem.common._mesh_sizing import refined_size_targets
+from fem.common._mesh_sizing import preset_edge, refined_size_targets
 from fem.adaptivity._budget import check_candidate
 from fem.common._cell_material import CellMaterial
 from numpy.typing import ArrayLike, NDArray
@@ -394,6 +394,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         geometry_tolerance: float | None = None,
         max_element_size: float | None = None,
         resolution: tuple[int, int] | None = None,
+        preset: str | None = None,
         wavelength_elements: int = 4,
         material_aware: bool = True,
         interface_refinement: float | None = 0.7,
@@ -413,6 +414,10 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         impedance walls all participate in boundary sizing.
         """
 
+        if preset is not None:
+            span = min(np.ptp(self.x_span), np.ptp(self.y_span))
+            wavelength = self.wavelength / max(self._background_refractive_index(), 1.)
+            max_element_size = preset_edge(preset, wavelength, 2, element_order, span / 4)
         return self._discretize(
             max_element_size=max_element_size,
             resolution=resolution,
@@ -1114,13 +1119,10 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             )
         return result
 
-    def mesh(self, *, geometry_tolerance: float | None=None, max_element_size: float | None=None, resolution: tuple[int, int] | None=None, wavelength_elements: int=4, material_aware: bool=True, interface_refinement: float | None=0.7, interface_refinement_width: float | None=None, boundary_refinement: float | None=0.5, boundary_refinement_width: float | None=None, element_order: int=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
+    def mesh(self, preset: str | None=None, *, geometry_tolerance: float | None=None, max_element_size: float | None=None, resolution: tuple[int, int] | None=None, wavelength_elements: int | None=None, material_aware: bool=True, interface_refinement: float | None=0.7, interface_refinement_width: float | None=None, boundary_refinement: float | None=0.5, boundary_refinement_width: float | None=None, element_order: int=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
         """Build the initial mesh; solve() may subsequently refine it."""
         settings = {'geometry_tolerance': geometry_tolerance, 'max_element_size': max_element_size, 'resolution': resolution, 'wavelength_elements': wavelength_elements, 'material_aware': material_aware, 'interface_refinement': interface_refinement, 'interface_refinement_width': interface_refinement_width, 'boundary_refinement': boundary_refinement, 'boundary_refinement_width': boundary_refinement_width, 'element_order': element_order, 'quadrature_order': quadrature_order}
-        mesh = self._mesh_impl(**settings)
-        self._mesh_settings = settings
-        self._result = None
-        return mesh
+        return self._initial_mesh(preset, settings)
 
     _physical_axes = ('x', 'y')
 

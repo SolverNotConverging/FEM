@@ -4,7 +4,7 @@ import numpy as np
 from fem.common._mesh_sizing import nodal_size_targets
 from fem.adaptivity._volume import domain_residuals
 from fem.adaptivity.policy import maxwell_residual
-from fem.adaptivity import bulk_mark, run_adaptive, validate_controls
+from fem.adaptivity import run_adaptive, validate_controls
 from .exceptions import ConfigurationError, SolverError
 
 
@@ -12,7 +12,7 @@ def solve_periodic(solver, dimension, args, options, max_refinements, adaptive_t
     validate_controls(max_refinements, adaptive_tolerance, ConfigurationError)
     ready = solver.discretized if dimension == 2 else solver.system is not None
     if not ready:
-        solver.mesh(**getattr(solver, "_mesh_settings", {"wavelength_elements": 4}))
+        solver.mesh(**getattr(solver, "_mesh_settings", {}))
 
     def estimate(result):
         resident = getattr(solver, '_gpu_resident_estimate', None)
@@ -26,7 +26,9 @@ def solve_periodic(solver, dimension, args, options, max_refinements, adaptive_t
             centers = solver.mesh_data.nodes[solver.mesh_data.elements].mean(axis=1)
             pml_cells = solver.geometry.pml_mask(*centers[:, :dimension-1].T)
         caches = {}
-        for mode in result:
+        for weight, mode in zip(solver._refinement_weights(len(result)), result, strict=True):
+            if weight == 0:
+                continue
             system = solver._systems[mode.polarization] if dimension == 2 else solver.system
             magnetic_primary = dimension == 2 and system.polarization == "TM"
 
@@ -60,7 +62,7 @@ def solve_periodic(solver, dimension, args, options, max_refinements, adaptive_t
                 periodic_node_pairs=(np.column_stack((solver.mesh_data.slave_nodes, solver.mesh_data.master_nodes))
                                      if dimension == 2 else solver.mesh_data.periodic_node_pairs),
             )
-            combined = np.maximum(combined, indicator / max(indicator.sum(), np.finfo(float).tiny) * residual**2)
+            combined += weight * (indicator / max(indicator.sum(), np.finfo(float).tiny)) * residual**2
             if residual >= maximum:
                 maximum, worst_components = residual, components
                 if solver.geometry.pmls:
@@ -80,8 +82,8 @@ def solve_periodic(solver, dimension, args, options, max_refinements, adaptive_t
             settings = solver._discretize_options
         if hasattr(indicators, "get"):  # Transfer cell weights only when CAD remeshing is needed.
             indicators = indicators.get()
-        sizes = nodal_size_targets(mesh.nodes, mesh.elements, bulk_mark(indicators),
-                                   mesh.info.requested_maximum_edge, pairs)
+        sizes = nodal_size_targets(mesh.nodes, mesh.elements, solver._mark_cells(indicators, dimension),
+                                   mesh.info.requested_maximum_edge, pairs, refinement_factor=solver._refinement_factor)
         return solver._mesh_impl(**settings, adaptive_sizes=sizes)
 
     return run_adaptive(solver, lambda: solver._solve_once(*args, **options), estimate,

@@ -15,6 +15,8 @@ solver.add_geometry(name="left_iris", material=fem.materials.PEC,
     shape=fem.shapes.Box(bounds=((0., 4e-3), (0., 10.16e-3), (3.6e-3, 4.4e-3))))
 solver.add_geometry(name="right_iris", material=fem.materials.PEC,
     shape=fem.shapes.Box(bounds=((18.86e-3, 22.86e-3), (0., 10.16e-3), (3.6e-3, 4.4e-3))))
+# Use smaller tetrahedra near the iris edges where the field varies rapidly.
+solver.mesh("Fine")
 cases = solver.sweep(frequencies=frequencies, max_refinements=2, backend="auto", direction="all", eigensolver="auto",
     eigensolver_tolerance=1e-8, num_modes=2, neff_guess=0.7)
 for case, modes in enumerate(cases, start=1):

@@ -29,13 +29,13 @@ def narrow_gap(h, solve, anisotropic=False):
     return result, "capacitance_F_per_m", result.conductor_charge("wire"), capacitance
 
 
-def inclusion(h, solve, anisotropic=False):
+def inclusion(h, solve, anisotropic=False, wavelength_elements=None):
     radius, index = .14, 3.
     solver = fem.ScatteringSolver2D(frequency=fem.C_0, x_range=(-1., 1.), y_range=(-1., 1.),
                                     pml_layers=6, polarization="TM")
     solver.add_geometry(shape=fem.shapes.Circle(center=(0., 0.), radius=radius),
                         material=fem.Material(epsilon=index**2))
-    solver.mesh(max_element_size=h)
+    solver.mesh(max_element_size=h, wavelength_elements=wavelength_elements)
     solver.configure_adaptivity(anisotropic=anisotropic)
     result = solver.solve(**solve)
     angles = np.linspace(0., np.pi, 19)

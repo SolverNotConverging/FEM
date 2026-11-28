@@ -21,7 +21,7 @@ def test_vacuum_monitor_placement_and_reconfiguration(solver_type):
     # The implicit absorber uses the same automatic thickness as add_pml().
     solver.add_nf2ff("auto")
     mesh = solver.mesh()
-    assert mesh.info["size"] == pytest.approx(solver.wavelength / 4)
+    assert mesh.info["size"] == pytest.approx(solver.wavelength / (8 if dim == 2 else 5))
     np.testing.assert_allclose(np.reshape(mesh.info["nf2ff_bounds"], (-1, 2)), [[.2, 1.7]] * dim)
     with pytest.raises(fem.GeometryError, match="vacuum"):
         solver.add_nf2ff(distance=.4)

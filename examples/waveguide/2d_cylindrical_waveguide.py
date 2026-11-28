@@ -14,6 +14,8 @@ solver.add_geometry(
     material=fem.materials.PEC,
     clip=True,
 )
+# Sample the transverse oscillations of the higher circular-guide modes.
+solver.mesh("Fine")
 modes = solver.solve(
     num_modes=24,
     track_modes=True,

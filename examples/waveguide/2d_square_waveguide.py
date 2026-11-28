@@ -6,6 +6,8 @@ solver = fem.ModeSolver2D(
     x_range=(0., 20e-3),
     y_range=(0., 20e-3),
 )
+# Sample the higher transverse orders among the 24 requested modes.
+solver.mesh("Fine")
 modes = solver.solve(
     num_modes=24,
     track_modes=True,

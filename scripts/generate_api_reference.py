@@ -63,10 +63,19 @@ DESCRIPTIONS = {
     "material_aware": "Use material-dependent initial mesh sizing.",
     "dim": "Electrostatic mesh dimension (1, 2, or 3).",
     "max_elements": "Adaptive mesh element budget.",
-    "marking_fraction": "Fraction of squared error indicators marked for refinement.",
+    "observable": "Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.",
+    "relative_tolerance": "Relative change allowed for each observable component across physical meshes.",
+    "absolute_tolerance": "Additive change allowed in the units of the observable.",
+    "weights": "One nonnegative relative weight per returned mode. Zero excludes a mode from the estimator. None gives equal weights.",
+    "refinement_region": "Optional physical shape restricting cell-center selection for driven refinement.",
+    "marking_strategy": "Cell selection rule: growth, fraction_of_worst_error, fraction_of_elements, or bulk. Defaults to growth, or bulk when only a fraction is supplied.",
+    "marking_fraction": "Fraction in (0, 1] for the selected error or element fraction rule. Defaults to 0.5.",
+    "target_growth": "Desired element-count ratio used to estimate the growth marking budget.",
+    "refinement_factor": "Local edge reduction factor, greater than one. The 1D solver uses bisection.",
+
     "marking_weights": "Positive multipliers for individual squared residual terms during marking. Omitted terms use one. The stopping residual retains unit weights.",
     "Zs": "Surface impedance in ohms; alternatively select a metal preset.",
-    "preset": "Metal name for the good-conductor impedance model.",
+    "preset": "Initial RF mesh resolution, from Extremely coarse through Normal to Extremely fine. Automatic sizing uses Normal.",
     "results": "Nonempty sequence of completed periodic mode sets, in sweep order.",
     "number": "Zero-based mode index.",
     "num_points": "Number of field sampling points; positive integer.",
@@ -193,10 +202,10 @@ def render_references():
                 "component": "Incident, total or scattered field. Choose Et/Hz for 2D TE, Ez/Ht for 2D TM, or E/H in 3D. Full 2D arrows include 'Total E vector' and 'Total H vector'. RCS in either dimension, or Surface current on a 3D conductor.",
                 "material": "Isotropic bulk material, PEC, surface impedance or good conductor.",
                 "refinement_factor": "Divide marked element diameters by this factor to set local target lengths. Must exceed one.",
-                "refinement_backend": "None selects the geometry profile. Explicit auto uses MMG with Gmsh fallback. Select gmsh for isotropic CAD remeshing.",
-                "marking_weights": "None selects the geometry profile. An explicit mapping replaces its weights. Missing terms in a mapping use one.",
+                "refinement_backend": "Auto uses MMG with Gmsh fallback. Select gmsh for isotropic CAD remeshing.",
+                "marking_weights": "Positive multipliers on local squared residual terms. All terms default to one.",
             }
-            returns = {"configure_adaptivity": "None", "mesh": "the physical mesh", "solve": "a ScatteringResult",
+            returns = {"configure_goal_convergence": "None", "configure_adaptivity": "None", "mesh": "the physical mesh", "solve": "a ScatteringResult",
                        "add_geometry": "None", "add_mesh_refinement": "None", "add_pml": "the PML profile", "add_nf2ff": "None", "show": "the displayed figure or plotter",
                        "plot": "a PyVista plotter for 3D or full vector views and a Matplotlib figure for planar fields and scattering width",
                        "vtk_datasets": "a VTK multiblock dataset",
@@ -204,7 +213,7 @@ def render_references():
                        "save": "the HDF5 path", "export_vtk": "the VTM path"}
             if family == "antenna":
                 descriptions.update(
-                    adaptive_tolerance="None uses the default port-matrix convergence test. A number selects a field-residual threshold unless a port-matrix test was explicitly configured.",
+                    adaptive_tolerance="Physical residual tolerance. None uses 0.02 or the explicitly configured port-matrix tolerance.",
                     name="Unique port name.", axis="Waveguide axis (x, y or z).",
                     position="Reference plane coordinate in metres along the guide axis.",
                     u_range="First transverse Cartesian coordinate interval in metres.",
@@ -283,6 +292,8 @@ def render_references():
                 returned = {
                     "__init__": f"a configured ``{solver}``",
                     "configure_adaptivity": "None",
+                    "configure_goal_convergence": "None",
+                    "configure_mode_refinement": "None",
                     "mesh": "the initial mesh stored in ``mesh_data``",
                     "solve": "the physics-specific result stored in ``result``",
                     "show": "the interactive viewer window",
@@ -291,7 +302,8 @@ def render_references():
                     method,
                     "the configured geometry/excitation handle, or None for in-place configuration",
                 )
-                out += entry(name, obj, returned)
+                out += entry(name, obj, returned, {"marking_fraction": "Fraction of squared error indicators marked for refinement."}
+                             if package == "fem.electrostatics" else None)
         out += section("Returned results")
         out += "Result objects are returned by solving or loading. Their constructors are\nimplementation details. Inspect ``mesh_data``, ``metadata``, ``solve_info``, and\n``frequency`` where applicable. Modal sets support iteration, indexing, ``neff``\nand ``beta``; each mode provides sampled fields and residual diagnostics.\n\n"
         for kind, methods in spec["results"].items():

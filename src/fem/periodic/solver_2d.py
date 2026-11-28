@@ -16,7 +16,7 @@ from typing import Any, Literal, TypeAlias
 from fem.common.discretization import DEFAULT_QUADRATURE_ORDER, field_orders
 from skfem import Basis
 import numpy as np
-from fem.common._mesh_sizing import refined_size_targets
+from fem.common._mesh_sizing import preset_edge, refined_size_targets
 from fem.adaptivity._budget import check_candidate
 from fem.common._cell_material import CellMaterial
 from numpy.typing import NDArray
@@ -233,6 +233,7 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
         max_element_size: float | None = None,
         resolution: tuple[int, int] | None = None,
         pml_layers: int = 3,
+        preset: str | None = None,
         wavelength_elements: int = 4,
         element_order: int = 2,
         quadrature_order: int = DEFAULT_QUADRATURE_ORDER,
@@ -251,7 +252,9 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
             maximum = _positive_real(max_element_size, "max_element_size")
         else:
             wavelength = C_0 / self.frequency / max(self._background_index(), 1.0)
-            maximum = min(wavelength / wavelength_count, max(self.x_span[1] - self.x_span[0], self.period) / 4.0)
+            span = max(self.x_span[1] - self.x_span[0], self.period)
+            maximum = (min(wavelength / wavelength_count, span / 4) if preset is None
+                       else preset_edge(preset, wavelength, 2, order, span / 4))
 
         mesh_data = discretize_periodic_2d(
             self.geometry,
@@ -692,13 +695,10 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
             setattr(self, component, np.stack([mode.component(component) for mode in result]))
         return result
 
-    def mesh(self, *, geometry_tolerance: float | None=None, pml_layers: int=3, max_element_size: float | None=None, resolution: tuple[int, int] | None=None, wavelength_elements: int=4, element_order: int=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
+    def mesh(self, preset: str | None=None, *, geometry_tolerance: float | None=None, pml_layers: int=3, max_element_size: float | None=None, resolution: tuple[int, int] | None=None, wavelength_elements: int | None=None, element_order: int=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
         """Build the initial mesh; solve() may subsequently refine it."""
         settings = {'geometry_tolerance': geometry_tolerance, 'pml_layers': pml_layers, 'max_element_size': max_element_size, 'resolution': resolution, 'wavelength_elements': wavelength_elements, 'element_order': element_order, 'quadrature_order': quadrature_order}
-        mesh = self._mesh_impl(**settings)
-        self._mesh_settings = settings
-        self._result = None
-        return mesh
+        return self._initial_mesh(preset, settings)
 
     _physical_axes = ('x', 'z')
 

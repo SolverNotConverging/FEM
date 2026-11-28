@@ -17,6 +17,8 @@ solver.add_rectangle(x_range=(0., 1.27e-3), z_range=(0., 8e-3),
 solver.add_geometry(name="top_pec_perturbation", material=fem.materials.PEC,
                     shape=fem.shapes.Rectangle(bounds=((1.27e-3, 1.32e-3), (1e-3, 2e-3))))
 solver.add_pml(thickness=2.5e-3, direction="x+")
+# Use smaller triangles near the metal perturbation on the high-index slab.
+solver.mesh("Fine")
 cases = solver.sweep(frequencies=frequencies, max_refinements=2, backend="auto", direction="all", eigensolver="auto",
                      max_pml_fraction=None, num_modes=4, neff_guess=0.)
 for case, modes in enumerate(cases, start=1):

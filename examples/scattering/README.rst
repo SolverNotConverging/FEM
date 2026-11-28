@@ -15,9 +15,11 @@ impedance at 3 GHz. It opens a VTK viewer and writes a ParaView collection
 containing complex electric fields on tetrahedra and bistatic RCS in m² on a
 radial surface. Files are under ``outputs/<example>/`` beside each script.
 
-Both examples use a five-layer exterior PML and automatic initial meshing.
-Both examples pass ``max_refinements=2`` to ``solve()``. After the initial solve,
-the solver refines up to twice, stopping early when the residual meets the tolerance.
+The cylinder starts with ``Fine`` to sample the dielectric interior. The sphere starts
+with ``Normal`` and curvature-based sizing on its surface. Both use a five-layer PML.
+The cylinder allows three updates to check successive backscatter widths and
+then compare PML layers at fixed physical resolution. The sphere uses the
+field residual and allows two updates.
 
 See the `solver guide <../../docs/solvers/scattering.rst>`_ for incidence,
 materials, mesh convergence and CUDA selection.

@@ -12,6 +12,8 @@ frequencies = np.linspace(8e9, 12e9, 7)
 neff_sweep = []
 solver = fem.PeriodicModeSolver3D(frequency=frequencies[-1], x_range=20e-3, y_range=10e-3,
     z_range=5e-3, background_material=dielectric)
+# Sample the transverse variation of TE10 in the filled guide.
+solver.mesh("Normal")
 cases = solver.sweep(frequencies=frequencies, max_refinements=2, backend="auto", num_modes=1, neff_guess=1.3,
     eigensolver_tolerance=1e-8)
 for case, modes in enumerate(cases, start=1):

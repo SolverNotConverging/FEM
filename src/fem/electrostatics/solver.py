@@ -403,14 +403,16 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
             record = {"elements": len(result.elements), "relative_indicator": error, "residual": error,
                       "energy": result.energy, "conductor_charges": dict(result.conductor_charges),
                       "marked_elements": 0, "status": "refined", **mesh_quality(result.mesh.mesh)}
+            converged = (error <= adaptive_tolerance if self._goal_check is None
+                         else self._goal_check(result, history, record))
             history.append(record)
-            if error <= adaptive_tolerance:
+            if converged:
                 record["status"] = "tolerance"
                 break
             if step == max_refinements:
                 record["status"] = "refinement_limit"
                 break
-            if stagnating(self, history):
+            if self._goal_check is None and stagnating(self, history):
                 record["status"] = "stagnation"
                 break
             if len(result.elements) >= max_elements:

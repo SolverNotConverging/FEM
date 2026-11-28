@@ -101,6 +101,23 @@ def _context_value(value):
 
 class SolverMixin:
     """Result presentation and finalization shared by public solver classes."""
+    _goal_check = None
+
+    def configure_goal_convergence(self, observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0):
+        """Stop physical refinement when each component of an observable stabilizes across successive meshes."""
+        from fem.adaptivity.goals import GoalConvergence
+        from .validation import finite_real
+        if observable is None:
+            self._goal_check = None
+            return
+        if not callable(observable):
+            raise ConfigurationError("observable must be a function of the solved result.")
+        relative = finite_real(relative_tolerance, "relative_tolerance")
+        absolute = finite_real(absolute_tolerance, "absolute_tolerance")
+        if min(relative, absolute) < 0 or max(relative, absolute) == 0:
+            raise ConfigurationError("Goal tolerances must be nonnegative with at least one positive value.")
+        self._goal_check = GoalConvergence(observable, relative, absolute)
+
     def configure_adaptivity(self, *, minimum_quality=None, max_growth=None,
                              stagnation_window=3, minimum_reduction=0.01, anisotropic=False):
         """Set candidate simplex quality, per-pass growth and residual progress limits."""

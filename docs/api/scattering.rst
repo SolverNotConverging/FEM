@@ -216,7 +216,7 @@ Returns: None.
 
 .. code-block:: python
 
-    ScatteringSolver2D.mesh(*, max_element_size=None, element_order=2, quadrature_order=5)
+    ScatteringSolver2D.mesh(preset: str | None = None, *, max_element_size=None, wavelength_elements=None, element_order=2, quadrature_order=5)
 
 Build a conforming triangular or tetrahedral mesh with a target size in metres.
 
@@ -229,11 +229,21 @@ Build a conforming triangular or tetrahedral mesh with a target size in metres.
      - Required / optional
      - Default
      - Meaning
+   * - ``preset``
+     - ``str | None``
+     - Optional
+     - ``None``
+     - Initial RF mesh resolution, from Extremely coarse through Normal to Extremely fine. Automatic sizing uses Normal.
    * - ``max_element_size``
      - ``array-like or scalar``
      - Optional
      - ``None``
      - Maximum initial element edge length in metres.
+   * - ``wavelength_elements``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Minimum number of initial elements per local wavelength.
    * - ``element_order``
      - ``int``
      - Optional
@@ -252,9 +262,9 @@ Returns: the physical mesh.
 
 .. code-block:: python
 
-    ScatteringSolver2D.configure_adaptivity(*, minimum_quality=None, max_growth=None, stagnation_window=3, minimum_reduction=0.01, anisotropic=False, marking_fraction=None, refinement_factor=None, refinement_backend=None, marking_weights=None)
+    ScatteringSolver2D.configure_adaptivity(*, minimum_quality=None, max_growth=None, stagnation_window=3, minimum_reduction=0.01, anisotropic=False, marking_strategy=None, marking_fraction=None, refinement_factor=None, target_growth=1.7, refinement_backend=None, marking_weights=None, refinement_region=None)
 
-Configure driven mesh marking, local size reduction and candidate acceptance.
+Configure residual-based cell selection and the driven remeshing backend.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -290,26 +300,77 @@ Configure driven mesh marking, local size reduction and candidate acceptance.
      - Optional
      - ``False``
      - Use a directional MMG metric based on local residual-density gradients in nonperiodic 2D and 3D.
+   * - ``marking_strategy``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Cell selection rule: growth, fraction_of_worst_error, fraction_of_elements, or bulk. Defaults to growth, or bulk when only a fraction is supplied.
    * - ``marking_fraction``
      - ``array-like or scalar``
      - Optional
      - ``None``
-     - Fraction of squared error indicators marked for refinement.
+     - Fraction in (0, 1] for the selected error or element fraction rule. Defaults to 0.5.
    * - ``refinement_factor``
      - ``array-like or scalar``
      - Optional
      - ``None``
      - Divide marked element diameters by this factor to set local target lengths. Must exceed one.
+   * - ``target_growth``
+     - ``float``
+     - Optional
+     - ``1.7``
+     - Desired element-count ratio used to estimate the growth marking budget.
    * - ``refinement_backend``
      - ``array-like or scalar``
      - Optional
      - ``None``
-     - None selects the geometry profile. Explicit auto uses MMG with Gmsh fallback. Select gmsh for isotropic CAD remeshing.
+     - Auto uses MMG with Gmsh fallback. Select gmsh for isotropic CAD remeshing.
    * - ``marking_weights``
      - ``array-like or scalar``
      - Optional
      - ``None``
-     - None selects the geometry profile. An explicit mapping replaces its weights. Missing terms in a mapping use one.
+     - Positive multipliers on local squared residual terms. All terms default to one.
+   * - ``refinement_region``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Optional physical shape restricting cell-center selection for driven refinement.
+
+Returns: None.
+
+``ScatteringSolver2D.configure_goal_convergence``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    ScatteringSolver2D.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0)
+
+Stop physical refinement when each component of an observable stabilizes across successive meshes.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 16 20 12 16 36
+
+   * - Argument
+     - Type / units
+     - Required / optional
+     - Default
+     - Meaning
+   * - ``observable``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.
+   * - ``relative_tolerance``
+     - ``float``
+     - Optional
+     - ``0.01``
+     - Relative change allowed for each observable component across physical meshes.
+   * - ``absolute_tolerance``
+     - ``float``
+     - Optional
+     - ``0.0``
+     - Additive change allowed in the units of the observable.
 
 Returns: None.
 
@@ -608,7 +669,7 @@ Returns: None.
 
 .. code-block:: python
 
-    ScatteringSolver3D.mesh(*, max_element_size=None, element_order=2, quadrature_order=5)
+    ScatteringSolver3D.mesh(preset: str | None = None, *, max_element_size=None, wavelength_elements=None, element_order=2, quadrature_order=5)
 
 Build a conforming triangular or tetrahedral mesh with a target size in metres.
 
@@ -621,11 +682,21 @@ Build a conforming triangular or tetrahedral mesh with a target size in metres.
      - Required / optional
      - Default
      - Meaning
+   * - ``preset``
+     - ``str | None``
+     - Optional
+     - ``None``
+     - Initial RF mesh resolution, from Extremely coarse through Normal to Extremely fine. Automatic sizing uses Normal.
    * - ``max_element_size``
      - ``array-like or scalar``
      - Optional
      - ``None``
      - Maximum initial element edge length in metres.
+   * - ``wavelength_elements``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Minimum number of initial elements per local wavelength.
    * - ``element_order``
      - ``int``
      - Optional
@@ -644,9 +715,9 @@ Returns: the physical mesh.
 
 .. code-block:: python
 
-    ScatteringSolver3D.configure_adaptivity(*, minimum_quality=None, max_growth=None, stagnation_window=3, minimum_reduction=0.01, anisotropic=False, marking_fraction=None, refinement_factor=None, refinement_backend=None, marking_weights=None)
+    ScatteringSolver3D.configure_adaptivity(*, minimum_quality=None, max_growth=None, stagnation_window=3, minimum_reduction=0.01, anisotropic=False, marking_strategy=None, marking_fraction=None, refinement_factor=None, target_growth=1.7, refinement_backend=None, marking_weights=None, refinement_region=None)
 
-Configure driven mesh marking, local size reduction and candidate acceptance.
+Configure residual-based cell selection and the driven remeshing backend.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -682,26 +753,77 @@ Configure driven mesh marking, local size reduction and candidate acceptance.
      - Optional
      - ``False``
      - Use a directional MMG metric based on local residual-density gradients in nonperiodic 2D and 3D.
+   * - ``marking_strategy``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Cell selection rule: growth, fraction_of_worst_error, fraction_of_elements, or bulk. Defaults to growth, or bulk when only a fraction is supplied.
    * - ``marking_fraction``
      - ``array-like or scalar``
      - Optional
      - ``None``
-     - Fraction of squared error indicators marked for refinement.
+     - Fraction in (0, 1] for the selected error or element fraction rule. Defaults to 0.5.
    * - ``refinement_factor``
      - ``array-like or scalar``
      - Optional
      - ``None``
      - Divide marked element diameters by this factor to set local target lengths. Must exceed one.
+   * - ``target_growth``
+     - ``float``
+     - Optional
+     - ``1.7``
+     - Desired element-count ratio used to estimate the growth marking budget.
    * - ``refinement_backend``
      - ``array-like or scalar``
      - Optional
      - ``None``
-     - None selects the geometry profile. Explicit auto uses MMG with Gmsh fallback. Select gmsh for isotropic CAD remeshing.
+     - Auto uses MMG with Gmsh fallback. Select gmsh for isotropic CAD remeshing.
    * - ``marking_weights``
      - ``array-like or scalar``
      - Optional
      - ``None``
-     - None selects the geometry profile. An explicit mapping replaces its weights. Missing terms in a mapping use one.
+     - Positive multipliers on local squared residual terms. All terms default to one.
+   * - ``refinement_region``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Optional physical shape restricting cell-center selection for driven refinement.
+
+Returns: None.
+
+``ScatteringSolver3D.configure_goal_convergence``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    ScatteringSolver3D.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0)
+
+Stop physical refinement when each component of an observable stabilizes across successive meshes.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 16 20 12 16 36
+
+   * - Argument
+     - Type / units
+     - Required / optional
+     - Default
+     - Meaning
+   * - ``observable``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.
+   * - ``relative_tolerance``
+     - ``float``
+     - Optional
+     - ``0.01``
+     - Relative change allowed for each observable component across physical meshes.
+   * - ``absolute_tolerance``
+     - ``float``
+     - Optional
+     - ``0.0``
+     - Additive change allowed in the units of the observable.
 
 Returns: None.
 

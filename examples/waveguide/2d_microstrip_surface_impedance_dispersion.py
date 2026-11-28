@@ -18,6 +18,8 @@ solver.add_geometry(name="copper_ground", material=fem.materials.copper,
                     shape=fem.shapes.Rectangle(bounds=((-6e-3, 6e-3), (-35e-6, 0.))))
 solver.add_geometry(name="copper_strip", material=fem.materials.copper,
                     shape=fem.shapes.Rectangle(bounds=((-1.5e-3, 1.5e-3), (1.524e-3, 1.559e-3))))
+# Use smaller triangles around the strip edges to sample the fringing field.
+solver.mesh("Fine")
 cases = solver.sweep(frequencies=frequencies, max_refinements=2, backend="auto", num_modes=1)
 for case, modes in enumerate(cases, start=1):
     modes.save(OUTPUT / f"case_{case:03d}.h5")

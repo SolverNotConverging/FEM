@@ -63,7 +63,7 @@ DOFs, field error, mesh quality and whether each run reached the target.
 
 1. Construct the solver with keyword arguments and physical lengths in metres.
 2. Add geometry, material properties, and boundary or excitation conditions.
-3. Optionally call ``mesh(...)`` to specify an initial mesh size or element order.
+3. Choose an initial mesh with ``mesh("Fine")`` or use the default ``Normal``. See the `nine presets and adaptive marking rules <../adaptivity.rst>`_.
 4. Call ``solve(...)`` to generate the mesh automatically and adapt it. Set ``max_refinements=0`` for a fixed mesh.
 5. Inspect diagnostics, then call ``show()``, ``plot()``, or ``save(path)`` explicitly.
 

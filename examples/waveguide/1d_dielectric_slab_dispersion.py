@@ -14,6 +14,8 @@ neff_sweep = []
 solver = fem.ModeSolver1D(frequency=frequencies[-1], x_range=(-3e-6, 3e-6),
                       background_material=cladding)
 solver.add_layer(x_range=(-250e-9, 250e-9), name="core", material=silicon)
+# Sample the short wavelength in the 500 nm silicon core.
+solver.mesh("Fine")
 cases = solver.sweep(frequencies=frequencies, max_refinements=2, backend="auto", num_modes=4)
 for case, modes in enumerate(cases, start=1):
     modes.save(OUTPUT / f"case_{case:03d}.h5")

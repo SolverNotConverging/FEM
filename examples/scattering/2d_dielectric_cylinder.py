@@ -12,7 +12,12 @@ for polarization in ("TE", "TM"):
                         material=fem.Material(name="dielectric", epsilon=2.25))
     solver.add_pml(thickness="auto")
     solver.add_nf2ff(distance="auto")
-    result = solver.solve(max_refinements=2, backend="auto")
+    # Sample the shorter wavelength inside the cylinder for both polarizations.
+    solver.mesh("Fine")
+    # Track backscatter on successive physical meshes for this polarization.
+    solver.configure_goal_convergence(lambda case: case.radar_cross_section([[-1, 0]]),
+                                      relative_tolerance=0.01)
+    result = solver.solve(max_refinements=3, backend="auto")
     print(f"{polarization} backscatter width = {result.radar_cross_section([[-1, 0]])[0]:.5g} m")
     result.plot().savefig(output / f"{polarization}.png", dpi=150)
     solver.show()

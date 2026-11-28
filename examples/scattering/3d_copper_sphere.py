@@ -11,6 +11,8 @@ solver.add_geometry(shape=fem.shapes.Sphere(center=(0, 0, 0), radius=.015),
                     material=fem.materials.copper)
 solver.add_pml(thickness="auto")
 solver.add_nf2ff(distance="auto")
+# CAD curvature sizing supplies smaller facets on the copper sphere.
+solver.mesh("Normal")
 result = solver.solve(max_refinements=2, backend="auto")
 print(f"Backscatter RCS = {result.radar_cross_section([[-1, 0, 0]])[0]:.5g} m²")
 result.export_vtk(output / "sphere.vtm")

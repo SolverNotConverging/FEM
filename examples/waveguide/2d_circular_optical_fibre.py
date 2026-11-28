@@ -26,6 +26,8 @@ solver.add_geometry(
     shape=fem.shapes.Circle(center=(0.0, 0.0), radius=core_radius),
     material=core,
 )
+# Use the glass wavelength to size the core and surrounding cladding.
+solver.mesh("Normal")
 modes = solver.solve(num_modes=4, max_refinements=2, backend="auto")
 
 v_number = 2 * pi * core_radius / wavelength * sqrt(n_core ** 2 - n_cladding ** 2)

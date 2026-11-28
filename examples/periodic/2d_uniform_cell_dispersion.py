@@ -12,6 +12,8 @@ frequencies = np.linspace(8e9, 12e9, 11)
 neff_sweep = []
 solver = fem.PeriodicModeSolver2D(frequency=frequencies[-1], x_range=20e-3, z_range=5e-3,
     background_material=dielectric, polarization="TM")
+# The TEM field is uniform across this homogeneous cell.
+solver.mesh("Coarse")
 cases = solver.sweep(frequencies=frequencies, max_refinements=2, backend="auto", num_modes=1, neff_guess=1.5)
 for case, modes in enumerate(cases, start=1):
     modes.save(OUTPUT / f"case_{case:03d}.h5")

@@ -14,6 +14,7 @@ from fem.common.constants import C_0, ETA_0
 from fem.common.discretization import DEFAULT_QUADRATURE_ORDER, field_orders
 from fem.adaptivity import run_adaptive
 from fem.adaptivity.driven import AbsorberCheck, driven_residual
+from fem.common._mesh_sizing import mesh_preset
 from fem.common.contracts import bounds
 from fem.common.errors import ConfigurationError, GeometryError, SolverError
 from fem.common.linalg import resolve_backend
@@ -92,9 +93,7 @@ class AntennaSolver3D(RadiationBoxSolver):
         self._regions = []
         self._refinements = []
         self._ports = {}
-        self._s_parameter_check = _SParameterConvergence(.02, 3, 1)
-        self._s_parameter_configured = False
-        self._wavelength_elements = None
+        self._s_parameter_check = None
         self._cad_point_size = None
         self._mesh_frequency = None
         self._size = None
@@ -192,10 +191,10 @@ class AntennaSolver3D(RadiationBoxSolver):
         checks = positive_integer(consecutive_checks, "consecutive_checks")
         self._s_parameter_check = (None if tolerance is None else _SParameterConvergence(
             positive_real(tolerance, "tolerance"), minimum, checks))
-        self._s_parameter_configured = True
 
-    def mesh(self, *, max_element_size=None, wavelength_elements=None, cad_point_size=None, element_order=2,
+    def mesh(self, preset: str | None=None, *, max_element_size=None, wavelength_elements=None, cad_point_size=None, element_order=2,
              quadrature_order=DEFAULT_QUADRATURE_ORDER):
+        preset = mesh_preset(preset, max_element_size=max_element_size, wavelength_elements=wavelength_elements)
         if wavelength_elements is not None:
             if max_element_size is not None:
                 raise ConfigurationError("Choose wavelength_elements or max_element_size.")
@@ -204,35 +203,34 @@ class AntennaSolver3D(RadiationBoxSolver):
             cad_point_size = positive_real(cad_point_size, "cad_point_size")
         if self._adaptive_sizes is not None:
             return self._mesh_at(self._mesh_frequency, max_element_size, element_order, quadrature_order,
-                                 self._wavelength_elements, self._cad_point_size)
+                                 self._wavelength_elements, self._cad_point_size, preset)
         return self._mesh_at(self.frequency, max_element_size, element_order, quadrature_order,
-                             wavelength_elements, cad_point_size)
+                             wavelength_elements, cad_point_size, preset)
 
     def _mesh_at(self, frequency, max_element_size, element_order, quadrature_order,
-                 wavelength_elements, cad_point_size):
+                 wavelength_elements, cad_point_size, preset=None):
         element_order, quadrature_order = field_orders(element_order, quadrature_order, (1, 2))
         if not self._regions:
             raise GeometryError("Add antenna and feed geometry before meshing.")
         self._surface = self._nf2ff_surface()
-        policy, size, point, local = self._driven_mesh_settings(
-            C_0 / frequency, element_order, max_element_size, wavelength_elements, cad_point_size)
-        material_aware = max_element_size is None or (self._adaptive_sizes is not None and self._mesh_auto_materials)
+        size = self._driven_mesh_size(C_0 / frequency, element_order, max_element_size, preset, wavelength_elements)
+        point_size = size if preset and cad_point_size is None else cad_point_size
+        material_aware = max_element_size is None
         physical, snapshot, faces = build_mesh(
             self._physical_ranges(self._pml_profiles),
             self._regions,
             size,
             interior_box=self._surface,
-            refinements=(*self._refinements, *local),
+            refinements=self._refinements,
             adaptive_sizes=self._adaptive_sizes,
             material_aware=material_aware,
-            cad_point_size=point,
+            cad_point_size=point_size,
             port_gaps={p.name: p.gap for p in self._ports.values() if isinstance(p, DiscretePort)},
         )
-        snapshot = replace(snapshot, info={**snapshot.info, "mesh_profile": policy.name,
-                           "cad_point_size": point, "automatic_local_sizes": [h for _, h in local]})
+        snapshot = replace(snapshot, info={**snapshot.info, "mesh_preset": preset, "cad_point_size": point_size})
         self._attach_pml(physical, snapshot, faces, element_order, quadrature_order)
-        self._apply_driven_policy(policy)
         self._mesh_auto_materials = material_aware
+        self._mesh_preset = preset
         self._wavelength_elements, self._mesh_frequency = wavelength_elements, frequency
         self._cad_point_size = cad_point_size
         self._size, self.result = size, None
@@ -243,7 +241,7 @@ class AntennaSolver3D(RadiationBoxSolver):
             raise ConfigurationError("Add at least one waveguide or discrete port.")
         if self._mesh is None or (self._mesh_auto_materials and self._mesh_frequency < max_frequency):
             self._mesh_at(max_frequency, None if self._mesh_auto_materials else self._size,
-                          wavelength_elements=self._wavelength_elements, cad_point_size=self._cad_point_size,
+                          wavelength_elements=self._wavelength_elements, cad_point_size=self._cad_point_size, preset=self._mesh_preset,
                           **self._mesh_orders)
         quadrature = self._mesh_orders["quadrature_order"]
         basis = Basis(
@@ -306,9 +304,6 @@ class AntennaSolver3D(RadiationBoxSolver):
         check = self._s_parameter_check
         if adaptive_tolerance is None:
             adaptive_tolerance = check.tolerance if check is not None else .02
-        elif not self._s_parameter_configured:
-            # An explicit discretization tolerance requests the field-residual criterion.
-            check = None
 
         def solve_once():
             nonlocal prepared

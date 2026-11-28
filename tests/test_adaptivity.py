@@ -258,7 +258,7 @@ def test_anisotropic_background_uses_cross_component_wavelength():
     from fem import Material
     solver = PeriodicModeSolver2D(frequency=c, x_range=.012, z_range=.012, polarization="TE",
                                   background_material=Material(epsilon=(1, 100, 1), mu=(1, 1, 100)))
-    assert solver.mesh().info.requested_maximum_edge == pytest.approx(.0025)
+    assert solver.mesh().info.requested_maximum_edge == pytest.approx(.01 / 8)
 
 
 def test_curvature_tolerance_reduces_area_and_capacitance_error():
@@ -376,7 +376,8 @@ def test_linear_interval_estimator_integrates_odd_primary_field():
     mesh = SimpleNamespace(nodes=np.array([0., 1.]), info=SimpleNamespace(element_order=1), element_tags=None)
     solver = SimpleNamespace(mesh_data=mesh, geometry=SimpleNamespace(
         transformed_material_at=material, pmls=[], outer_boundary="pec"),
-        k0=1., _quadrature_order=2, _boundary_masks=lambda x: (np.zeros(len(x)-1, bool), *np.zeros((2, len(x)), bool)))
+        k0=1., _quadrature_order=2, _refinement_weights=lambda count: (1.,) * count,
+        _boundary_masks=lambda x: (np.zeros(len(x)-1, bool), *np.zeros((2, len(x)), bool)))
     mode = SimpleNamespace(polarization="TE", neff=0., metadata={"nodal_primary": [-1., 1.],
         "midpoint_primary": [0.]}, fields=SimpleNamespace(metadata={"active_elements": [True]}))
     _, residual, components, _ = estimate_1d(solver, [mode])
@@ -488,3 +489,137 @@ def test_mmg_failure_retries_gmsh_with_diagnostic(monkeypatch):
     first, last = result.adaptive_history
     assert first["refinement_backend"] == "gmsh" and "protected vertex" in first["fallback_reason"]
     assert last["elements"] > first["elements"]
+
+@pytest.mark.parametrize("label,density", [
+    ("Extremely fine", 20), ("Extra fine", 16), ("Finer", 12), ("Fine", 10),
+    ("Normal", 8), ("Coarse", 7), ("Coarser", 6), ("Extra coarse", 5), ("Extremely coarse", 4),
+])
+def test_initial_mesh_accepts_menu_labels(label, density):
+    solver = ModeSolver1D(frequency=c, x_range=24.)
+    mesh = solver.mesh(label)
+    assert mesh.info.requested_maximum_edge == pytest.approx(1 / density)
+    assert mesh.info.elements == 24 * density
+    assert solver.mesh(preset=label, element_order=1).info.requested_maximum_edge == pytest.approx(.5 / density)
+
+
+@pytest.mark.parametrize("solver,normal_edge", [
+    (lambda: ModeSolver2D(frequency=c, x_range=.4, y_range=.4), .1),
+    (lambda: PeriodicModeSolver2D(frequency=c, x_range=.5, z_range=.4), .125),
+    (lambda: PeriodicModeSolver3D(frequency=c, x_range=.4, y_range=.3, z_range=.25), .1),
+])
+def test_modal_preset_generates_finer_initial_mesh(solver, normal_edge):
+    model = solver()
+    coarse = model.mesh("Coarse")
+    fine = model.mesh(preset="Fine")
+    assert coarse.info.requested_maximum_edge == pytest.approx(normal_edge * 8/7)
+    assert fine.info.requested_maximum_edge == pytest.approx(normal_edge * .8)
+    assert fine.info.elements > coarse.info.elements
+    for bad in ({"preset": "Super fine"}, {"preset": "Fine", "wavelength_elements": 4},
+                {"preset": "Fine", "max_element_size": 1.}):
+        with pytest.raises(WaveConfigurationError, match="preset"):
+            model.mesh(**bad)
+    assert model.mesh_data is fine
+
+
+@pytest.mark.parametrize("strategy,options,expected", [
+    ("growth", {"target_growth": 1.7}, [2, 0, 1]),
+    ("fraction_of_elements", {"marking_fraction": .2}, [2, 0]),
+    ("fraction_of_worst_error", {"marking_fraction": .6}, [0, 2]),
+    ("bulk", {"marking_fraction": .5}, [2]),
+])
+def test_rf_marking_strategies(strategy, options, expected):
+    solver, _ = modal_case("periodic")
+    solver.configure_adaptivity(marking_strategy=strategy, **options)
+    weights = np.array([49., 9., 100., 4., 3., 3., 2., 1., 1., 0.])
+    np.testing.assert_array_equal(solver._mark_cells(weights, 2), expected)
+
+
+def test_modal_sweep_rebuilds_preset_for_shorter_wavelength():
+    solver = ModeSolver1D(frequency=c, x_range=4.)
+    initial = solver.mesh("Fine")
+    low, high = solver.sweep(frequencies=[c, 2*c], num_modes=1, neff_guess=.9,
+                             max_refinements=0, backend="cpu")
+    assert len(high.mesh_data.elements) == 2 * initial.info.elements
+    np.testing.assert_array_equal(low.mesh_data.coordinates, high.mesh_data.coordinates)
+    assert high.solve_info["adaptive_history"][0]["mesh_preset"] == "fine"
+    assert solver.mesh_data is initial
+
+
+def test_goal_compares_each_component_and_separates_shell_updates():
+    from fem.adaptivity.goals import GoalConvergence
+    from fem.common.errors import SolverError
+
+    check = GoalConvergence(lambda r: r, .01, .001)
+    history = []
+    for values, passed in [([1000., 0.], False), ([1001., .01j], False), ([1000., .0105j], True)]:
+        record = {"status": "refine"}
+        assert check(values, history, record) == passed
+        history.append(record)
+    history[-1]["status"] = "pml_refine"
+    shell = {}
+    assert check(None, history, shell)
+    np.testing.assert_array_equal(shell["goal_values"], history[-1]["goal_values"])
+    with pytest.raises(SolverError, match="shape"):
+        check(1., history[:1], {})
+
+
+def test_electrode_charge_goal_needs_two_meshes_and_survives_archive(tmp_path):
+    from fem import ElectrostaticSolver, load
+    solver = ElectrostaticSolver(dim=1, x_range=1., outer_potential=None)
+    solver.set_potential(geometry="left", potential=0., name="ground")
+    solver.set_potential(geometry="right", potential=1., name="drive")
+    solver.mesh(max_element_size=.1)
+    solver.configure_goal_convergence(lambda r: r.conductor_charge("drive"))
+    first = solver.solve(backend="cpu", max_refinements=0)
+    assert not first.adaptive_converged
+    result = solver.solve(backend="cpu", max_refinements=1)
+    assert result.adaptive_converged
+    result.save(tmp_path / "electrode.h5")
+    initial, refined = load(tmp_path / "electrode.h5").solve_info["adaptive_history"]
+    assert not initial["goal_converged"] and refined["goal_converged"]
+    assert refined["elements"] > initial["elements"]
+    assert refined["goal_values"] == pytest.approx(result.conductor_charge("drive"))
+
+
+def test_modal_weights_select_local_error_and_keep_requested_spectrum():
+    from fem.waveguide.adaptive import estimate_1d
+
+    solver, opts = modal_case("scalar")
+    solver.mesh(max_element_size=.15, element_order=1)
+    modes = solver.solve(**opts, max_refinements=0, backend="cpu")
+    by_mode = []
+    for i in range(3):
+        solver.configure_mode_refinement(np.eye(3)[i])
+        by_mode.append(estimate_1d(solver, modes))
+    solver.configure_mode_refinement([2, 1, 0])
+    combined, maximum, *_ = estimate_1d(solver, modes)
+    np.testing.assert_allclose(combined, by_mode[0][0] + .5 * by_mode[1][0])
+    assert maximum == max(by_mode[0][1], by_mode[1][1])
+    again = solver.solve(**opts, max_refinements=1, adaptive_tolerance=1e-12, backend="cpu")
+    assert len(again) == 3
+    assert again.solve_info["adaptive_history"][0]["mode_refinement_weights"] == (1., .5, 0.)
+    for weights in ([0, 0], [-1, 2], [np.nan]):
+        with pytest.raises(WaveConfigurationError, match="weights"):
+            solver.configure_mode_refinement(weights)
+
+
+def test_driven_refinement_marks_only_physical_cells_in_selected_region(monkeypatch):
+    from fem import ScatteringSolver2D
+    from fem.scattering import meshing
+
+    solver = ScatteringSolver2D(frequency=c, x_range=(-1., 1.), y_range=(-1., 1.))
+    mesh = solver.mesh("Coarse")
+    region = shapes.Rectangle(bounds=((-1., 0.), (-1., 1.)))
+    solver.configure_adaptivity(refinement_region=region, marking_strategy="fraction_of_elements",
+                                marking_fraction=1.)
+    centers = mesh.coordinates[mesh.elements].mean(axis=1)
+    expected = np.flatnonzero(region.contains(*centers.T))
+    actual = []
+    def capture(points, cells, marked, *args, **kwargs):
+        actual.extend(marked)
+        return object()
+    monkeypatch.setattr(meshing, "nodal_size_targets", capture)
+    monkeypatch.setattr(solver, "mesh", lambda **kwargs: None)
+    solver._refine_driven(np.ones(len(centers)))
+    assert 0 < len(expected) < len(centers)
+    np.testing.assert_array_equal(actual, expected)

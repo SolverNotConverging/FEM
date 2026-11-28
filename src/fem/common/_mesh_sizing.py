@@ -2,7 +2,42 @@
 
 import numpy as np
 
+from .errors import ConfigurationError
 from .validation import positive_real
+
+
+# Relative resolution levels, expressed as quadratic elements per wavelength in 2D.
+_PRESET_DENSITY = {
+    "extremely coarse": 4, "extra coarse": 5, "coarser": 6, "coarse": 7,
+    "normal": 8, "fine": 10, "finer": 12, "extra fine": 16, "extremely fine": 20,
+}
+
+
+def mesh_preset(preset, *, max_element_size=None, wavelength_elements=None, resolution=None):
+    manual = any(value is not None for value in (max_element_size, wavelength_elements, resolution))
+    if preset is None:
+        return None if manual else "normal"
+    name = ""
+    if isinstance(preset, str):
+        name = " ".join(preset.lower().replace("_", " ").replace("-", " ").split())
+    if name not in _PRESET_DENSITY:
+        raise ConfigurationError(f"Unknown mesh preset {preset!r}. Choose from {', '.join(_PRESET_DENSITY)}.")
+    if manual:
+        raise ConfigurationError("Choose a mesh preset or explicit global sizing (max_element_size, wavelength_elements, resolution).")
+    return name
+
+
+def preset_density(preset, dimension, order):
+    density = _PRESET_DENSITY[preset] * (2 if order == 1 else 1)
+    return density * 5 / 8 if dimension == 3 else density
+
+
+def preset_edge(preset, wavelength, dimension, order, geometry_target=None):
+    """Apply wavelength resolution and, where supplied, a geometric size limit."""
+    target = wavelength / preset_density(preset, dimension, order)
+    if geometry_target is not None:
+        target = min(target, geometry_target * 8 / _PRESET_DENSITY[preset])
+    return target
 
 
 def curve_size_fields(gmsh, tolerance, scale, maximum, *, surfaces=False):

@@ -6,7 +6,7 @@ from skfem import MeshLine
 
 from fem.adaptivity._volume import domain_residuals, material_from_volume
 from fem.adaptivity.policy import maxwell_residual
-from fem.adaptivity import bulk_mark, mixed_mode_fields, run_adaptive, validate_controls
+from fem.adaptivity import mixed_mode_fields, run_adaptive, validate_controls
 from fem.common._cell_material import CellMaterial
 from fem.common.constants import ETA_0
 from fem.common._mesh_sizing import nodal_size_targets
@@ -41,7 +41,9 @@ def estimate_1d(solver, result):
     maximum = 0.0
     worst_components = {}
     domain_report = {}
-    for mode in result:
+    for weight, mode in zip(solver._refinement_weights(len(result)), result, strict=True):
+        if weight == 0:
+            continue
         u = np.asarray(mode.metadata["nodal_primary"])
         primary = np.asarray(mode.metadata["midpoint_primary"])
         active = np.asarray(mode.fields.metadata["active_elements"], dtype=bool)
@@ -68,7 +70,7 @@ def estimate_1d(solver, result):
         squared += boundary
         scale = float(np.sum(widths * ((abs(stiffness * slope)**2 + abs(b * uq)**2) @ weights) * active))
         normalized = squared / max(scale, np.finfo(float).tiny)
-        combined = np.maximum(combined, normalized)
+        combined += weight * normalized
         relative = float(np.sqrt(normalized.sum()))
         if relative >= maximum:
             maximum = relative
@@ -84,11 +86,11 @@ def estimate_1d(solver, result):
 def solve_1d(solver, args, options, max_refinements, adaptive_tolerance, max_elements, max_dofs):
     validate_controls(max_refinements, adaptive_tolerance, ConfigurationError)
     if not solver.discretized:
-        solver.mesh(**getattr(solver, "_mesh_settings", {"resolution": 24, "wavelength_elements": 4}))
+        solver.mesh(**getattr(solver, "_mesh_settings", {}))
 
     def refine(indicators):
         old = solver.mesh_data
-        marked = np.arange(len(old.nodes) - 1) if indicators is None else bulk_mark(indicators)
+        marked = np.arange(len(old.nodes) - 1) if indicators is None else solver._mark_cells(indicators, 1)
         nodes = np.sort(np.concatenate((old.nodes, (old.nodes[marked] + old.nodes[marked + 1]) / 2)))
         info = replace(old.info, nodes=len(nodes), elements=len(nodes) - 1,
                        minimum_edge=float(np.diff(nodes).min()), maximum_edge=float(np.diff(nodes).max()))
@@ -116,7 +118,7 @@ def solve_1d(solver, args, options, max_refinements, adaptive_tolerance, max_ele
 def solve_2d(solver, args, options, max_refinements, adaptive_tolerance, max_elements, max_dofs):
     validate_controls(max_refinements, adaptive_tolerance, ConfigurationError)
     if not solver.discretized:
-        solver.mesh(**getattr(solver, "_mesh_settings", {"wavelength_elements": 4}))
+        solver.mesh(**getattr(solver, "_mesh_settings", {}))
 
     def estimate(result):
         system = solver.system
@@ -139,13 +141,16 @@ def solve_2d(solver, args, options, max_refinements, adaptive_tolerance, max_ele
                 system.material_at, x / solver.k0, y / solver.k0))
 
         cache = {} if len(result) > 1 else None
+        weights = solver._refinement_weights(len(result))
         for index, mode in enumerate(result):
+            if weights[index] == 0:
+                continue
             full = solver.coefficients[:, index]
             fields = lambda basis, coefficient: mixed_mode_fields(basis, full, mode.neff, coefficient)
             indicator, residual, components = maxwell_residual(
                 system.basis, fields, material, axes=(0, 1), neff=mode.neff,
                 natural=natural, quadrature_order=system.quadrature_order, cache=cache)
-            combined = np.maximum(combined, indicator / max(indicator.sum(), np.finfo(float).tiny) * residual**2)
+            combined += weights[index] * (indicator / max(indicator.sum(), np.finfo(float).tiny)) * residual**2
             if residual >= maximum:
                 maximum, worst_components = residual, components
                 if solver.geometry.pmls:
@@ -157,7 +162,8 @@ def solve_2d(solver, args, options, max_refinements, adaptive_tolerance, max_ele
         if indicators is None:
             return solver.refine(1.5)
         mesh = solver.mesh_data
-        sizes = nodal_size_targets(mesh.nodes, mesh.elements, bulk_mark(indicators), mesh.info.requested_maximum_edge)
+        sizes = nodal_size_targets(mesh.nodes, mesh.elements, solver._mark_cells(indicators, 2),
+                                   mesh.info.requested_maximum_edge, refinement_factor=solver._refinement_factor)
         return solver._discretize(**solver._discretization_settings, adaptive_sizes=sizes)
 
     return run_adaptive(solver, lambda: solver._solve_once(*args, **options), estimate,

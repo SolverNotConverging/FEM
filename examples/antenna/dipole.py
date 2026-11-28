@@ -19,6 +19,8 @@ solver.add_discrete_port(
 
 solver.add_pml(thickness="auto")
 solver.add_nf2ff(distance="auto")
+# The feed already enforces a local size across the 4 mm gap.
+solver.mesh("Normal")
 sweep = solver.sweep(frequencies=fem.C_0 * np.linspace(0.9, 1.1, 5), backend="auto")
 for case in sweep:
     print(f"{case.frequency / 1e6:.1f} MHz   S11={case.s_parameters[0, 0]:.4f}"

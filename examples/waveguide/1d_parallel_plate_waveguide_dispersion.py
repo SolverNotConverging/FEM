@@ -10,6 +10,8 @@ OUTPUT.mkdir(parents=True, exist_ok=True)
 frequencies = np.linspace(200e6, 400e6, 21)
 neff_sweep = []
 solver = fem.ModeSolver1D(frequency=frequencies[-1], x_range=1e0)
+# Start with wavelength-based spacing across the uniform plate gap.
+solver.mesh("Normal")
 cases = solver.sweep(frequencies=frequencies, max_refinements=2, backend="auto", num_modes=3)
 for case, modes in enumerate(cases, start=1):
     modes.save(OUTPUT / f"case_{case:03d}.h5")

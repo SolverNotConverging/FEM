@@ -55,6 +55,7 @@ def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
     """
     limit, tolerance = validate_controls(max_refinements, adaptive_tolerance, error_type)
     limits = resource_limits(max_elements, max_dofs)
+    goal_check = getattr(owner, "_goal_check", None)
 
     def restore(state):
         owner.__dict__.clear()
@@ -116,8 +117,12 @@ def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
             if not np.isfinite(residual):
                 raise error_type("Adaptive discretization residual is non-finite.")
             record = {"refinement": iteration, "elements": len(indicators), "residual": float(residual)}
-            converged = (residual <= tolerance if physical_check is None
-                         else physical_check(result, history, record))
+            if goal_check is None and physical_check is None:
+                converged = residual <= tolerance
+            else:
+                converged = True if goal_check is None else goal_check(result, history, record)
+                if physical_check is not None:
+                    converged = physical_check(result, history, record) and converged
         except Exception:
             if last_usable is not None:
                 restore(last_usable[0])
@@ -125,9 +130,12 @@ def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
         status = "tolerance" if converged else "refinement_limit" if iteration == limit else "refine"
         record["status"] = status
         history.append(record)
-        if hasattr(owner, "_driven_policy"):
-            record.update(mesh_profile=owner._driven_policy.name, marking_weights=dict(owner._marking_weights),
-                          marking_fraction=owner._marking_fraction, refinement_factor=owner._refinement_factor,
+        if hasattr(owner, "_marking_strategy"):
+            record.update(mesh_preset=getattr(owner, "_mesh_preset", None), marking_strategy=owner._marking_strategy,
+                          marking_fraction=owner._marking_fraction, target_growth=owner._target_growth,
+                          refinement_factor=owner._refinement_factor)
+        if hasattr(owner, "_marking_weights"):
+            record.update(marking_weights=dict(owner._marking_weights),
                           requested_refinement_backend=owner._refinement_backend)
         if components:
             history[-1]["residual_components"] = components[0]
@@ -149,11 +157,13 @@ def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
         pml_fractions = [m.pml_fraction for m in modes if getattr(m, "pml_fraction", None) is not None]
         if modes:
             history[-1]["effective_indices"] = np.array([m.neff for m in modes])
+            if getattr(owner, "_mode_weights", None) is not None:
+                record["mode_refinement_weights"] = owner._mode_weights
         if pml_fractions:
             history[-1]["max_mode_pml_fraction"] = max(pml_fractions)
         if info.get("ndofs") is not None:
             history[-1]["ndofs"] = info["ndofs"]
-        if status == "refine" and physical_check is None and stagnating(owner, history):
+        if status == "refine" and goal_check is None and physical_check is None and stagnating(owner, history):
             status = "stagnation"
             history[-1]["status"] = status
             if components and components[0]:

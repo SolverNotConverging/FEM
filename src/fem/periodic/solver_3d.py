@@ -187,8 +187,10 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         self,
         *,
         adaptive_sizes=None,
+        refinement_scale: float = 1.,
         geometry_tolerance: float | None = None,
         max_element_size: float | None = None,
+        preset: str | None = None,
         wavelength_elements: int = 4,
         material_aware: bool = True,
         element_order: int = 2,
@@ -196,8 +198,10 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
     ) -> PeriodicMesh3D:
         element_order, quadrature_order = field_orders(element_order, quadrature_order, (1, 2))
         options = {
+            "refinement_scale": refinement_scale,
             "geometry_tolerance": geometry_tolerance,
             "max_element_size": max_element_size,
+            "preset": preset,
             "wavelength_elements": wavelength_elements,
             "material_aware": material_aware,
             "element_order": element_order,
@@ -208,11 +212,12 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
             adaptive_sizes=adaptive_sizes,
             geometry_tolerance=geometry_tolerance,
             max_element_size=max_element_size,
+            preset=preset,
             wavelength_elements=wavelength_elements,
             material_aware=material_aware,
             element_order=element_order,
             k0=self.k0,
-            _refinement_scale=self._refinement_scale,
+            _refinement_scale=refinement_scale,
         )
         check_candidate(self, mesh_data.mesh, element_order)
         system = self._assemble_mesh(mesh_data, quadrature_order)
@@ -224,6 +229,7 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         self._invalidate_solution()
         self._discretized_revision = self.geometry.revision
         self._discretize_options = options
+        self._refinement_scale = refinement_scale
         return mesh_data
 
     def _reassemble_frequency(self):
@@ -248,13 +254,8 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
             raise NotDiscretizedError("discretize() must be called before refine().")
         self._require_system()
         sizes = refined_size_targets(self.mesh_data, selected, self.mesh_data.periodic_node_pairs)
-        previous_scale = self._refinement_scale
-        self._refinement_scale /= selected
-        try:
-            return self._mesh_impl(**self._discretize_options, adaptive_sizes=sizes)
-        except Exception:
-            self._refinement_scale = previous_scale
-            raise
+        options = dict(self._discretize_options, refinement_scale=self._refinement_scale / selected)
+        return self._mesh_impl(**options, adaptive_sizes=sizes)
 
     def _require_system(self) -> PeriodicFEMSystem3D:
         if self.system is None or self.mesh_data is None:
@@ -639,13 +640,10 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
     def result(self):
         return self._result
 
-    def mesh(self, *, geometry_tolerance: float | None=None, max_element_size: float | None=None, wavelength_elements: int=4, material_aware: bool=True, element_order: int=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
+    def mesh(self, preset: str | None=None, *, geometry_tolerance: float | None=None, max_element_size: float | None=None, wavelength_elements: int | None=None, material_aware: bool=True, element_order: int=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
         """Build the initial mesh; solve() may subsequently refine it."""
         settings = {'geometry_tolerance': geometry_tolerance, 'max_element_size': max_element_size, 'wavelength_elements': wavelength_elements, 'material_aware': material_aware, 'element_order': element_order, 'quadrature_order': quadrature_order}
-        mesh = self._mesh_impl(**settings)
-        self._mesh_settings = settings
-        self._result = None
-        return mesh
+        return self._initial_mesh(preset, settings)
 
     _physical_axes = ('x', 'y', 'z')
 

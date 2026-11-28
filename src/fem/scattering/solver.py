@@ -18,6 +18,7 @@ from fem.common.nf2ff import interface_facets
 from fem.common.radiation_pml import shell_matrix
 from fem.common.tet_hcurl import conductor_current, tetrahedral_element
 from fem.common.validation import positive_real, real_array
+from fem.common._mesh_sizing import mesh_preset
 
 from .meshing import RadiationBoxSolver, build_mesh
 from .results import ScatteringResult
@@ -99,23 +100,28 @@ class _PlaneWaveSolver(RadiationBoxSolver):
         self._regions.append((shape, material))
         self.mesh_data = self.result = self._mesh = None
 
-    def mesh(self, *, max_element_size=None, element_order=2, quadrature_order=DEFAULT_QUADRATURE_ORDER):
+    def mesh(self, preset: str | None=None, *, max_element_size=None, wavelength_elements=None, element_order=2, quadrature_order=DEFAULT_QUADRATURE_ORDER):
         """Build a conforming triangular or tetrahedral mesh with a target size in metres."""
         element_order, quadrature_order = field_orders(
             self._default_element_order if element_order is None else element_order,
             quadrature_order, (1, 2))
-        policy, size, point, local = self._driven_mesh_settings(self.wavelength, element_order, max_element_size)
+        preset = mesh_preset(preset, max_element_size=max_element_size, wavelength_elements=wavelength_elements)
+        if wavelength_elements is not None:
+            if max_element_size is not None:
+                raise ConfigurationError("Choose wavelength_elements or max_element_size.")
+            wavelength_elements = positive_real(wavelength_elements, "wavelength_elements")
+        size = self._driven_mesh_size(self.wavelength, element_order, max_element_size, preset, wavelength_elements)
         self._surface = self._nf2ff_surface()
-        material_aware = max_element_size is None or (self._adaptive_sizes is not None and self._mesh_auto_materials)
+        material_aware = max_element_size is None
         physical, snapshot, faces = build_mesh(
             self._physical_ranges(self._pml_profiles), self._regions, size,
-            interior_box=self._surface, refinements=(*self._refinements, *local), adaptive_sizes=self._adaptive_sizes,
-            material_aware=material_aware, cad_point_size=point)
-        snapshot = replace(snapshot, info={**snapshot.info, "mesh_profile": policy.name,
-                            "automatic_local_sizes": [h for _, h in local]})
+            interior_box=self._surface, refinements=self._refinements, adaptive_sizes=self._adaptive_sizes,
+            material_aware=material_aware, cad_point_size=size if preset else None)
+        snapshot = replace(snapshot, info={**snapshot.info, "mesh_preset": preset})
         self._attach_pml(physical, snapshot, faces, element_order, quadrature_order)
-        self._apply_driven_policy(policy)
         self._mesh_auto_materials = material_aware
+        self._wavelength_elements = wavelength_elements
+        self._mesh_preset = preset
         self._size, self.result = size, None
         return self.mesh_data
 
@@ -132,7 +138,8 @@ class _PlaneWaveSolver(RadiationBoxSolver):
 
     def _solve_once(self, selected):
         if self._mesh is None:
-            self.mesh(max_element_size=None if self._mesh_auto_materials else self._size, **self._mesh_orders)
+            self.mesh(preset=self._mesh_preset, max_element_size=None if self._mesh_auto_materials else self._size,
+                      wavelength_elements=self._wavelength_elements, **self._mesh_orders)
         mesh = self._mesh
         vector = mesh.dim() == 3
         quadrature = self._mesh_orders["quadrature_order"]

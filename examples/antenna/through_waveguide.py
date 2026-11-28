@@ -27,6 +27,8 @@ for name, z, drive in (("input", ends[0], 1.0), ("output", ends[1], 0.0)):
 
 solver.add_pml(thickness="auto")
 solver.add_nf2ff(distance="auto")
+# The uniform fill sets the wavelength target along the straight guide.
+solver.mesh("Normal")
 sweep = solver.sweep(frequencies=np.linspace(7e9, 9e9, 5), backend="auto")
 for case in sweep:
     print(

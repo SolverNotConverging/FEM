@@ -25,6 +25,11 @@ electrode = solver.add_geometry(
 )
 solver.set_potential(geometry=electrode, potential=100.0)
 
+# Start at half the electrode radius and let boundary sizing refine its perimeter.
+solver.mesh(max_element_size=0.0005)
+# Use the electrode charge printed below as the convergence observable.
+solver.configure_goal_convergence(lambda case: case.conductor_charge("electrode"),
+                                  relative_tolerance=0.01)
 result = solver.solve(backend="auto", max_refinements=2)
 print(f"nodes={len(result.coordinates)}, triangles={len(result.elements)}")
 print(f"electrode charge={result.conductor_charge('electrode'):.6e} C/m")

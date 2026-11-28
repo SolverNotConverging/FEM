@@ -9,7 +9,7 @@ from typing import Mapping
 from uuid import uuid4
 
 import numpy as np
-from fem.common._mesh_sizing import append_size_view, curve_size_fields, size_view
+from fem.common._mesh_sizing import append_size_view, curve_size_fields, preset_edge, size_view
 from numpy.typing import NDArray
 from skfem import MeshTet
 
@@ -175,6 +175,7 @@ def discretize_3d(
     geometry_tolerance: float | None = None,
     max_element_size: float | None = None,
     wavelength_elements: int = 8,
+    preset: str | None = None,
     material_aware: bool = True,
     element_order: int = 1,
     k0: float | None = None,
@@ -208,10 +209,9 @@ def discretize_3d(
         material_scales = (
             [_material_scale(geometry.background)] if material_aware else [1.0]
         )
-        maximum = min(
-            maximum,
-            2.0 * np.pi / (float(k0) * max(material_scales) * int(wavelength_elements)),
-        )
+        wavelength = 2.0 * np.pi / (float(k0) * max(material_scales))
+        maximum = (min(maximum, wavelength / wavelength_elements) if preset is None
+                   else preset_edge(preset, wavelength, 3, element_order, reference / 4))
     maximum *= refinement_scale
 
     try:

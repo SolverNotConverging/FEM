@@ -136,12 +136,10 @@ After the physical residual meets tolerance, the solver compares RCS on the
 same physical mesh with successively doubled PML layers. Set ``pml_tolerance``
 to control the relative observable change or pass a custom ``pml_observable``.
 Both types of mesh update count toward ``max_refinements``.
-Automatic meshing targets four elements per local wavelength at order two and
-ten at order one. The dielectric sizing applies inside the target so that
-vacuum and its exterior PML can use the free-space wavelength.
-Quadratic 3D models with a thin dielectric slab use additional local sizing.
-An adjoining conductor selects the printed-conductor settings. See the
-`driven mesh profiles <../adaptivity.rst>`_ for targets and marking weights.
+Use ``mesh("Fine")`` to choose a finer initial target. The default
+``Normal`` uses eight quadratic elements per wavelength in 2D and five in
+3D. Material-based sizing resolves shorter wavelengths inside a target.
+See the `mesh presets and refinement controls <../adaptivity.rst>`_.
 
 For a 3D PEC or impedance target, select **Surface current** to inspect
 the total-field conductor current. The VTK ``surface_current`` block

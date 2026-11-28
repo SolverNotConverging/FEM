@@ -2,12 +2,9 @@
 
 import argparse
 import csv
-from contextlib import nullcontext
 from pathlib import Path
 from time import perf_counter
-from unittest.mock import patch
 
-import fem
 import numpy as np
 from matplotlib.figure import Figure
 
@@ -20,17 +17,12 @@ def main():
     args = parser.parse_args()
     rows = []
     # Pin the historical wavelength targets while preserving material-aware CAD sizing.
-    for name, build, cls in [("cylinder", inclusion, fem.ScatteringSolver2D),
-                             ("two-port", multiport, fem.AntennaSolver3D)]:
+    for name, build in [("cylinder", inclusion), ("two-port", multiport)]:
         options = {"element_order": 2} if name == "two-port" else {}
         for denominator in (6, 4):
-            if name == "two-port":
-                options["wavelength_elements"] = denominator
-            control = (patch.object(cls, "_wavelength_size", staticmethod(lambda wavelength, order: wavelength / 6))
-                       if name == "cylinder" and denominator == 6 else nullcontext())
             start = perf_counter()
-            with control:
-                result, observable, measured, exact = build(None, dict(backend="cpu", max_refinements=0), **options)
+            result, observable, measured, exact = build(
+                None, dict(backend="cpu", max_refinements=0), wavelength_elements=denominator, **options)
             elapsed = perf_counter() - start
             if not np.isclose(result.mesh_data.info["size"], 1/denominator):
                 raise RuntimeError("The solver used a different background target than the requested comparison.")

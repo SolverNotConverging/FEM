@@ -4,6 +4,8 @@ from dataclasses import replace
 
 import numpy as np
 
+from fem.adaptivity.marking import RFAdaptivityMixin
+from ._mesh_sizing import mesh_preset, preset_density
 from .constants import C_0
 from .contracts import ElectromagneticSolverMixin
 from .errors import ConfigurationError
@@ -11,7 +13,44 @@ from .progress import frequency_steps
 from .validation import real_array
 
 
-class ModalSolverMixin(ElectromagneticSolverMixin):
+class ModalSolverMixin(RFAdaptivityMixin, ElectromagneticSolverMixin):
+    _mode_weights = None
+
+    def configure_mode_refinement(self, weights=None):
+        """Set relative error weights in returned mode order. Zero excludes a mode from adaptation."""
+        if weights is None:
+            self._mode_weights = None
+            return
+        values = real_array(weights, "weights")
+        if values.ndim != 1 or not values.size or np.any(values < 0) or not np.any(values > 0):
+            raise ConfigurationError("weights must be a nonempty vector of nonnegative values with a positive entry.")
+        self._mode_weights = tuple(values / values.max())
+
+    def _refinement_weights(self, count):
+        if self._mode_weights is None:
+            return (1.,) * count
+        if len(self._mode_weights) != count:
+            raise ConfigurationError(f"Expected one refinement weight for each of the {count} returned modes.")
+        return self._mode_weights
+
+    def _initial_mesh(self, preset, settings):
+        preset = mesh_preset(preset, max_element_size=settings["max_element_size"],
+                             resolution=settings.get("resolution"), wavelength_elements=settings["wavelength_elements"])
+        options = dict(settings)
+        dimension = len(self._physical_axes)
+        if options["wavelength_elements"] is None:
+            options["wavelength_elements"] = 4
+        if preset is not None:
+            options["preset"] = preset
+            if dimension < 3:
+                # The line and triangle meshers use integer wavelength divisors.
+                options["wavelength_elements"] = preset_density(preset, dimension, options["element_order"])
+        mesh = self._mesh_impl(**options)
+        self._mesh_settings = dict(settings, preset=preset)
+        self._mesh_preset = preset
+        self._result = None
+        return mesh
+
     def _frequency_case(self, frequency):
         case = copy(self)
         # Frequency is immutable for the public solver. Each working copy owns
@@ -27,7 +66,9 @@ class ModalSolverMixin(ElectromagneticSolverMixin):
             replace(boundary, impedance=impedances[boundary.name])
             if boundary.name in impedances else boundary for boundary in self.geometry.boundaries
         ]
-        if case.mesh_data is not None:
+        if frequency > self.frequency and getattr(self, "_mesh_preset", None):
+            case.mesh(**self._mesh_settings)
+        elif case.mesh_data is not None:
             case._reassemble_frequency()
         return case
 

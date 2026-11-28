@@ -218,6 +218,7 @@ class ResidentSystem3D:
         maximum = cp.asarray(0.)
         worst_components = cp.zeros(4)
         worst_domains = cp.zeros(2)
+        mode_weights = solver._refinement_weights(requested)
         for j in range(requested):
             i = chosen[j]
             scale = cp.where(propagating[i], 1/cp.sqrt(cp.maximum(cp.abs(powers[i].real), 1e-300)),
@@ -227,13 +228,14 @@ class ResidentSystem3D:
             power, _, pml, pol, electric, magnetic = self.physical_data(coefficient, values[i])
             e = cp.sum(electric*self.weights[None], axis=2)/self.weight_sum
             h = cp.sum(magnetic*self.weights[None], axis=2)/self.weight_sum
-            indicator, residual, components = self.estimate(coefficient, values[i])
-            combined = cp.maximum(combined, indicator/cp.maximum(indicator.sum(), np.finfo(float).tiny)*residual**2)
-            if solver.geometry.pmls:
-                domains = cp.stack(domain_residuals(indicator, residual, self.pml.any(axis=1), cp))
-                worst_domains = cp.where(residual >= maximum, domains, worst_domains)
-            worst_components = cp.where(residual >= maximum, components, worst_components)
-            maximum = cp.maximum(maximum, residual)
+            if mode_weights[j] > 0:
+                indicator, residual, components = self.estimate(coefficient, values[i])
+                combined += mode_weights[j] * (indicator / cp.maximum(indicator.sum(), np.finfo(float).tiny)) * residual**2
+                if solver.geometry.pmls:
+                    domains = cp.stack(domain_residuals(indicator, residual, self.pml.any(axis=1), cp))
+                    worst_domains = cp.where(residual >= maximum, domains, worst_domains)
+                worst_components = cp.where(residual >= maximum, components, worst_components)
+                maximum = cp.maximum(maximum, residual)
             selected_full.append(coefficient)
             selected_fields.append(cp.concatenate((e, h), axis=0).T)
             selected_metadata.append(cp.stack((values[i], qep[i], gauss[i], pml, power, codes[i], pol, propagating[i])))

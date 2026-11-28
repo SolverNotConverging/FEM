@@ -668,6 +668,42 @@ Set candidate simplex quality, per-pass growth and residual progress limits.
 
 Returns: None.
 
+``ElectrostaticSolver.configure_goal_convergence``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    ElectrostaticSolver.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0)
+
+Stop physical refinement when each component of an observable stabilizes across successive meshes.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 16 20 12 16 36
+
+   * - Argument
+     - Type / units
+     - Required / optional
+     - Default
+     - Meaning
+   * - ``observable``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.
+   * - ``relative_tolerance``
+     - ``float``
+     - Optional
+     - ``0.01``
+     - Relative change allowed for each observable component across physical meshes.
+   * - ``absolute_tolerance``
+     - ``float``
+     - Optional
+     - ``0.0``
+     - Additive change allowed in the units of the observable.
+
+Returns: None.
+
 ``ElectrostaticSolver.solve``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 

@@ -18,20 +18,22 @@ from fem.common.radiation_pml import extend_box
 from fem.common.validation import positive_integer, positive_real
 from fem.common.discretization import DEFAULT_QUADRATURE_ORDER
 from fem.adaptivity._budget import check_candidate
-from fem.adaptivity import bulk_mark
-from fem.common._mesh_sizing import append_size_view, nodal_size_targets, size_view
-from .mesh_policy import DrivenMeshPolicy, driven_mesh_policy
+from fem.adaptivity.marking import RFAdaptivityMixin
+from fem.common._mesh_sizing import append_size_view, nodal_size_targets, preset_edge, size_view
 
 _lock = RLock()
 
 
-class RadiationBoxSolver(ElectromagneticSolverMixin):
+class RadiationBoxSolver(RFAdaptivityMixin, ElectromagneticSolverMixin):
     def _configure_pml(self, thickness, layers):
         self._mesh_orders = {"element_order": self._default_element_order, "quadrature_order": DEFAULT_QUADRATURE_ORDER}
         self._adaptive_sizes = None
         self._mesh_auto_materials = True
-        self._driven_overrides = {}
-        self._apply_driven_policy(DrivenMeshPolicy())
+        self._mesh_preset = "normal"
+        self._wavelength_elements = None
+        self._marking_weights = {}
+        self._refinement_region = None
+        self._refinement_backend = "auto"
         self._nf_box = None
         self._nf_distance = None
         self._pml_layers = positive_integer(layers, "pml_layers")
@@ -41,60 +43,36 @@ class RadiationBoxSolver(ElectromagneticSolverMixin):
         self._explicit_pmls = {}
 
     def configure_adaptivity(self, *, minimum_quality=None, max_growth=None, stagnation_window=3,
-                             minimum_reduction=.01, anisotropic=False, marking_fraction=None,
-                             refinement_factor=None, refinement_backend=None, marking_weights=None):
-        """Configure driven mesh marking, local size reduction and candidate acceptance."""
-        overrides = {}
-        if marking_fraction is not None:
-            fraction = positive_real(marking_fraction, "marking_fraction")
-            if fraction > 1:
-                raise ConfigurationError("marking_fraction must be at most one.")
-            overrides["fraction"] = fraction
-        if refinement_factor is not None:
-            factor = positive_real(refinement_factor, "refinement_factor")
-            if factor <= 1:
-                raise ConfigurationError("refinement_factor must exceed one.")
-            overrides["factor"] = factor
+                             minimum_reduction=.01, anisotropic=False, marking_strategy=None, marking_fraction=None,
+                             refinement_factor=None, target_growth=1.7, refinement_backend=None, marking_weights=None,
+                             refinement_region=None):
+        """Configure residual-based cell selection and the driven remeshing backend."""
         weights = {} if marking_weights is None else marking_weights
         names = {"interface", "element_pde", "divergence", "natural_boundary", "port_boundary"}
         if not isinstance(weights, Mapping) or set(weights) - names:
             raise ConfigurationError(f"marking_weights must map residual terms to weights. Supported terms: {sorted(names)}.")
-        if marking_weights is not None:
-            overrides["weights"] = {key: positive_real(value, key) for key, value in weights.items()}
+        weights = {key: positive_real(value, key) for key, value in weights.items()}
+        if refinement_region is not None and (not isinstance(refinement_region, shapes.Shape)
+                                               or refinement_region.dimension != len(self._ranges)):
+            raise ConfigurationError("refinement_region must be a shape with the same dimension as the model.")
         if refinement_backend not in (None, "auto", "gmsh") or (refinement_backend == "gmsh" and anisotropic):
             raise ConfigurationError("Choose auto or gmsh. Directional metrics require auto (MMG).")
-        if refinement_backend is not None or anisotropic:
-            overrides["backend"] = refinement_backend or "auto"
         super().configure_adaptivity(minimum_quality=minimum_quality, max_growth=max_growth,
-                                    stagnation_window=stagnation_window, minimum_reduction=minimum_reduction,
-                                    anisotropic=anisotropic)
-        self._driven_overrides = overrides
-        self._apply_driven_policy(self._driven_policy)
+                                     stagnation_window=stagnation_window, minimum_reduction=minimum_reduction,
+                                     anisotropic=anisotropic, marking_strategy=marking_strategy,
+                                     marking_fraction=marking_fraction, target_growth=target_growth,
+                                     refinement_factor=2. if refinement_factor is None else refinement_factor)
+        self._marking_weights = weights
+        self._refinement_region = refinement_region
+        self._refinement_backend = refinement_backend or "auto"
 
-    def _apply_driven_policy(self, policy):
-        self._driven_policy = policy
-        opts = self._driven_overrides
-        self._marking_fraction = opts.get("fraction", policy.fraction)
-        self._refinement_factor = opts.get("factor", policy.factor)
-        self._refinement_backend = opts.get("backend", policy.backend)
-        weights = {"interface": 4., "element_pde": 4.} if policy.fitted_weights else {}
-        self._marking_weights = opts.get("weights", weights)
-
-    def _driven_mesh_settings(self, wavelength, order, maximum, density=None, point=None):
-        policy = driven_mesh_policy(self._regions, tuple(getattr(self, "_ports", {}).values()),
-                                    len(self._ranges), wavelength, order)
-        automatic = density is None and (maximum is None or
-                     (self._adaptive_sizes is not None and self._mesh_auto_materials))
+    def _driven_mesh_size(self, wavelength, order, maximum, preset, density=None):
         if maximum is not None:
-            size = positive_real(maximum, "max_element_size")
-        elif density is not None or policy.density is not None:
-            size = wavelength / (density if density is not None else policy.density)
-        else:
-            size = self._wavelength_size(wavelength, order)
-        if automatic and policy.size_cad_points and point is None:
-            point = size
-        local = policy.local_sizes if automatic else ()
-        return policy, size, point, local
+            return positive_real(maximum, "max_element_size")
+        if density is not None:
+            return wavelength / density
+        interior = self._physical_ranges(self._pml_profiles)
+        return preset_edge(preset, wavelength, len(interior), order, np.max(interior[:, 1] - interior[:, 0]) / 4)
 
     @property
     def _pml_axes(self):
@@ -245,11 +223,6 @@ class RadiationBoxSolver(ElectromagneticSolverMixin):
 
     _default_element_order = 2
 
-    @staticmethod
-    def _wavelength_size(wavelength, order):
-        # Quadratic elements resolve propagation with fewer cells per wavelength.
-        return wavelength / (4 if order == 2 else 10)
-
     def _refine_absorber(self):
         self._pml_layers *= 2
         self._attach_pml(*self._physical_domain, **self._mesh_orders)
@@ -258,11 +231,19 @@ class RadiationBoxSolver(ElectromagneticSolverMixin):
     def _refine_driven(self, indicators):
         snapshot = self.mesh_data
         cells = snapshot.elements
-        marked = bulk_mark(indicators, self._marking_fraction)
+        if self._refinement_region is None:
+            marked = self._mark_cells(indicators, len(self._ranges))
+        else:
+            centers = snapshot.coordinates[cells].mean(axis=1)
+            eligible = np.flatnonzero(self._refinement_region.contains(*centers.T))
+            if not eligible.size:
+                raise ConfigurationError("No physical cell centers lie inside refinement_region.")
+            marked = eligible[self._mark_cells(indicators[eligible], len(self._ranges))]
         self._adaptive_sizes = nodal_size_targets(snapshot.coordinates, cells, marked, self._size,
                                                  refinement_factor=self._refinement_factor)
         try:
-            self.mesh(max_element_size=self._size, **self._mesh_orders)
+            self.mesh(preset=self._mesh_preset, max_element_size=None if self._mesh_auto_materials else self._size,
+                      wavelength_elements=self._wavelength_elements, **self._mesh_orders)
         finally:
             self._adaptive_sizes = None
 

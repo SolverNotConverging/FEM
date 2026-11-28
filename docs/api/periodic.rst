@@ -483,7 +483,7 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. code-block:: python
 
-    PeriodicModeSolver2D.mesh(*, geometry_tolerance: 'float | None' = None, pml_layers: 'int' = 3, max_element_size: 'float | None' = None, resolution: 'tuple[int, int] | None' = None, wavelength_elements: 'int' = 4, element_order: 'int' = 2, quadrature_order: 'int' = 5)
+    PeriodicModeSolver2D.mesh(preset: 'str | None' = None, *, geometry_tolerance: 'float | None' = None, pml_layers: 'int' = 3, max_element_size: 'float | None' = None, resolution: 'tuple[int, int] | None' = None, wavelength_elements: 'int | None' = None, element_order: 'int' = 2, quadrature_order: 'int' = 5)
 
 Build the initial mesh; solve() may subsequently refine it.
 
@@ -496,6 +496,11 @@ Build the initial mesh; solve() may subsequently refine it.
      - Required / optional
      - Default
      - Meaning
+   * - ``preset``
+     - ``str | None``
+     - Optional
+     - ``None``
+     - Initial RF mesh resolution, from Extremely coarse through Normal to Extremely fine. Automatic sizing uses Normal.
    * - ``geometry_tolerance``
      - ``float | None``
      - Optional
@@ -517,9 +522,9 @@ Build the initial mesh; solve() may subsequently refine it.
      - ``None``
      - Initial node counts; use instead of a maximum element size.
    * - ``wavelength_elements``
-     - ``int``
+     - ``int | None``
      - Optional
-     - ``4``
+     - ``None``
      - Minimum number of initial elements per local wavelength.
    * - ``element_order``
      - ``int``
@@ -539,9 +544,9 @@ Returns: the initial mesh stored in ``mesh_data``.
 
 .. code-block:: python
 
-    PeriodicModeSolver2D.configure_adaptivity(*, minimum_quality=None, max_growth=None, stagnation_window=3, minimum_reduction=0.01, anisotropic=False)
+    PeriodicModeSolver2D.configure_adaptivity(*, minimum_quality=None, max_growth=None, stagnation_window=3, minimum_reduction=0.01, anisotropic=False, marking_strategy=None, marking_fraction=None, refinement_factor=2.0, target_growth=1.7)
 
-Set candidate simplex quality, per-pass growth and residual progress limits.
+Choose which cells to refine and configure candidate acceptance limits.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -577,6 +582,88 @@ Set candidate simplex quality, per-pass growth and residual progress limits.
      - Optional
      - ``False``
      - Use a directional MMG metric based on local residual-density gradients in nonperiodic 2D and 3D.
+   * - ``marking_strategy``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Cell selection rule: growth, fraction_of_worst_error, fraction_of_elements, or bulk. Defaults to growth, or bulk when only a fraction is supplied.
+   * - ``marking_fraction``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Fraction in (0, 1] for the selected error or element fraction rule. Defaults to 0.5.
+   * - ``refinement_factor``
+     - ``float``
+     - Optional
+     - ``2.0``
+     - Local edge reduction factor, greater than one. The 1D solver uses bisection.
+   * - ``target_growth``
+     - ``float``
+     - Optional
+     - ``1.7``
+     - Desired element-count ratio used to estimate the growth marking budget.
+
+Returns: None.
+
+``PeriodicModeSolver2D.configure_goal_convergence``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    PeriodicModeSolver2D.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0)
+
+Stop physical refinement when each component of an observable stabilizes across successive meshes.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 16 20 12 16 36
+
+   * - Argument
+     - Type / units
+     - Required / optional
+     - Default
+     - Meaning
+   * - ``observable``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.
+   * - ``relative_tolerance``
+     - ``float``
+     - Optional
+     - ``0.01``
+     - Relative change allowed for each observable component across physical meshes.
+   * - ``absolute_tolerance``
+     - ``float``
+     - Optional
+     - ``0.0``
+     - Additive change allowed in the units of the observable.
+
+Returns: None.
+
+``PeriodicModeSolver2D.configure_mode_refinement``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    PeriodicModeSolver2D.configure_mode_refinement(weights=None)
+
+Set relative error weights in returned mode order. Zero excludes a mode from adaptation.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 16 20 12 16 36
+
+   * - Argument
+     - Type / units
+     - Required / optional
+     - Default
+     - Meaning
+   * - ``weights``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - One nonnegative relative weight per returned mode. Zero excludes a mode from the estimator. None gives equal weights.
 
 Returns: None.
 
@@ -1188,7 +1275,7 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. code-block:: python
 
-    PeriodicModeSolver3D.mesh(*, geometry_tolerance: 'float | None' = None, max_element_size: 'float | None' = None, wavelength_elements: 'int' = 4, material_aware: 'bool' = True, element_order: 'int' = 2, quadrature_order: 'int' = 5)
+    PeriodicModeSolver3D.mesh(preset: 'str | None' = None, *, geometry_tolerance: 'float | None' = None, max_element_size: 'float | None' = None, wavelength_elements: 'int | None' = None, material_aware: 'bool' = True, element_order: 'int' = 2, quadrature_order: 'int' = 5)
 
 Build the initial mesh; solve() may subsequently refine it.
 
@@ -1201,6 +1288,11 @@ Build the initial mesh; solve() may subsequently refine it.
      - Required / optional
      - Default
      - Meaning
+   * - ``preset``
+     - ``str | None``
+     - Optional
+     - ``None``
+     - Initial RF mesh resolution, from Extremely coarse through Normal to Extremely fine. Automatic sizing uses Normal.
    * - ``geometry_tolerance``
      - ``float | None``
      - Optional
@@ -1212,9 +1304,9 @@ Build the initial mesh; solve() may subsequently refine it.
      - ``None``
      - Maximum initial element edge length in metres.
    * - ``wavelength_elements``
-     - ``int``
+     - ``int | None``
      - Optional
-     - ``4``
+     - ``None``
      - Minimum number of initial elements per local wavelength.
    * - ``material_aware``
      - ``bool``
@@ -1239,9 +1331,9 @@ Returns: the initial mesh stored in ``mesh_data``.
 
 .. code-block:: python
 
-    PeriodicModeSolver3D.configure_adaptivity(*, minimum_quality=None, max_growth=None, stagnation_window=3, minimum_reduction=0.01, anisotropic=False)
+    PeriodicModeSolver3D.configure_adaptivity(*, minimum_quality=None, max_growth=None, stagnation_window=3, minimum_reduction=0.01, anisotropic=False, marking_strategy=None, marking_fraction=None, refinement_factor=2.0, target_growth=1.7)
 
-Set candidate simplex quality, per-pass growth and residual progress limits.
+Choose which cells to refine and configure candidate acceptance limits.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -1277,6 +1369,88 @@ Set candidate simplex quality, per-pass growth and residual progress limits.
      - Optional
      - ``False``
      - Use a directional MMG metric based on local residual-density gradients in nonperiodic 2D and 3D.
+   * - ``marking_strategy``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Cell selection rule: growth, fraction_of_worst_error, fraction_of_elements, or bulk. Defaults to growth, or bulk when only a fraction is supplied.
+   * - ``marking_fraction``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Fraction in (0, 1] for the selected error or element fraction rule. Defaults to 0.5.
+   * - ``refinement_factor``
+     - ``float``
+     - Optional
+     - ``2.0``
+     - Local edge reduction factor, greater than one. The 1D solver uses bisection.
+   * - ``target_growth``
+     - ``float``
+     - Optional
+     - ``1.7``
+     - Desired element-count ratio used to estimate the growth marking budget.
+
+Returns: None.
+
+``PeriodicModeSolver3D.configure_goal_convergence``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    PeriodicModeSolver3D.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0)
+
+Stop physical refinement when each component of an observable stabilizes across successive meshes.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 16 20 12 16 36
+
+   * - Argument
+     - Type / units
+     - Required / optional
+     - Default
+     - Meaning
+   * - ``observable``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.
+   * - ``relative_tolerance``
+     - ``float``
+     - Optional
+     - ``0.01``
+     - Relative change allowed for each observable component across physical meshes.
+   * - ``absolute_tolerance``
+     - ``float``
+     - Optional
+     - ``0.0``
+     - Additive change allowed in the units of the observable.
+
+Returns: None.
+
+``PeriodicModeSolver3D.configure_mode_refinement``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    PeriodicModeSolver3D.configure_mode_refinement(weights=None)
+
+Set relative error weights in returned mode order. Zero excludes a mode from adaptation.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 16 20 12 16 36
+
+   * - Argument
+     - Type / units
+     - Required / optional
+     - Default
+     - Meaning
+   * - ``weights``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - One nonnegative relative weight per returned mode. Zero excludes a mode from the estimator. None gives equal weights.
 
 Returns: None.
 

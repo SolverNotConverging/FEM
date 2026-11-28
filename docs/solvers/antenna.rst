@@ -150,10 +150,9 @@ The sweep adapts at its highest frequency and reuses that final mesh for
 each lower frequency. Port modes and surface impedances are recomputed at
 each frequency. The drive weights apply throughout. Both ``solve()`` and
 ``sweep()`` allow eight updates after the initial solve. Physical convergence
-requires at least three physical meshes and a maximum absolute change below
-0.02 across all complex port-matrix entries. An explicit ``adaptive_tolerance``
-selects the physical field-residual test unless a port convergence rule was
-explicitly configured. Local residuals across all independent excitations
+uses the normalized Maxwell residual with a default tolerance of 0.02.
+Use ``configure_s_parameter_convergence()`` with a tolerance to select a
+port-matrix stopping test. Local residuals across all independent excitations
 select cells for refinement. For an excited PML, a second check compares the
 complex S-matrix while doubling shell layers on the same physical mesh. Set
 ``pml_tolerance`` or pass ``pml_observable`` to monitor a radiation observable.
@@ -172,13 +171,10 @@ surface current. ``surface_current`` gives the face mean at either order.
 The sweep progress bar shows the frequency being solved. Adaptive diagnostics
 include the pass number, physical element count, residual, tolerance and
 stopping reason.
-Automatic quadratic meshing selects a profile from the port apertures,
-conductor geometry and bulk materials. Rectangular through-guides use
-length- and filling-dependent targets. Printed conductors get finer cells
-around the substrate, and thin-wire antennas get finer cells around their
-arms. The general target is four elements per local wavelength at order two
-and ten at order one. The highest sweep frequency sets the initial sizes.
-See the `driven mesh profiles <../adaptivity.rst>`_ for the numerical settings.
+Use ``mesh("Fine")`` to choose an initial mesh preset. The default
+``Normal`` targets five quadratic elements per local wavelength.
+For a sweep the highest frequency sets the initial sizes.
+See the `mesh presets and refinement controls <../adaptivity.rst>`_.
 Use ``mesh(wavelength_elements=8)`` to change the wavelength target while
 retaining material-based sizing. An optional ``cad_point_size`` sets a length
 in metres at CAD vertices. A shorter adjacent material wavelength or discrete

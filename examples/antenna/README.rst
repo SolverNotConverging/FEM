@@ -6,8 +6,10 @@ the shared result viewer. Select a frequency to inspect the fields and radiation
 pattern on the mesh adapted at the highest frequency.
 The microstrip patch example allows two refinements after the initial solve.
 The other examples use the default budget of eight.
-At the highest frequency, physical adaptation stops once the largest change
-in a complex S-parameter falls below 0.02 on or after the third physical mesh.
+The patch starts with ``Fine`` for the inset feed. The other examples start
+with ``Normal``. At the highest frequency the patch monitors the change in
+reflection magnitude with an absolute tolerance of 0.01. The other examples
+use a normalized field-residual tolerance of 0.02.
 The solver also checks convergence of the absorbing layer within the same budget.
 Lower frequencies reuse the resulting mesh. All four examples surround the
 physical box with a five-layer PML.

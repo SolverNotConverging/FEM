@@ -23,6 +23,8 @@ solver.add_box(name="periodic_metal_patch", x_range=(-2 * MM, 2 * MM), y_range=(
 # PML occupies the outer 3 mm on x-/x+/y-/y+; it never covers z.
 solver.add_pml(thickness=3 * MM, direction="all")
 
+# Material-aware sizing concentrates tetrahedra in the dielectric rod.
+solver.mesh("Normal")
 modes = solver.solve(
     backend="auto",
     num_modes=2,

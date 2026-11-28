@@ -34,6 +34,7 @@ from scipy import linalg
 from scipy.sparse import coo_matrix, csc_matrix, csr_matrix
 from scipy.sparse.linalg import ArpackNoConvergence, LinearOperator, eigs, splu
 
+from fem.common._mesh_sizing import preset_edge
 from fem.common.constants import C_0, EPSILON_0, MU_0
 from .exceptions import (
     BackendCapabilityError,
@@ -280,6 +281,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
         max_element_size: float | None = None,
         *,
         resolution: int | None = None,
+        preset: str | None = None,
         wavelength_elements: int = 4,
         material_aware: bool = True,
         element_order: int = 2,
@@ -302,6 +304,9 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
         )
         if not isinstance(material_aware, (bool, np.bool_)):
             raise ConfigurationError("material_aware must be a boolean.")
+        if preset is not None:
+            # Keep the normal line mesh's 24-interval geometry target.
+            max_element_size = preset_edge(preset, self.wavelength, 1, element_order, np.ptp(self.x_span) / 24)
         mesh = discretize_1d(
             self.geometry,
             resolution=resolution,
@@ -911,13 +916,10 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
             )
         return solution
 
-    def mesh(self, *, max_element_size: float | None=None, resolution: int | None=None, wavelength_elements: int=4, material_aware: bool=True, element_order: int=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
+    def mesh(self, preset: str | None=None, *, max_element_size: float | None=None, resolution: int | None=None, wavelength_elements: int | None=None, material_aware: bool=True, element_order: int=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
         """Build the initial mesh; solve() may subsequently refine it."""
         settings = {'max_element_size': max_element_size, 'resolution': resolution, 'wavelength_elements': wavelength_elements, 'material_aware': material_aware, 'element_order': element_order, 'quadrature_order': quadrature_order}
-        mesh = self._mesh_impl(**settings)
-        self._mesh_settings = settings
-        self._result = None
-        return mesh
+        return self._initial_mesh(preset, settings)
 
     _physical_axes = ('x',)
 
