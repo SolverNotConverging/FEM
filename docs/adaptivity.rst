@@ -99,6 +99,10 @@ by default. They rank cells by estimated error and target an element-count
 ratio of 1.7. For example, halving a triangle's target edge predicts four
 children, so marking roughly 0.7/3 of the triangles budgets 70% growth.
 CAD constraints, shared vertices and the remesher determine the actual count.
+Before assembling operators, a 2D or 3D growth-controlled pass retries a candidate
+more than 10% above target with weaker local refinement, up to twice. The accepted
+physical cell count adjusts the marking strength on the next pass. History records
+``achieved_growth`` and ``growth_retries``. Hard resource and quality limits still apply.
 Use ``target_growth`` to adjust the budget and ``max_growth`` to reject a
 candidate that grows too far. Inspect the element counts in
 ``result.solve_info["adaptive_history"]`` to see the achieved growth.
@@ -168,6 +172,9 @@ sensitivity of the goal to locate mesh error. FEM uses the goal for termination.
 For each component the stopping test is
 ``abs(new - old) <= absolute_tolerance + relative_tolerance * max(abs(new), abs(old))``.
 Supply an absolute tolerance in the output's units for values close to zero.
+Each tolerance may be a scalar or an array matching the observable components.
+``minimum_passes`` counts physical mesh solves and ``consecutive_checks`` counts
+successive passing comparisons. Their defaults are two and one.
 The first physical solution supplies the reference. Fixed-mesh absorber
 updates do not count as physical comparisons. History entries report
 ``goal_values``, ``goal_absolute_change`` and ``goal_converged``. Call
@@ -218,6 +225,25 @@ wavelengths, geometric size limits, ports, mesh refinement regions and
 PML layers can set a smaller local size. The preset scales the geometric size limit and the wavelength target. In
 antennas and scattering models it supplies the default CAD vertex size. A frequency sweep sizes a preset mesh for
 the highest requested frequency when that frequency requires a finer mesh.
+
+For antennas and scattering, the default RF mesh grades away from metal edges.
+It targets half the background size at these edges. Antenna apertures and feed
+volumes target at most 70% of the background size and one third of their narrow
+dimension. Presets also limit chord sagitta to 1/64 of the background size.
+Pass ``geometry_tolerance`` in metres to specify the geometric accuracy or
+``resolve_skin_depth=True`` to target half the attenuation length on bulk lossy
+boundaries. Surface-impedance metals use boundary fields and need no volume skin mesh.
+These local sizing factors are FEM choices inspired by the
+`COMSOL RF physics-controlled mesh <https://doc.comsol.com/6.3/doc/com.comsol.help.rf/rf_ug_radio_frequency.07.002.html>`_.
+
+Modal sweeps retain accepted intervals and local size targets when sizing for
+a higher frequency. Antenna and modal sweeps with at least three samples share
+their update budget between the sampled frequency nearest the band centre and
+the highest frequency. A single available update goes to the highest frequency.
+Use ``adaptation_frequencies=[...]`` to nominate known resonances in the sweep,
+or an empty list to dedicate the budget to its highest frequency. Every returned
+case uses the final shared mesh. ``mesh_adaptation_frequencies`` lists the samples
+visited for adaptation.
 
 Driven solves allow eight updates after the initial solve, including shell
 updates. Use seven updates to reproduce an eight-total-pass ceiling.

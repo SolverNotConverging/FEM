@@ -100,7 +100,8 @@ class _PlaneWaveSolver(RadiationBoxSolver):
         self._regions.append((shape, material))
         self.mesh_data = self.result = self._mesh = None
 
-    def mesh(self, preset: str | None=None, *, max_element_size=None, wavelength_elements=None, element_order=2, quadrature_order=DEFAULT_QUADRATURE_ORDER):
+    def mesh(self, preset: str | None=None, *, max_element_size=None, wavelength_elements=None, element_order=2,
+             quadrature_order=DEFAULT_QUADRATURE_ORDER, geometry_tolerance=None, resolve_skin_depth=False):
         """Build a conforming triangular or tetrahedral mesh with a target size in metres."""
         element_order, quadrature_order = field_orders(
             self._default_element_order if element_order is None else element_order,
@@ -116,9 +117,12 @@ class _PlaneWaveSolver(RadiationBoxSolver):
         physical, snapshot, faces = build_mesh(
             self._physical_ranges(self._pml_profiles), self._regions, size,
             interior_box=self._surface, refinements=self._refinements, adaptive_sizes=self._adaptive_sizes,
-            material_aware=material_aware, cad_point_size=size if preset else None)
+            material_aware=material_aware, cad_point_size=size if preset else None, wavelength=self.wavelength,
+            geometry_tolerance=size / 64 if preset and geometry_tolerance is None else geometry_tolerance,
+            resolve_skin_depth=resolve_skin_depth)
         snapshot = replace(snapshot, info={**snapshot.info, "mesh_preset": preset})
         self._attach_pml(physical, snapshot, faces, element_order, quadrature_order)
+        self._physics_mesh_options = dict(geometry_tolerance=geometry_tolerance, resolve_skin_depth=resolve_skin_depth)
         self._mesh_auto_materials = material_aware
         self._wavelength_elements = wavelength_elements
         self._mesh_preset = preset
@@ -139,7 +143,7 @@ class _PlaneWaveSolver(RadiationBoxSolver):
     def _solve_once(self, selected):
         if self._mesh is None:
             self.mesh(preset=self._mesh_preset, max_element_size=None if self._mesh_auto_materials else self._size,
-                      wavelength_elements=self._wavelength_elements, **self._mesh_orders)
+                      wavelength_elements=self._wavelength_elements, **self._physics_mesh_options, **self._mesh_orders)
         mesh = self._mesh
         vector = mesh.dim() == 3
         quadrature = self._mesh_orders["quadrature_order"]

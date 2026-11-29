@@ -6,11 +6,35 @@ from itertools import combinations
 import numpy as np
 from scipy.spatial import cKDTree
 
-from ._budget import RefinementLimit
+from ._budget import OversizedCandidate, RefinementLimit
 
 # Each candidate is built in its own Gmsh model. These settings apply only to
 # an adaptive candidate, never to an initial mesh or a periodic rebuild.
 _request = ContextVar("fem_mmg_request", default=None)
+
+
+def adapt_growth_candidate(owner, dim, weights, build, record, periodic, strength):
+    """Try successively gentler physical updates and return the strength for the next pass."""
+    before = len(owner.mesh_data.elements)
+    factor = owner._refinement_factor
+    target = owner._target_growth
+    accepted = vars(owner).copy()
+    for attempt in range(3):
+        owner._previous_physical_count = before
+        owner._growth_retry_limit = target * 1.1 if attempt < 2 else None
+        owner._refinement_factor = 1 + (factor - 1) * strength
+        owner._growth_marking_scale = strength ** (dim + 1)
+        try:
+            adapt_candidate(owner, dim, weights, build, record, periodic=periodic)
+            break
+        except OversizedCandidate as exc:
+            vars(owner).clear()
+            vars(owner).update(accepted)
+            strength *= np.clip((target - 1) / (exc.growth - 1), .35, .85)
+    achieved = len(owner.mesh_data.elements) / before
+    record.update(achieved_growth=achieved, growth_retries=attempt)
+    owner._refinement_factor = factor
+    return float(np.clip(strength * (target - 1) / max(achieved - 1, .1), .1, 1.))
 
 
 def adapt_candidate(owner, dim, weights, build, record, *, periodic=False):

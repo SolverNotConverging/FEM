@@ -390,7 +390,7 @@ Returns: None.
 
 .. code-block:: python
 
-    AntennaSolver3D.mesh(preset: str | None = None, *, max_element_size=None, wavelength_elements=None, cad_point_size=None, element_order=2, quadrature_order=5)
+    AntennaSolver3D.mesh(preset: str | None = None, *, max_element_size=None, wavelength_elements=None, cad_point_size=None, element_order=2, quadrature_order=5, geometry_tolerance=None, resolve_skin_depth=False)
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -431,6 +431,16 @@ Returns: None.
      - Optional
      - ``5``
      - Polynomial integration degree for finite-element assembly. Defaults to five.
+   * - ``geometry_tolerance``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Target chord sagitta on curved CAD boundaries, in metres. None uses curvature-based sizing.
+   * - ``resolve_skin_depth``
+     - ``bool``
+     - Optional
+     - ``False``
+     - Size the exterior of bulk lossy RF domains to at most half an attenuation length.
 
 Returns: the physical mesh.
 
@@ -520,7 +530,7 @@ Returns: None.
 
 .. code-block:: python
 
-    AntennaSolver3D.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0)
+    AntennaSolver3D.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0, minimum_passes=2, consecutive_checks=1)
 
 Stop physical refinement when each component of an observable stabilizes across successive meshes.
 
@@ -547,7 +557,17 @@ Stop physical refinement when each component of an observable stabilizes across 
      - ``float``
      - Optional
      - ``0.0``
-     - Additive change allowed in the units of the observable.
+     - Additive change allowed in the units of each observable component, as a scalar or broadcastable array.
+   * - ``minimum_passes``
+     - ``int``
+     - Optional
+     - ``2``
+     - Minimum physical mesh solves, including the initial solve.
+   * - ``consecutive_checks``
+     - ``int``
+     - Optional
+     - ``1``
+     - Required consecutive physical mesh changes below tolerance.
 
 Returns: None.
 
@@ -653,9 +673,9 @@ Returns: an AntennaResult.
 
 .. code-block:: python
 
-    AntennaSolver3D.sweep(*, frequencies, backend='auto', max_refinements=8, adaptive_tolerance=None, max_elements=None, max_dofs=None, pml_tolerance=None, pml_observable=None, max_pml_refinements=3)
+    AntennaSolver3D.sweep(*, frequencies, backend='auto', max_refinements=8, adaptive_tolerance=None, max_elements=None, max_dofs=None, pml_tolerance=None, pml_observable=None, max_pml_refinements=3, adaptation_frequencies=None)
 
-Adapt at the highest frequency in hertz and reuse that mesh at every lower frequency.
+Adapt at representative frequencies and evaluate all ports on the final shared mesh.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -711,6 +731,11 @@ Adapt at the highest frequency in hertz and reuse that mesh at every lower frequ
      - Optional
      - ``3``
      - Maximum shell doublings within the overall refinement budget.
+   * - ``adaptation_frequencies``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Optional frequencies from the sweep at which to adapt before the highest frequency. The default also samples the band centre when the budget permits.
 
 Returns: an AntennaSweep.
 

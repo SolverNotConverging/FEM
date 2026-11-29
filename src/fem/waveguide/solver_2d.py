@@ -391,6 +391,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
     def _mesh_impl(
         self,
         *,
+        adaptive_sizes=None,
         geometry_tolerance: float | None = None,
         max_element_size: float | None = None,
         resolution: tuple[int, int] | None = None,
@@ -431,6 +432,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             quadrature_order=quadrature_order,
             refinement_scale=1.0,
             geometry_tolerance=geometry_tolerance,
+            adaptive_sizes=adaptive_sizes,
         )
 
     def _discretize(

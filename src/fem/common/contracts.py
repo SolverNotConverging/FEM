@@ -103,20 +103,28 @@ class SolverMixin:
     """Result presentation and finalization shared by public solver classes."""
     _goal_check = None
 
-    def configure_goal_convergence(self, observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0):
+    def configure_goal_convergence(self, observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0,
+                                   minimum_passes=2, consecutive_checks=1):
         """Stop physical refinement when each component of an observable stabilizes across successive meshes."""
         from fem.adaptivity.goals import GoalConvergence
-        from .validation import finite_real
+        from .validation import positive_integer
         if observable is None:
             self._goal_check = None
             return
         if not callable(observable):
             raise ConfigurationError("observable must be a function of the solved result.")
-        relative = finite_real(relative_tolerance, "relative_tolerance")
-        absolute = finite_real(absolute_tolerance, "absolute_tolerance")
-        if min(relative, absolute) < 0 or max(relative, absolute) == 0:
-            raise ConfigurationError("Goal tolerances must be nonnegative with at least one positive value.")
-        self._goal_check = GoalConvergence(observable, relative, absolute)
+        try:
+            relative, absolute = np.broadcast_arrays(real_array(relative_tolerance, "relative_tolerance"),
+                                                     real_array(absolute_tolerance, "absolute_tolerance"))
+        except ValueError as exc:
+            raise ConfigurationError("Goal tolerance arrays must have compatible shapes and finite real values.") from exc
+        if not relative.size or np.any(relative < 0) or np.any(absolute < 0) or np.any((relative == 0) & (absolute == 0)):
+            raise ConfigurationError("Each goal needs nonnegative tolerances with at least one positive value.")
+        self._goal_check = GoalConvergence(observable,
+                                           relative.item() if relative.ndim == 0 else relative,
+                                           absolute.item() if absolute.ndim == 0 else absolute,
+                                           positive_integer(minimum_passes, "minimum_passes", minimum=2),
+                                           positive_integer(consecutive_checks, "consecutive_checks"))
 
     def configure_adaptivity(self, *, minimum_quality=None, max_growth=None,
                              stagnation_window=3, minimum_reduction=0.01, anisotropic=False):
@@ -194,7 +202,7 @@ class ResultMixin:
     # public solve report just because its name starts with "solver".
     _diagnostic_keys = frozenset({
         "adaptive_history", "adaptive_residual", "adaptive_converged",
-        "max_refinements", "adaptive_tolerance", "mesh_adaptation_frequency", "backend", "eigensolver",
+        "max_refinements", "adaptive_tolerance", "mesh_adaptation_frequency", "mesh_adaptation_frequencies", "backend", "eigensolver",
         "method", "methods", "candidate_count", "neff_guess",
         "requested_direction", "residual_tolerance", "divergence_tolerance",
     })

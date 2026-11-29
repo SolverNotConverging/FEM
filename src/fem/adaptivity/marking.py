@@ -51,5 +51,6 @@ class RFAdaptivityMixin:
             # Reducing diameter by r in d dimensions predicts r**d children.
             volume_ratio = self._refinement_factor ** (-dimension)
             fraction = min(1., (self._target_growth - 1.) * volume_ratio / (1. - volume_ratio))
+            fraction *= getattr(self, "_growth_marking_scale", 1.)
         count = max(1, int(np.ceil(fraction * len(squared_errors))))
         return np.argsort(-squared_errors, kind="stable")[:count]

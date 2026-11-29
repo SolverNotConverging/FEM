@@ -3,6 +3,24 @@ import sys
 from itertools import chain
 
 from tqdm.auto import tqdm
+import numpy as np
+
+from .errors import ConfigurationError
+from .validation import real_array
+
+
+def adaptation_samples(frequencies, selected):
+    """Visit the band centre (when available) or nominated samples, finishing at the highest frequency."""
+    if selected is None:
+        if len(frequencies) < 3:
+            return frequencies[-1:]
+        interior = frequencies[1:-1]
+        middle = interior[np.argmin(abs(interior - (frequencies[0] + frequencies[-1]) / 2))]
+        return np.array([middle, frequencies[-1]])
+    samples = real_array(selected, "adaptation_frequencies")
+    if samples.ndim != 1 or not np.isin(samples, frequencies).all():
+        raise ConfigurationError("adaptation_frequencies must be a sequence of frequencies in the sweep.")
+    return np.union1d(samples, frequencies[-1:])
 
 
 def frequency_steps(frequencies):
@@ -20,7 +38,7 @@ def report_refinement(owner, step, limit, cells, residual, tolerance, status, fi
         dofs = f"  field_dofs={field_dofs}" if field_dofs is not None else ""
         goal = getattr(owner, "_goal_check", None)
         if goal is not None:
-            target = f"goal_rtol={goal.relative_tolerance:g}  goal_atol={goal.absolute_tolerance:g}"
+            target = f"goal_rtol={goal.relative_tolerance}  goal_atol={goal.absolute_tolerance}"
             if criterion is not None:
                 target += f"  {criterion}"
         else:

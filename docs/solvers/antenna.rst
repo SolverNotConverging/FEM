@@ -146,8 +146,8 @@ For example::
     sweep.save("antenna.h5")
     fem.load("antenna.h5").show()
 
-The sweep adapts at its highest frequency and reuses that final mesh for
-each lower frequency. Port modes and surface impedances are recomputed at
+The sweep sizes the mesh for its highest frequency. With enough samples and updates,
+it also adapts near the band centre. All frequencies use the final mesh. Port modes and surface impedances are recomputed at
 each frequency. The drive weights apply throughout. Both ``solve()`` and
 ``sweep()`` allow eight updates after the initial solve. Physical convergence
 uses the normalized Maxwell residual with a default tolerance of 0.02.

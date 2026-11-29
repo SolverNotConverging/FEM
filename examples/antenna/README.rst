@@ -3,11 +3,11 @@ Antenna examples
 
 Run a script from the repository root. Each sweeps five frequencies and opens
 the shared result viewer. Select a frequency to inspect the fields and radiation
-pattern on the mesh adapted at the highest frequency.
+pattern on the final shared mesh.
 The microstrip patch example allows two refinements after the initial solve.
 The other examples use the default budget of eight.
 The patch starts with ``Fine`` for the inset feed. The other examples start
-with ``Normal``. At the highest frequency the patch monitors the change in
+with ``Normal``. At the adaptation frequencies the patch monitors the change in
 reflection magnitude with an absolute tolerance of 0.01. The other examples
 use a normalized field-residual tolerance of 0.02.
 The solver also checks convergence of the absorbing layer within the same budget.

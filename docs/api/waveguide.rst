@@ -470,7 +470,7 @@ Returns: None.
 
 .. code-block:: python
 
-    ModeSolver1D.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0)
+    ModeSolver1D.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0, minimum_passes=2, consecutive_checks=1)
 
 Stop physical refinement when each component of an observable stabilizes across successive meshes.
 
@@ -497,7 +497,17 @@ Stop physical refinement when each component of an observable stabilizes across 
      - ``float``
      - Optional
      - ``0.0``
-     - Additive change allowed in the units of the observable.
+     - Additive change allowed in the units of each observable component, as a scalar or broadcastable array.
+   * - ``minimum_passes``
+     - ``int``
+     - Optional
+     - ``2``
+     - Minimum physical mesh solves including the initial solve.
+   * - ``consecutive_checks``
+     - ``int``
+     - Optional
+     - ``1``
+     - Number of consecutive passing physical mesh comparisons.
 
 Returns: None.
 
@@ -603,9 +613,9 @@ Returns: the physics-specific result stored in ``result``.
 
 .. code-block:: python
 
-    ModeSolver1D.sweep(*, frequencies, max_refinements=2, adaptive_tolerance=0.05, **solve_options)
+    ModeSolver1D.sweep(*, frequencies, max_refinements=2, adaptive_tolerance=0.05, adaptation_frequencies=None, **solve_options)
 
-Yield mode sets in increasing frequency order, adapting only at the highest frequency.
+Adapt at representative frequencies and yield modes in increasing order on the final mesh.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -631,6 +641,11 @@ Yield mode sets in increasing frequency order, adapting only at the highest freq
      - Optional
      - ``0.05``
      - Relative discretization-residual stopping threshold.
+   * - ``adaptation_frequencies``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Optional frequencies from the sweep at which to adapt before the highest frequency. The default also samples the band centre when the budget permits.
    * - ``solve_options``
      - ``array-like or scalar``
      - Optional
@@ -1251,7 +1266,7 @@ Returns: None.
 
 .. code-block:: python
 
-    ModeSolver2D.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0)
+    ModeSolver2D.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0, minimum_passes=2, consecutive_checks=1)
 
 Stop physical refinement when each component of an observable stabilizes across successive meshes.
 
@@ -1278,7 +1293,17 @@ Stop physical refinement when each component of an observable stabilizes across 
      - ``float``
      - Optional
      - ``0.0``
-     - Additive change allowed in the units of the observable.
+     - Additive change allowed in the units of each observable component, as a scalar or broadcastable array.
+   * - ``minimum_passes``
+     - ``int``
+     - Optional
+     - ``2``
+     - Minimum physical mesh solves including the initial solve.
+   * - ``consecutive_checks``
+     - ``int``
+     - Optional
+     - ``1``
+     - Number of consecutive passing physical mesh comparisons.
 
 Returns: None.
 
@@ -1409,9 +1434,9 @@ Returns: the physics-specific result stored in ``result``.
 
 .. code-block:: python
 
-    ModeSolver2D.sweep(*, frequencies, max_refinements=2, adaptive_tolerance=0.05, **solve_options)
+    ModeSolver2D.sweep(*, frequencies, max_refinements=2, adaptive_tolerance=0.05, adaptation_frequencies=None, **solve_options)
 
-Yield mode sets in increasing frequency order, adapting only at the highest frequency.
+Adapt at representative frequencies and yield modes in increasing order on the final mesh.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -1437,6 +1462,11 @@ Yield mode sets in increasing frequency order, adapting only at the highest freq
      - Optional
      - ``0.05``
      - Relative discretization-residual stopping threshold.
+   * - ``adaptation_frequencies``
+     - ``array-like or scalar``
+     - Optional
+     - ``None``
+     - Optional frequencies from the sweep at which to adapt before the highest frequency. The default also samples the band centre when the budget permits.
    * - ``solve_options``
      - ``array-like or scalar``
      - Optional

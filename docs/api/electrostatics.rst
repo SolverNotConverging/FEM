@@ -673,7 +673,7 @@ Returns: None.
 
 .. code-block:: python
 
-    ElectrostaticSolver.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0)
+    ElectrostaticSolver.configure_goal_convergence(observable=None, *, relative_tolerance=0.01, absolute_tolerance=0.0, minimum_passes=2, consecutive_checks=1)
 
 Stop physical refinement when each component of an observable stabilizes across successive meshes.
 
@@ -700,7 +700,17 @@ Stop physical refinement when each component of an observable stabilizes across 
      - ``float``
      - Optional
      - ``0.0``
-     - Additive change allowed in the units of the observable.
+     - Additive change allowed in the units of each observable component, as a scalar or broadcastable array.
+   * - ``minimum_passes``
+     - ``int``
+     - Optional
+     - ``2``
+     - Minimum physical mesh solves including the initial solve.
+   * - ``consecutive_checks``
+     - ``int``
+     - Optional
+     - ``1``
+     - Number of consecutive passing physical mesh comparisons.
 
 Returns: None.
 

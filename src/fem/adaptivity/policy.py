@@ -6,7 +6,7 @@ from math import factorial
 
 import numpy as np
 from skfem import InteriorFacetBasis
-from .remeshing import adapt_candidate
+from .remeshing import adapt_candidate, adapt_growth_candidate
 from ._budget import RefinementLimit, field_dofs, resource_limits
 from ._volume import derivative_operators, material_from_volume, modal_volume
 from fem.common.discretization import DEFAULT_QUADRATURE_ORDER
@@ -56,12 +56,14 @@ def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
     limit, tolerance = validate_controls(max_refinements, adaptive_tolerance, error_type)
     limits = resource_limits(max_elements, max_dofs)
     goal_check = getattr(owner, "_goal_check", None)
+    growth_scale = 1.
 
     def restore(state):
         owner.__dict__.clear()
         owner.__dict__.update(state)
 
     def update_mesh(weights, *, shell=False):
+        nonlocal growth_scale
         saved = owner.__dict__.copy()
         owner._adaptive_limits = limits
         data = getattr(owner, "mesh_data", None)
@@ -72,7 +74,14 @@ def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
                 owner._refine_absorber()
                 history[-1]["refinement_backend"] = "pml_layers"
             elif native is not None:
-                adapt_candidate(owner, native.dim(), weights, lambda: refine(weights), history[-1], periodic=periodic)
+                record = history[-1]
+                controlled = (weights is not None and native.dim() > 1
+                              and getattr(owner, "_marking_strategy", None) == "growth")
+                if controlled:
+                    growth_scale = adapt_growth_candidate(owner, native.dim(), weights, lambda: refine(weights),
+                                                          record, periodic, growth_scale)
+                else:
+                    adapt_candidate(owner, native.dim(), weights, lambda: refine(weights), record, periodic=periodic)
             else:
                 refine(weights)
         except Exception:
@@ -81,6 +90,9 @@ def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
         finally:
             owner.__dict__.pop("_adaptive_limits", None)
             owner.__dict__.pop("_previous_cell_count", None)
+            owner.__dict__.pop("_growth_retry_limit", None)
+            owner.__dict__.pop("_previous_physical_count", None)
+            owner.__dict__.pop("_growth_marking_scale", None)
 
     history = []
     last_usable = None

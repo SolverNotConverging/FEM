@@ -20,7 +20,7 @@ from fem.common.errors import ConfigurationError, GeometryError, SolverError
 from fem.common.linalg import resolve_backend
 from fem.common.materials import bulk_values
 from fem.common.radiation_pml import shell_matrix
-from fem.common.progress import frequency_steps
+from fem.common.progress import adaptation_samples, frequency_steps
 from fem.common.tet_hcurl import conductor_current, tetrahedral_element
 from fem.common.validation import finite_real, positive_integer, positive_real, real_array
 from fem.scattering.meshing import RadiationBoxSolver, build_mesh
@@ -193,7 +193,7 @@ class AntennaSolver3D(RadiationBoxSolver):
             positive_real(tolerance, "tolerance"), minimum, checks))
 
     def mesh(self, preset: str | None=None, *, max_element_size=None, wavelength_elements=None, cad_point_size=None, element_order=2,
-             quadrature_order=DEFAULT_QUADRATURE_ORDER):
+             quadrature_order=DEFAULT_QUADRATURE_ORDER, geometry_tolerance=None, resolve_skin_depth=False):
         preset = mesh_preset(preset, max_element_size=max_element_size, wavelength_elements=wavelength_elements)
         if wavelength_elements is not None:
             if max_element_size is not None:
@@ -203,12 +203,12 @@ class AntennaSolver3D(RadiationBoxSolver):
             cad_point_size = positive_real(cad_point_size, "cad_point_size")
         if self._adaptive_sizes is not None:
             return self._mesh_at(self._mesh_frequency, max_element_size, element_order, quadrature_order,
-                                 self._wavelength_elements, self._cad_point_size, preset)
+                                 self._wavelength_elements, self._cad_point_size, preset, geometry_tolerance, resolve_skin_depth)
         return self._mesh_at(self.frequency, max_element_size, element_order, quadrature_order,
-                             wavelength_elements, cad_point_size, preset)
+                             wavelength_elements, cad_point_size, preset, geometry_tolerance, resolve_skin_depth)
 
     def _mesh_at(self, frequency, max_element_size, element_order, quadrature_order,
-                 wavelength_elements, cad_point_size, preset=None):
+                 wavelength_elements, cad_point_size, preset=None, geometry_tolerance=None, resolve_skin_depth=False):
         element_order, quadrature_order = field_orders(element_order, quadrature_order, (1, 2))
         if not self._regions:
             raise GeometryError("Add antenna and feed geometry before meshing.")
@@ -225,10 +225,14 @@ class AntennaSolver3D(RadiationBoxSolver):
             adaptive_sizes=self._adaptive_sizes,
             material_aware=material_aware,
             cad_point_size=point_size,
+            wavelength=C_0 / frequency, resolve_skin_depth=resolve_skin_depth,
+            geometry_tolerance=size / 64 if preset and geometry_tolerance is None else geometry_tolerance,
+            port_apertures=[p.bounds for p in self._ports.values() if isinstance(p, WaveguidePort)],
             port_gaps={p.name: p.gap for p in self._ports.values() if isinstance(p, DiscretePort)},
         )
         snapshot = replace(snapshot, info={**snapshot.info, "mesh_preset": preset, "cad_point_size": point_size})
         self._attach_pml(physical, snapshot, faces, element_order, quadrature_order)
+        self._physics_mesh_options = dict(geometry_tolerance=geometry_tolerance, resolve_skin_depth=resolve_skin_depth)
         self._mesh_auto_materials = material_aware
         self._mesh_preset = preset
         self._wavelength_elements, self._mesh_frequency = wavelength_elements, frequency
@@ -236,13 +240,28 @@ class AntennaSolver3D(RadiationBoxSolver):
         self._size, self.result = size, None
         return self.mesh_data
 
-    def _prepare(self, max_frequency):
+    def _ensure_mesh(self, max_frequency):
         if not self._ports:
             raise ConfigurationError("Add at least one waveguide or discrete port.")
         if self._mesh is None or (self._mesh_auto_materials and self._mesh_frequency < max_frequency):
-            self._mesh_at(max_frequency, None if self._mesh_auto_materials else self._size,
-                          wavelength_elements=self._wavelength_elements, cad_point_size=self._cad_point_size, preset=self._mesh_preset,
-                          **self._mesh_orders)
+            if self._mesh is not None:
+                target = self._driven_mesh_size(C_0 / max_frequency, self._mesh_orders["element_order"],
+                                                None, self._mesh_preset, self._wavelength_elements)
+                if target >= self._size and not self._physics_mesh_options["resolve_skin_depth"]:
+                    self._mesh_frequency = max_frequency
+                    return
+                from fem.common._mesh_sizing import nodal_size_targets
+                self._adaptive_sizes = nodal_size_targets(self.mesh_data.coordinates, self.mesh_data.elements,
+                                                         slice(0, 0), self._size)
+            try:
+                self._mesh_at(max_frequency, None if self._mesh_auto_materials else self._size,
+                              wavelength_elements=self._wavelength_elements, cad_point_size=self._cad_point_size,
+                              preset=self._mesh_preset, **self._physics_mesh_options, **self._mesh_orders)
+            finally:
+                self._adaptive_sizes = None
+
+    def _prepare(self, max_frequency):
+        self._ensure_mesh(max_frequency)
         quadrature = self._mesh_orders["quadrature_order"]
         basis = Basis(
             self._mesh, tetrahedral_element(self._mesh_orders["element_order"]),
@@ -332,22 +351,40 @@ class AntennaSolver3D(RadiationBoxSolver):
 
     def sweep(self, *, frequencies, backend="auto", max_refinements=8, adaptive_tolerance=None,
               max_elements=None, max_dofs=None, pml_tolerance=None, pml_observable=None,
-              max_pml_refinements=3):
-        """Adapt at the highest frequency in hertz and reuse that mesh at every lower frequency."""
+              max_pml_refinements=3, adaptation_frequencies=None):
+        """Adapt at representative frequencies and evaluate all ports on the final shared mesh."""
         fs = real_array(frequencies, "frequencies")
         if fs.ndim != 1 or not len(fs) or (fs <= 0).any() or (np.diff(fs) <= 0).any():
             raise ConfigurationError("Sweep frequencies must be positive and strictly increasing.")
         selected = resolve_backend(backend)
+        from fem.adaptivity.policy import validate_controls
+        remaining, _ = validate_controls(max_refinements, adaptive_tolerance if adaptive_tolerance is not None else .02,
+                                         ConfigurationError)
+        samples = adaptation_samples(fs, adaptation_frequencies)
+        adapted = []
+        for index, frequency in enumerate(samples[:-1]):
+            if remaining < 2:
+                break
+            budget = max(1, remaining // (len(samples) - index))
+            self._ensure_mesh(fs[-1])
+            preliminary, _ = self._adapt_frequency(frequency, selected, budget, adaptive_tolerance, max_elements,
+                                                    max_dofs, pml_tolerance, pml_observable, max_pml_refinements)
+            remaining -= len(preliminary.solve_info["adaptive_history"]) - 1
+            max_pml_refinements -= sum(step["status"] == "pml_refine" for step in preliminary.solve_info["adaptive_history"])
+            adapted.append(float(frequency))
+        adapted.append(float(fs[-1]))
         lower = []
         for frequency in frequency_steps(fs):
             if frequency == fs[-1]:
                 highest, prepared = self._adapt_frequency(
-                    frequency, selected, max_refinements, adaptive_tolerance, max_elements, max_dofs,
+                    frequency, selected, remaining, adaptive_tolerance, max_elements, max_dofs,
                     pml_tolerance, pml_observable, max_pml_refinements)
                 highest.metadata["mesh_adaptation_frequency"] = frequency
+                highest.metadata["mesh_adaptation_frequencies"] = adapted
             else:
                 case = self._solve(frequency, selected, *prepared)
                 case.metadata["mesh_adaptation_frequency"] = highest.frequency
+                case.metadata["mesh_adaptation_frequencies"] = adapted
                 lower.append(case)
         self.result = AntennaSweep((*lower, highest))
         return self.result

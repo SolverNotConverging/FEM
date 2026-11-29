@@ -19,7 +19,7 @@ from fem.common.validation import positive_integer, positive_real
 from fem.common.discretization import DEFAULT_QUADRATURE_ORDER
 from fem.adaptivity._budget import check_candidate
 from fem.adaptivity.marking import RFAdaptivityMixin
-from fem.common._mesh_sizing import append_size_view, nodal_size_targets, preset_edge, size_view
+from fem.common._mesh_sizing import append_size_view, curve_size_fields, nodal_size_targets, preset_edge, size_view
 
 _lock = RLock()
 
@@ -28,6 +28,7 @@ class RadiationBoxSolver(RFAdaptivityMixin, ElectromagneticSolverMixin):
     def _configure_pml(self, thickness, layers):
         self._mesh_orders = {"element_order": self._default_element_order, "quadrature_order": DEFAULT_QUADRATURE_ORDER}
         self._adaptive_sizes = None
+        self._physics_mesh_options = dict(geometry_tolerance=None, resolve_skin_depth=False)
         self._mesh_auto_materials = True
         self._mesh_preset = "normal"
         self._wavelength_elements = None
@@ -243,14 +244,26 @@ class RadiationBoxSolver(RFAdaptivityMixin, ElectromagneticSolverMixin):
                                                  refinement_factor=self._refinement_factor)
         try:
             self.mesh(preset=self._mesh_preset, max_element_size=None if self._mesh_auto_materials else self._size,
-                      wavelength_elements=self._wavelength_elements, **self._mesh_orders)
+                      wavelength_elements=self._wavelength_elements, **self._physics_mesh_options, **self._mesh_orders)
         finally:
             self._adaptive_sizes = None
 
 
-def _local_sizes(gmsh, refinements, origin, scale, size, view, material_entities):
+def _boundary_transition(gmsh, entities, small, maximum):
+    """Grade from an OCC boundary to the background size in model coordinates."""
     fields = gmsh.model.mesh.field
-    ids = []
+    distance = fields.add("Distance")
+    dim = entities[0][0]
+    fields.setNumbers(distance, ("PointsList", "CurvesList", "SurfacesList")[dim], [tag for _, tag in entities])
+    threshold = fields.add("Threshold")
+    for key, value in (("InField", distance), ("SizeMin", small), ("SizeMax", maximum),
+                       ("DistMin", 0.), ("DistMax", 2 * (maximum - small))):
+        fields.setNumber(threshold, key, value)
+    return threshold
+
+
+def _local_sizes(gmsh, refinements, origin, scale, size, view, material_entities, ids):
+    fields = gmsh.model.mesh.field
     for (dim, entity), index in material_entities.items():
         if index <= 1:
             continue
@@ -283,11 +296,14 @@ def _local_sizes(gmsh, refinements, origin, scale, size, view, material_entities
         fields.setAsBackgroundMesh(combined)
 
 
-def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, refinements=(),
-               adaptive_sizes=None, material_aware=False, cad_point_size=None):
+def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port_apertures=(), refinements=(),
+               adaptive_sizes=None, material_aware=False, cad_point_size=None, geometry_tolerance=None,
+               resolve_skin_depth=False, wavelength=None):
     import gmsh
 
     dim = len(ranges)
+    if not isinstance(resolve_skin_depth, (bool, np.bool_)):
+        raise ConfigurationError("resolve_skin_depth must be a boolean.")
     port_gaps = {} if port_gaps is None else port_gaps
     box = (shapes.Rectangle if dim == 2 else shapes.Box)(bounds=ranges)
     origin = np.array(ranges)[:, 0]
@@ -340,13 +356,53 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, refi
             if adaptive_sizes is not None:
                 view = size_view(gmsh, adaptive_sizes, origin, scale)
             material_entities = {}
+            ids = curve_size_fields(gmsh, geometry_tolerance, scale, size, surfaces=dim == 3)
+            conductors = []
+            for entity, owner in owners.items():
+                if not owner:
+                    continue
+                material = regions[owner - 1][1]
+                if material == materials.PEC or isinstance(material, (materials.GoodConductor, materials.SurfaceImpedance)):
+                    conductors.append(entity)
+                elif resolve_skin_depth and isinstance(material, materials.Material):
+                    k_imag = abs(np.sqrt(complex(np.prod(bulk_values(material, form="scalar")))).imag)
+                    if k_imag > 0:
+                        half_depth = wavelength / (4 * np.pi * k_imag)
+                        if half_depth < size:
+                            faces = gmsh.model.getBoundary([entity], oriented=False)
+                            if faces:
+                                ids.append(_boundary_transition(gmsh, faces, half_depth * scale, size * scale))
+                                # Enforce the cap directly on the CAD face even between distance-field samples.
+                                boundary_size = gmsh.model.mesh.field.add("Constant")
+                                gmsh.model.mesh.field.setNumbers(boundary_size, "CurvesList" if dim == 2 else "SurfacesList",
+                                                                [tag for _, tag in faces])
+                                gmsh.model.mesh.field.setNumber(boundary_size, "VIn", half_depth * scale)
+                                gmsh.model.mesh.field.setNumber(boundary_size, "VOut", size * scale)
+                                ids.append(boundary_size)
             if material_aware:
+                if conductors:
+                    faces = gmsh.model.getBoundary(conductors, combined=True, oriented=False)
+                    edges = (faces if dim == 2 else
+                             sorted({edge for face in faces for edge in gmsh.model.getBoundary([face], oriented=False)}))
+                    if edges:
+                        ids.append(_boundary_transition(gmsh, edges, .5 * size * scale, size * scale))
+                for bounds in (*port_apertures, *(gap.bounds for gap in port_gaps.values())):
+                    limits = (np.asarray(bounds).reshape(dim, 2) - origin[:, None]) * scale
+                    widths = np.ptp(limits, axis=1)
+                    local = min(.7 * size * scale, widths[widths > 0].min() / 3)
+                    field = gmsh.model.mesh.field.add("Box")
+                    for axis, (lo, hi) in zip("XYZ", limits):
+                        gmsh.model.mesh.field.setNumber(field, axis + "Min", lo - local / 2)
+                        gmsh.model.mesh.field.setNumber(field, axis + "Max", hi + local / 2)
+                    for key, value in (("VIn", local), ("VOut", size * scale), ("Thickness", size * scale)):
+                        gmsh.model.mesh.field.setNumber(field, key, value)
+                    ids.append(field)
                 for entity, owner in owners.items():
                     if owner:
                         material = regions[owner - 1][1]
                         if isinstance(material, materials.Material):
                             material_entities[entity] = np.sqrt(abs(np.prod(bulk_values(material, form="scalar"))))
-            _local_sizes(gmsh, refinements, origin, scale, size, view, material_entities)
+            _local_sizes(gmsh, refinements, origin, scale, size, view, material_entities, ids)
             if cad_point_size is not None:
                 # Explicit CAD vertex lengths replace Gmsh's automatic point sizing.
                 # Apply the finest adjacent material last at shared vertices.

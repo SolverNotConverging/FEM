@@ -27,6 +27,80 @@ def diagnostics(result):
     return result.metadata if hasattr(result, "metadata") else result.solve_info
 
 
+@pytest.mark.parametrize("refinement", ["manual", "adaptive"])
+def test_higher_frequency_sweep_keeps_accepted_intervals(refinement):
+    solver, options = modal_case("scalar")
+    solver.mesh("Fine")
+    if refinement == "manual":
+        solver.refine(4)
+    else:
+        solver.solve(backend="cpu", max_refinements=1, adaptive_tolerance=1e-12, **options)
+    nodes = solver.mesh_data.nodes.copy()
+    low, high = solver.sweep(frequencies=[c, 1.01*c], max_refinements=0, backend="cpu", **options)
+    for result in (low, high):
+        np.testing.assert_array_equal(result.mesh_data.coordinates.ravel(), nodes)
+    resized = solver._frequency_case(20*c).mesh_data
+    assert np.isin(nodes, resized.nodes).all()
+    assert np.diff(resized.nodes).max() <= 1.000001 / 200
+
+
+def test_sweep_samples_resonance_on_shared_final_mesh():
+    solver, options = modal_case("scalar")
+    frequencies = c * np.array([.92, .95, 1., 1.02])
+    results = list(solver.sweep(frequencies=frequencies, adaptation_frequencies=frequencies[1:2],
+                                max_refinements=2, adaptive_tolerance=1e-12, backend="cpu", **options))
+    for result in results:
+        np.testing.assert_array_equal(result.solve_info["mesh_adaptation_frequencies"], frequencies[[1, -1]])
+        np.testing.assert_array_equal(result.mesh_data.coordinates, results[-1].mesh_data.coordinates)
+    assert results[-1].solve_info["max_refinements"] == 1
+
+
+def test_component_goal_tolerances_and_consecutive_passes():
+    solver, _ = modal_case("scalar")
+    solver.configure_goal_convergence(lambda r: r, relative_tolerance=[.01, 0], absolute_tolerance=[0, .001],
+                                      minimum_passes=4, consecutive_checks=2)
+    history = []
+    for step, (small, passed) in enumerate([(0, False), (.0005, False), (.005, False), (.0054, False), (.0057, True)]):
+        record = {}
+        assert solver._goal_check([1000 + step, small], history, record) == passed
+        history.append(record)
+    assert record["goal_physical_passes"] == 5 and record["goal_successful_checks"] == 2
+
+
+def test_driven_curvature_and_bulk_loss_size_the_material_boundary():
+    from fem import Material, ScatteringSolver2D
+    solver = ScatteringSolver2D(frequency=c, x_range=(-1., 1.), y_range=(-1., 1.), polarization="TM")
+    solver.add_geometry(shape=shapes.Circle(center=(0., 0.), radius=.14), material=Material(epsilon=2-20j))
+    counts = []
+    for settings in ({}, {"geometry_tolerance": .0003}, {"resolve_skin_depth": True}):
+        mesh = solver.mesh(max_element_size=.14, **settings)
+        counts.append(np.count_nonzero(np.isclose(np.linalg.norm(mesh.coordinates, axis=1), .14)))
+    assert counts[1] > counts[0] and counts[2] > counts[0]
+
+
+def test_normal_antenna_mesh_resolves_the_port_aperture():
+    from benchmarks.analytical.amr_observables import two_port_guide
+    solver = two_port_guide()
+    counts = []
+    for settings in ({"max_element_size": .2}, {"preset": "Normal"}):
+        mesh = solver.mesh(**settings)
+        x, y, z = mesh.coordinates.T
+        counts.append(np.count_nonzero(np.isclose(z, .275) & (abs(x) <= .36 + 1e-10) & (abs(y) <= .15 + 1e-10)))
+    assert counts[1] > counts[0]
+
+
+def test_cylinder_growth_feedback_retries_before_assembly():
+    from benchmarks.analytical.amr_observables import inclusion
+    result, _, measured, exact = inclusion(None, dict(backend="cpu", max_refinements=2,
+                                                     max_pml_refinements=0, adaptive_tolerance=1e-9))
+    first, middle, last = result.solve_info["adaptive_history"]
+    assert first["growth_retries"] >= 1
+    for start, end in ((first, middle), (middle, last)):
+        assert start["achieved_growth"] == pytest.approx(end["elements"] / start["elements"])
+        assert 1 < start["achieved_growth"] < 2.
+    assert np.linalg.norm(measured - exact) / np.linalg.norm(exact) < .01
+
+
 def test_marking_weights_change_local_ranking_without_changing_residual():
     from skfem import Basis, MeshTet
     from fem.adaptivity.driven import driven_residual

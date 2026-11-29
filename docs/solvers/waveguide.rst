@@ -234,7 +234,7 @@ Frequency sweeps
 ----------------
 
 The ``_dispersion.py`` examples call ``solver.sweep(frequencies=..., num_modes=...)``.
-The highest frequency controls adaptive refinement. The solver reassembles the
+The highest frequency sets the wavelength target. Adaptation also samples the band centre when the budget permits. The solver reassembles the
 operators on its final physical mesh for each lower frequency. The iterator yields
 mode sets in ascending frequency order for plotting and saving.
 Plot them with ``fem.plot_dispersion``:
