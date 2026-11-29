@@ -30,11 +30,15 @@ def adapt_growth_candidate(owner, dim, weights, build, record, periodic, strengt
         except OversizedCandidate as exc:
             vars(owner).clear()
             vars(owner).update(accepted)
-            strength *= np.clip((target - 1) / (exc.growth - 1), .35, .85)
+            excess_ratio = np.clip((target - 1) / (exc.growth - 1), .35, .85)
+            strength *= excess_ratio ** (1 / dim)
     achieved = len(owner.mesh_data.elements) / before
     record.update(achieved_growth=achieved, growth_retries=attempt)
     owner._refinement_factor = factor
-    return float(np.clip(strength * (target - 1) / max(achieved - 1, .1), .1, 1.))
+    # Feedback measures a cell count but strength changes local edge lengths.
+    # Convert the excess-cell ratio to a linear correction in this dimension.
+    correction = ((target - 1) / max(achieved - 1, .1)) ** (1 / dim)
+    return float(np.clip(strength * correction, .1, 1.))
 
 
 def adapt_candidate(owner, dim, weights, build, record, *, periodic=False):
