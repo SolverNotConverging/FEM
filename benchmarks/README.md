@@ -88,7 +88,7 @@ python benchmarks/analytical/short_dipole.py --sizes 0.12 --element-order 2 --ba
 
 ## Current CUDA versus SciPy modal solvers (FEM and FDFD)
 
-The current [RTX 4070 Laptop / i9 CUDA versus SciPy benchmark](../docs/benchmarks/cuda_vs_scipy.rst)
+The current [RTX 4070 Laptop / i9 CUDA versus SciPy benchmark](../docs/benchmarks/cuda_vs_scipy_november.md)
 contains project-specific results, plots, timing boundaries and downloadable data.
 
 With the sibling FDFD checkout available and FEM's CUDA-enabled Python environment:

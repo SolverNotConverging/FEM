@@ -12,7 +12,7 @@ def test_3d_material_toggle_includes_boundary_surfaces(material):
     from fem.common.contracts import MeshSnapshot
     from fem.common.viewer import populate_3d
 
-    pv = pytest.importorskip("pyvista")
+    import pyvista as pv
     points = np.array([[0., 0., 0.], [1., 0., 0.], [0., 1., 0.], [0., 0., 1.]])
     mesh = MeshSnapshot(points, np.array([[0, 1, 2, 3]]), ("x", "y", "z"), {}, {
         "element_tags": np.array([1]), "physical_names": {1: "background"},
@@ -142,7 +142,7 @@ def test_electrostatic_viewer_selects_vectors_and_potential_with_overlays(capaci
 
 
 def test_arrows_follow_the_selected_phasor_part():
-    pv = pytest.importorskip("pyvista")
+    import pyvista as pv
     from fem.common.viewer import add_arrows
 
     points = np.random.default_rng(0).random((50, 3))

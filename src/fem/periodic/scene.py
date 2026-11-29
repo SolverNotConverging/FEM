@@ -1,5 +1,4 @@
 """Material-first geometry API for the periodic FEM implementations."""
-from dataclasses import replace
 from fem.common import materials, shapes
 from fem.common.errors import BackendCapabilityError, ConfigurationError, GeometryError
 from fem.common.scene import SceneMixin

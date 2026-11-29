@@ -1,211 +1,364 @@
-FEM Periodic Mode Solver
-========================
+Periodic Mode Solver
+====================
 
 .. contents:: On this page
    :local:
    :depth: 2
 
+Overview
+--------
+
+``fem.PeriodicModeSolver2D`` and ``fem.PeriodicModeSolver3D`` compute complex
+Floquet–Bloch propagation constants :math:`\beta = k_0 n_{\text{eff}}` and
+periodic field envelopes in a single unit cell repeated periodically along
+:math:`z` with period :math:`L`. They model closed periodic waveguides
+(iris-loaded filters, corrugated guides) and open leaky-wave structures
+terminated with transverse perfectly matched layers (PMLs).
+
+- ``PeriodicModeSolver2D`` solves 2D :math:`(x, z)` unit cells for decoupled
+  TE, TM, or both polarizations.
+- ``PeriodicModeSolver3D`` solves 3D :math:`(x, y, z)` unit cells with
+  full-vector tetrahedral edge elements.
+
+All lengths are in metres, frequencies in hertz, and constitutive parameters are
+relative. Fields use :math:`\exp(+i\omega t - i\beta z)` with periodic envelope
+:math:`\mathbf{u}(x, y, z + L) = \mathbf{u}(x, y, z)`; passive forward
+attenuation is :math:`\alpha = -\operatorname{Im}(\beta)` in Np/m.
+
 First example
 -------------
 
-After ``pip install -e .`` (see `getting started <../getting_started.md>`_), run from
-the repository root::
-
-    python examples/periodic/2d_uniform_cell.py
-
-The computed TEM effective index should be close to 1.5. The interactive viewer opens the completed result.
-
-This example opens the interactive viewer when calling ``show()``.
-For numerical runs without windows, omit ``show()`` or the plotting call;
-FEM results also offer ``plot()`` for static figures.
-
-Open the `first example <../../examples/periodic/2d_uniform_cell.py>`_ to change
-geometry and controls. The `example index <../../examples/periodic/README.rst>`_
-provides a learning order and more physical problems. Scripts run from any working directory once FEM is installed.
-
-Scripts that save results write to ``examples/periodic/outputs/<example>/``.
-
-Working with the solver
------------------------
-
-The 2D solver defaults to quadratic scalar triangles. The 3D solver uses
-20-function second-order Nédélec tetrahedra with two tangential functions
-per edge and per face. The periodic map pairs both edge and face traces.
-Set ``mesh(element_order=1)`` for first order in either dimension.
-
-Place a transverse absorber with ``add_pml(thickness="auto", sigma_max="auto",
-direction="x+")`` above a grounded slab. Use ``direction="all"`` on a rod
-that radiates through all four transverse faces. A 2D x-z cell supports
-x− and x+. A 3D cell also supports y− and y+. The z faces form the Bloch
-pair. Add the geometry first and leave vacuum between it and the PML.
-The `modal PML convergence check <../adaptivity.rst#automatic-pml-for-effective-index-solves>`_
-records the sensitivity of each returned complex index.
-
-Compare lossless and lossy TEM propagation with the homogeneous-medium solution::
-
-    python benchmarks/analytical/uniform_periodic_medium.py --check
-
-The `benchmark guide <../../benchmarks/README.md>`_ explains the analytical
-complex effective index, passive attenuation, and output tables and plots.
-
-1. Construct the solver with keyword arguments and physical lengths in metres.
-2. Add geometry, material properties, and boundary or excitation conditions.
-3. Choose an initial mesh with ``mesh("Fine")`` or use the default ``Normal``. See the `nine presets and adaptive marking rules <../adaptivity.rst>`_.
-4. Call ``solve(...)`` to generate the mesh automatically and adapt it. Set ``max_refinements=0`` for a fixed mesh.
-5. Inspect diagnostics, then call ``show()``, ``plot()``, or ``save(path)`` explicitly.
-
-
-Workflow
---------
+This 2D unit cell solves the fundamental forward Bloch mode of a 20 mm wide,
+5 mm long dielectric-filled (:math:`\varepsilon_r = 2.25`) PEC cell at 10 GHz:
 
 .. code-block:: python
 
     import fem
 
     dielectric = fem.Material(name="uniform dielectric", epsilon=2.25)
-    solver = fem.PeriodicModeSolver2D(frequency=10e9, x_range=.02, z_range=.005,
-                                      background_material=dielectric)
+    solver = fem.PeriodicModeSolver2D(
+        frequency=10e9, x_range=0.02, z_range=0.005,
+        background_material=dielectric, boundary=fem.materials.PEC,
+    )
     solver.mesh("Normal")
-    result = solver.solve(num_modes=1, neff_guess=.66, direction="forward", max_refinements=2)
-    result.save("periodic.h5")
+    modes = solver.solve(
+        num_modes=1, neff_guess=1.5, direction="forward",
+        max_refinements=2, backend="auto",
+    )
+
+    print(f"neff = {modes[0].neff:.6f}, alpha = {modes[0].alpha:.3e} Np/m")
+
+    modes.save("periodic.h5")
     loaded = fem.load("periodic.h5")
-    figure = loaded.plot(component="Ey", mode=0)
     loaded.show()
 
-``solve()`` automatically meshes when needed and never saves or opens a window.
-The adaptive defaults are two refinements and a relative tolerance of 0.05.
-The example allows two adaptive refinements. Geometry edits invalidate
-``mesh_data`` and ``result``; an automatic rebuild reuses explicit mesh settings.
+Step-by-step walkthrough
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-``show()`` opens the interactive PyVista/Qt viewer (``fem view result.h5`` opens saved
-archives). Saving and loading work without a display.
+1. **Create the solver:** ``PeriodicModeSolver2D(frequency=10e9, x_range=0.02, z_range=0.005, ...)``
+   creates a 2D :math:`x\text{–}z` cell with transverse span 20 mm, periodic
+   length :math:`L = 5` mm along :math:`z`, PEC walls on :math:`x`, and a
+   uniform dielectric with :math:`\varepsilon_r = 2.25`.
+2. **Build the periodic mesh:** ``mesh("Normal")`` generates a triangular mesh
+   with matching periodic nodes on the :math:`z_{\min}` and :math:`z_{\max}`
+   faces using quadratic scalar elements by default.
+3. **Solve the quadratic Bloch eigenproblem:** ``solve(num_modes=1, neff_guess=1.5, direction="forward", ...)``
+   solves for the complex effective index nearest 1.5, selects the forward
+   branch by physical power flow, and runs up to two adaptive refinement passes.
+   For this uniform TM TEM mode, :math:`n_{\text{eff}} = \sqrt{2.25} = 1.5`.
+4. **Inspect, save, and display:** ``modes[0]`` provides ``neff``, ``beta``,
+   ``alpha``, ``residual``, and ``fields``. ``save(...)`` writes an HDF5
+   archive, ``fem.load(...)`` reopens it, and ``show()`` opens the interactive
+   viewer with Bloch phase animation.
 
-The field viewer offers **E** and **H** as VTK arrows. The 2D camera opens facing
-the x-z plane with z increasing to the right and x increasing upward. Drag to rotate, Shift-drag to pan, or scroll to zoom.
-**Reset view** restores the face-on view. Both 2D
-and 3D cells display all three Cartesian components. For a 2D cell, the
-samples lie in x-z and an out-of-plane field points along y. Select **Mesh**
-or **Material** to see the cell geometry alongside the arrows.
+Workflow
+--------
 
-Electromagnetic fields use ``exp(+i*omega*t)`` and guided propagation
-``exp(-i*beta*z)``. Passive constitutive values have nonpositive imaginary
-parts; forward attenuation is ``-Im(beta)``.
+Every periodic simulation follows five stages:
 
-Select a mode and choose ``real`` or ``imag`` in the viewer. Click
-**Animate phase** or set **Phase** in degrees to display the physical
-Bloch field. Each frame multiplies the stored periodic envelope by
-:math:`\exp[-i\beta(z-z_{\min})+i\omega t]`, including attenuation
-across the cell. The colour and arrow scales are fixed during playback.
-The same controls are available when viewing a saved result.
+1. **Construct** ``fem.PeriodicModeSolver2D`` or ``fem.PeriodicModeSolver3D``
+   with frequency, cell dimensions (``z_range`` is the periodic axis),
+   background material, and exterior transverse boundary.
+2. **Build the unit cell** using ``add_geometry``, ``add_rectangle``,
+   ``add_circle``, ``add_polygon`` (2D), or ``add_box``, ``add_sphere``,
+   ``add_cylinder`` (3D). Add optional ``add_mesh_refinement`` and transverse
+   ``add_pml`` for radiating/leaky structures.
+3. **Discretize** with ``mesh("Normal")`` (or another preset / explicit size),
+   or let ``solve()`` build the mesh automatically.
+4. **Solve or sweep** with ``solve(...)`` at one frequency or
+   ``sweep(frequencies=...)`` for Brillouin/dispersion diagrams.
+5. **Post-process** via ``modes[i]``, ``plot(...)``, ``plot_dispersion()``,
+   ``save(...)``, and ``show()``.
 
-Reciprocity and forward Bloch modes
+Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates
+``result``. ``solve()`` and ``sweep()`` never save files or open windows
+automatically.
+
+Key API
+-------
+
+.. list-table:: Important solver and result API
+   :header-rows: 1
+   :widths: 24 38 38
+
+   * - Function / Method
+     - Arguments and defaults
+     - Usage
+   * - ``PeriodicModeSolver2D``
+     - ``frequency``, ``x_range``, ``z_range``, ``polarization='both'``,
+       ``background_material=vacuum``, ``boundary=materials.PEC``
+     - Create a 2D :math:`(x, z)` periodic unit-cell solver. ``polarization``
+       accepts ``'TE'``, ``'TM'``, or ``'both'``.
+   * - ``PeriodicModeSolver3D``
+     - ``frequency``, ``x_range``, ``y_range``, ``z_range``,
+       ``background_material=vacuum``, ``boundary=materials.PEC``
+     - Create a full-vector 3D :math:`(x, y, z)` periodic unit-cell solver.
+   * - ``add_geometry``
+     - ``shape``, ``material``, ``name=None``, ``clip=False``
+     - Place a bulk ``Material``, ``PEC``, or ``PMC`` shape in the unit cell.
+       Shortcuts: ``add_rectangle``, ``add_circle``, ``add_polygon`` (2D);
+       ``add_box``, ``add_sphere``, ``add_cylinder`` (3D).
+   * - ``add_pml``
+     - ``thickness='auto'``, ``order=3``, ``sigma_max=None``,
+       ``direction='all'``, ``target_reflection=1e-4``,
+       ``neff_relative_tolerance=0.01``, ``neff_absolute_tolerance=1e-5``,
+       ``max_pml_checks=3``
+     - Add a transverse PML on ``x-``/``x+`` (2D and 3D) or ``y-``/``y+`` (3D).
+       The :math:`z` faces remain periodic. Place geometry first and leave
+       vacuum between the structure and PML.
+   * - ``add_mesh_refinement``
+     - ``shape``, ``max_element_size``, ``name=None``
+     - Refine elements locally inside a 2D or 3D shape.
+   * - ``mesh``
+     - ``preset=None``, ``max_element_size=None``, ``wavelength_elements=None``,
+       ``element_order=2``, ``quadrature_order=5``, ``geometry_tolerance=None``
+       (plus ``pml_layers=3``, ``resolution=None`` in 2D; ``material_aware=True``
+       in 3D)
+     - Generate a periodic conforming mesh with matched master/slave :math:`z`
+       faces. Pass ``element_order=1`` for first-order elements.
+   * - ``solve``
+     - ``neff_guess=None``, ``num_modes=4``, ``direction='forward'``,
+       ``eigensolver='auto'``, ``backend='auto'``,
+       ``eigensolver_tolerance=1e-10``, ``residual_tolerance=1e-8``,
+       ``max_pml_fraction=0.5``, ``max_refinements=2``,
+       ``adaptive_tolerance=0.05`` (3D also accepts ``ncv``, ``max_iterations``,
+       ``divergence_tolerance=1e-6``)
+     - Solve the quadratic Bloch eigenproblem; returns ``PeriodicModeSet``.
+   * - ``sweep``
+     - ``frequencies``, ``max_refinements=2``, ``adaptive_tolerance=0.05``,
+       ``adaptation_frequencies=None``, ``**solve_options``
+     - Solve across ascending frequencies on a shared adapted mesh; returns
+       ``PeriodicSweepResult``.
+   * - ``modes.plot`` / ``sweep.plot_dispersion``
+     - ``component=None``, ``quantity='real'``, ``mode=0`` /
+       ``show=False``, ``connect=False``
+     - Plot fields (Matplotlib for scalars, PyVista for ``'E vector'``/``'H vector'``)
+       or unconnected scatter dispersion plots :math:`n_{\text{eff}}(f)`.
+   * - ``modes.save`` / ``modes.show``
+     - ``path`` / ``block=True``
+     - Save to HDF5 (lazy-loaded on sweeps via ``fem.load(path)``) or open the
+       interactive viewer.
+
+For complete signatures, adaptivity controls (``configure_adaptivity``,
+``configure_goal_convergence``, ``configure_mode_refinement``), and sweep
+methods, see the `periodic API reference <../api/periodic.rst>`_ and
+`materials and shapes <../materials_and_shapes.rst>`_.
+
+Execution, formulation, and outputs
 -----------------------------------
 
-For the scalar and diagonal materials and transverse PMLs supported here,
-the assembled polynomial in :math:`n=\beta/k_0` obeys
+Mathematical formulation and discretization
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Writing the electromagnetic field in Bloch form
+:math:`\mathbf{E}(\mathbf{r}) = \mathbf{u}(\mathbf{r})\exp(-i\beta z)` with
+:math:`\mathbf{u}` periodic across :math:`z_{\min}` and :math:`z_{\max}` yields
+a quadratic eigenvalue problem in the complex effective index
+:math:`n = \beta / k_0`:
 
 .. math::
 
-   Q(n)=A_0+nA_1+n^2A_2,\qquad
-   A_0^T=A_0,\quad A_1^T=-A_1,\quad A_2^T=A_2 .
+   Q(n)\,\mathbf{x} = \left(A_0 + n A_1 + n^2 A_2\right)\mathbf{x} = \mathbf{0} .
 
-Thus :math:`Q(-n)=Q(n)^T` and the complex roots occur in pairs :math:`n,-n`.
-The identity holds with loss and with an asymmetric cell. The linear term
-generally survives, so discarding it changes the spectrum.
-``solve(direction="forward")`` selects modes from this quadratic solve using
-real longitudinal power in the physical region. For evanescent modes it uses
-decay towards increasing z. A forward-power mode can have negative real
-effective index.
+For the supported scalar and diagonal materials and transverse PMLs, the
+matrices satisfy :math:`A_0^T = A_0`, :math:`A_1^T = -A_1`, and
+:math:`A_2^T = A_2`, so :math:`Q(-n) = Q(n)^T` and roots occur in reciprocal
+pairs :math:`(n, -n)` even with material loss or asymmetric unit cells.
 
-The `one-way check for the 2D grounded-slab example <../../benchmarks/periodic_forward_bloch.py>`_
-computes a different, smaller eigenproblem. It eliminates the interior
-degrees of freedom of the full-field cell matrix. If :math:`S` is the resulting
-two-face matrix, set :math:`B=S_{LR}` and :math:`D=S_{LL}+S_{RR}`. Equilibrium
-of face traces in adjacent cells gives
+- **Forward mode selection:** ``direction="forward"`` picks the branch with
+  positive real longitudinal power in the physical (non-PML) region, or decay
+  along :math:`+z` for evanescent modes. A forward-power mode can have a
+  negative real effective index (backward-wave spatial harmonic).
+- **Elements:** ``PeriodicModeSolver2D`` defaults to quadratic scalar triangles.
+  ``PeriodicModeSolver3D`` defaults to 20-function second-order Nédélec
+  tetrahedra (two tangential DOFs per edge and per face) with periodic pairing
+  across both edge and face traces. Pass ``element_order=1`` to ``mesh()`` for
+  first-order elements.
+- **Materials:** Scalar and diagonal :math:`\boldsymbol{\varepsilon}_r` and
+  :math:`\boldsymbol{\mu}_r`, plus ``materials.PEC`` and ``materials.PMC``.
+- **Transverse PML:** ``add_pml(thickness="auto", sigma_max="auto", direction=...)``
+  runs the `modal PML convergence check <../adaptivity.rst#automatic-pml-for-effective-index-solves>`_
+  and records ``mode.pml_fraction`` and ``solve_info["pml_converged"]``.
 
-.. math::
+Execution, frequency sweeps, and acceleration
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-   B^T u_{j-1}+D u_j+B u_{j+1}=0 .
+- **Adaptive refinement:** ``solve()`` defaults to ``max_refinements=2`` and
+  ``adaptive_tolerance=0.05`` on the periodic residual estimator. Use
+  ``configure_goal_convergence(...)`` to track convergence of complex
+  :math:`n_{\text{eff}}` directly.
+- **Frequency sweeps:** ``sweep(frequencies=...)`` can adapt near the band
+  centre before adapting at the highest frequency. All returned cases use the
+  final shared periodic mesh. ``sweep.plot_dispersion()`` plots unconnected
+  scatter markers by default because modes can reorder across frequencies.
+- **CPU and GPU backends:** ``backend="auto"`` selects hybrid GPU Arnoldi with
+  CPU Ritz extraction when CUDA/cuDSS is available (keeping 3D periodic
+  postprocessing, physical filters, and the Maxwell residual estimator on GPU),
+  and falls back to SciPy CPU with a warning otherwise. ``backend="gpu"`` uses
+  fully resident CUDA Ritz extraction as well; ``backend="cpu"`` uses SciPy.
+  Dense QZ requires CPU. See `CPU and GPU acceleration <../acceleration.md>`_.
 
-Writing :math:`u_{j+1}=R u_j` gives :math:`B^T+D R+B R^2=0`. Cyclic
-reduction finds the solution that decays towards increasing z. Its eigenvalues
-are the right-decaying Bloch multipliers :math:`\lambda=\exp(-i\beta L)`.
-The principal logarithm gives one Brillouin zone. For a lossless propagating
-band, the multipliers lie on the unit circle. Selecting the outgoing
-subspace then requires a limiting-absorption prescription or a power-based
-split. The check below covers the strictly decaying antenna case and uses the
-`López Sancho surface iteration <https://doi.org/10.1088/0305-4608/14/5/016>`_.
+Independent one-way Bloch verification
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Run the one-way calculation on a fresh antenna mesh from the repository root.
-Add ``--archive`` to repeat it on the mesh saved by the 2D grounded-slab example.
+For leaky periodic cells, an independent verification script
+(`periodic_forward_bloch.py <../../benchmarks/periodic_forward_bloch.py>`_)
+eliminates interior cell DOFs to form a two-face transfer problem
+:math:`B^T u_{j-1} + D u_j + B u_{j+1} = 0` and solves
+:math:`B^T + D R + B R^2 = 0` via cyclic reduction for the right-decaying Bloch
+multipliers :math:`\lambda = \exp(-i\beta L)`. Run it from the repository root
+with ``python benchmarks/periodic_forward_bloch.py`` (add ``--archive`` to run
+on a saved 2D leaky-wave mesh). For the 20 GHz grounded-slab cell below, this
+agrees with an exact Floquet-harmonic radiation boundary
+(:math:`\partial_x h_m = -i k_{x,m} h_m`) to :math:`1.9 \times 10^{-6}` in
+complex effective index.
 
-.. code-block:: console
+Outputs, visualization, and persistence
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-    python benchmarks/periodic_forward_bloch.py
+``PeriodicModeSet`` supports indexing (``modes[0]``), iteration, ``modes.neff``,
+``modes.beta``, and ``modes.by_polarization("TE" | "TM")``. Each ``PeriodicMode``
+exposes ``index``, ``neff``, ``beta``, ``alpha``, ``pml_fraction``, ``residual``,
+``fields`` (periodic envelope), and ``metadata``.
 
-The check searches :math:`|n|\leq 1` at the cell frequency and compares
-PML strengths 5 and 10 on the same mesh. It matches modes by the overlap of
-the complex :math:`H_y` fields in the physical region. It reports the PML
-energy fraction, the ratio of RMS :math:`|H_y|` in the outer and inner fifths
-of the layer, and :math:`|\log(\lambda_{10}/\lambda_5)|`. For this antenna,
-the screen requires positive resolved power, overlap of at least 0.9, a
-layer ratio at most 1.02 at both strengths, and a log shift at most 0.02.
-These are example tolerances. The energy fraction alone can miss roots
-that move with the absorber, and a local field maximum can occur in a
-physical leaky mode. `Zhu and Lu analyze the spectrum of a PML-terminated
-slab <https://doi.org/10.1364/JOSAA.30.002090>`_.
+**Interactive viewer (``show()``):** Displays **E** and **H** as VTK vector
+arrows (2D opens facing the :math:`x\text{–}z` plane with :math:`z` right and
+:math:`x` up) and all three Cartesian components, with **Mesh** and **Material**
+toggles. Clicking **Animate phase** or setting **Phase** (degrees) multiplies
+the stored periodic envelope by :math:`\exp[-i\beta(z - z_{\min}) + i\omega t]`
+to show the physical propagating and attenuating Bloch wave across the cell with
+fixed arrow and colour scales.
 
-An independent check can remove the layer entirely. At the upper vacuum
-boundary, the outgoing Fourier harmonic :math:`h_m` satisfies
+**Persistence:** ``modes.save(path)`` and ``sweep.save(path)`` write atomic
+``fem-results`` HDF5 archives (schema ``1.0``) with mesh and material
+deduplication. Loaded sweeps (``fem.load(path)``) read individual frequency
+cases lazily on demand.
 
-.. math::
+More examples
+-------------
 
-   \partial_x h_m=-i k_{x,m}h_m,\qquad
-   k_{x,m}^2=k_0^2-(\beta+2\pi m/L)^2 .
+2D grounded-slab leaky-wave cell with automatic PML
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Choose the square-root branch by outgoing radiation or transverse decay
-at real phase constant and continue it to complex :math:`\beta`. At 20 GHz
-and nominal 0.27 mm mesh size, this boundary gave
-:math:`n=-0.013467-0.090917i` using harmonics :math:`m=-14,\ldots,14`.
-The one-way calculation with PML strength 15 agreed to
-:math:`1.9\times10^{-6}` in complex effective index at that mesh size.
-
-Persistence and API
--------------------
-
-Results use the ``fem-results`` HDF5 envelope, schema ``1.0``. Old archives
-are rejected. Loading supports inspection, plotting, and saving, not solver
-restart or Python callback restoration. Mode indices are zero-based.
-
-See the `API reference <../api/periodic.rst>`_ for supported configuration,
-results, units, defaults, and exceptions. Run bundled examples from the repository
-root with ``python examples/periodic/<example>.py``.
-
-See the `family example index <../../examples/periodic/README.rst>`_
-for learning order, output locations, and viewer requirements.
-
-Frequency sweeps
-----------------
-
-For geometry sweeps at a fixed frequency, see the
-`dielectric image-line perturbation pilot <image_line_pilot.rst>`_. It compares
-one- and two-strip cells and extracts leakage along constant-beta contours.
-
-The ``_dispersion.py`` examples call ``solver.sweep(frequencies=..., num_modes=...)``.
-The highest frequency sets the wavelength target. Adaptation also samples the band centre when the budget permits. The solver reassembles the
-operators on its final physical mesh for each lower frequency. The sweep stores mode sets in ascending frequency order.
+A PEC strip periodically perturbs a grounded :math:`\varepsilon_r = 10.2`
+dielectric slab at 20 GHz. Radiation escapes upward through an automatic PML on
+``x+``, and goal convergence stops refinement once :math:`\operatorname{Re}(n_{\text{eff}})`
+and :math:`\operatorname{Im}(n_{\text{eff}})` stabilize:
 
 .. code-block:: python
 
-    sweep = solver.sweep(frequencies=frequencies, num_modes=1, direction="forward", max_refinements=2)
-    sweep.save("sweep.h5")
-    sweep.show()
+    import fem
 
-The viewer opens on **E**. Select a frequency, mode, and **E** or **H** to inspect the field. Reopen the same viewer with ``fem.load("sweep.h5").show()``.
-Use ``sweep.plot_dispersion()`` to obtain a Matplotlib figure for export.
+    MM = 1e-3
+    substrate = fem.Material(name="antenna substrate", epsilon=10.2)
 
-``sweep.frequencies`` gives the frequencies in Hz. Each row of ``sweep.neff``
-contains the complex effective indices at that frequency.
-The real and imaginary panels use unconnected scatter markers. Mode numbers
-refer to the returned order at each frequency; modes can exchange places, so
-points are not joined across frequencies.
+    solver = fem.PeriodicModeSolver2D(
+        frequency=20e9, x_range=(0, 10 * MM), z_range=(0, 8 * MM),
+        polarization="TM", boundary=fem.materials.PEC,
+    )
+    solver.add_rectangle(
+        x_range=(0.0, 1.27 * MM), z_range=(0.0, 8.0 * MM),
+        name="grounded_dielectric_slab", material=substrate,
+    )
+    solver.add_rectangle(
+        x_range=(1.27 * MM, 1.32 * MM), z_range=(1.0 * MM, 2.0 * MM),
+        name="top_pec_perturbation", material=fem.materials.PEC,
+    )
+    solver.add_pml(thickness="auto", sigma_max="auto", direction="x+")
+
+    solver.mesh("Fine")
+    solver.configure_goal_convergence(
+        lambda modes: (modes.neff.real, modes.neff.imag),
+        relative_tolerance=0.01, absolute_tolerance=1e-5,
+    )
+    modes = solver.solve(
+        num_modes=1, neff_guess=0, direction="forward",
+        max_refinements=5, backend="auto",
+    )
+
+    print("neff:", modes.neff)
+    print("PML converged:", modes.solve_info["pml_converged"])
+    print("PML energy fraction:", modes[0].pml_fraction)
+    modes.show()
+
+3D iris-loaded WR-90 periodic waveguide filter
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+This 3D cell places two symmetric inductive PEC irises inside a WR-90
+rectangular waveguide (22.86 mm × 10.16 mm, period 8 mm) at 12 GHz and solves
+two forward Bloch modes:
+
+.. code-block:: python
+
+    import fem
+
+    MM = 1e-3
+    solver = fem.PeriodicModeSolver3D(
+        frequency=12e9, x_range=(0, 22.86 * MM), y_range=(0, 10.16 * MM),
+        z_range=(0, 8 * MM), boundary=fem.materials.PEC,
+    )
+    solver.add_box(
+        x_range=(0.0, 4.0 * MM), y_range=(0.0, 10.16 * MM), z_range=(3.6 * MM, 4.4 * MM),
+        name="left_iris", material=fem.materials.PEC,
+    )
+    solver.add_box(
+        x_range=(18.86 * MM, 22.86 * MM), y_range=(0.0, 10.16 * MM), z_range=(3.6 * MM, 4.4 * MM),
+        name="right_iris", material=fem.materials.PEC,
+    )
+
+    solver.mesh("Fine")
+    modes = solver.solve(
+        num_modes=2, neff_guess=0.7, direction="forward",
+        eigensolver_tolerance=1e-8, max_refinements=2, backend="auto",
+    )
+    print("neff:", modes.neff)
+    modes.show()
+
+Dispersion sweep
+~~~~~~~~~~~~~~~~
+
+Call ``sweep(frequencies=...)`` on either 2D or 3D periodic solvers to compute
+complex Bloch dispersion across a frequency band:
+
+.. code-block:: python
+
+    import numpy as np
+    import fem
+
+    solver = fem.PeriodicModeSolver2D(
+        frequency=10e9, x_range=0.02, z_range=0.005,
+        background_material=fem.Material(name="dielectric", epsilon=2.25),
+    )
+    solver.mesh("Normal")
+    sweep = solver.sweep(
+        frequencies=np.linspace(8e9, 12e9, 5),
+        num_modes=2, direction="forward", max_refinements=2, backend="auto",
+    )
+    sweep.save("periodic_dispersion.h5")
+    sweep.plot_dispersion(show=True)
+
+More runnable 2D and 3D periodic scripts (including 3D leaky-wave cells and
+dispersion post-processors) live in the
+`periodic example index <../../examples/periodic/README.rst>`_, and analytical
+TEM benchmarks are documented in the
+`benchmark guide <../../benchmarks/README.md>`_.

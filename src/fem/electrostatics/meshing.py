@@ -88,8 +88,8 @@ def _import_gmsh() -> object:
         import gmsh
     except Exception as exc:  # pragma: no cover - depends on host installation
         raise MeshError(
-            "Gmsh could not be imported; install the package dependencies with "
-            "`pip install -e fem.electrostatics[test]`."
+            "Gmsh could not be loaded. Check that the gmsh package and its "
+            "native runtime libraries are installed in this environment."
         ) from exc
     return gmsh
 
@@ -592,7 +592,4 @@ def discretize_simplices(
     )
 
 
-# Existing callers use this name for planar meshes.
-discretize_2d = discretize_simplices
-
-__all__ = ["FEMMesh", "MeshInfo", "discretize_1d", "discretize_2d", "discretize_simplices"]
+__all__ = ["FEMMesh", "MeshInfo", "discretize_1d", "discretize_simplices"]

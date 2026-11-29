@@ -61,11 +61,5 @@ class DiagonalMaterial:
     def isotropic(self) -> bool:
         return self.eps_r[0] == self.eps_r[1] == self.eps_r[2] and self.mu_r[0] == self.mu_r[1] == self.mu_r[2]
 
-    def eps_array(self) -> np.ndarray:
-        return np.asarray(self.eps_r, dtype=np.complex128)
-
-    def mu_array(self) -> np.ndarray:
-        return np.asarray(self.mu_r, dtype=np.complex128)
-
 
 __all__ = ["DiagonalMaterial", "MaterialInput", "diagonal_values"]

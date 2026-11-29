@@ -18,7 +18,7 @@ Quadratic elements span a 10 mm dielectric gap with εᵣ = 2. Plates held at 0 
 
 ![Parallel-plate electrostatics](data/parallel_plate_electrostatics/comparison.png)
 
-[Current data](data/parallel_plate_electrostatics/comparison.csv) · [October reference](../../benchmarks/reference_results/parallel_plate_electrostatics/comparison.csv) · [Potential profile](data/parallel_plate_electrostatics/potential.csv)
+[Current data](data/parallel_plate_electrostatics/comparison.csv) · [Potential profile](data/parallel_plate_electrostatics/potential.csv)
 
 ## Reproduce
 

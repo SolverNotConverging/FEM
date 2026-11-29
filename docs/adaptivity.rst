@@ -1,20 +1,23 @@
-FEM adaptivity policy
-=====================
+Adaptive mesh refinement
+========================
 
-Version 1.0.0 of the shared adaptive policy included in FEM. This library supplies error
-estimation and refinement policy to the FEM families. Assembly remains in
-the individual solvers.
-
-Users configure adaptation through their solver's ``solve`` method::
+Adaptive refinement solves the model, estimates discretization error, then
+updates the mesh where the error is concentrated. Set a mesh update budget
+and a residual tolerance when you call ``solve()``::
 
     result = solver.solve(max_refinements=2, adaptive_tolerance=0.05)
+    history = result.solve_info["adaptive_history"]
+    print(history[-1]["status"], result.solve_info["adaptive_converged"])
 
-Zero refinements means one solve on the initial mesh. Results expose stopping
-status, element counts, and discretization residuals through ``solve_info``.
-Algebraic residuals remain separate. Mesh and numerical failures are visible.
+Electrostatic and modal solves default to two updates and a tolerance of
+0.05. Scattering and antenna solves default to eight updates, including
+PML updates, and a physical residual tolerance of 0.02. Set
+``max_refinements=0`` to solve on a fixed mesh. Automatic modal PML checks
+can still compare strengths on that mesh.
 
-See the `getting started <getting_started.md>`_ for installation and
-the `API reference <api/adaptivity.rst>`_ for the supported user surface.
+The pass history includes element counts, discretization residuals and the
+stopping status. See the `adaptivity API <api/adaptivity.rst>`_ for controls and
+diagnostic fields.
 
 Mesh and estimator controls
 ---------------------------
@@ -22,14 +25,11 @@ Mesh and estimator controls
 Waveguide and periodic modal solvers add the normalized squared cell errors
 from all returned modes with equal weight. The largest individual modal
 residual controls convergence. By default, marked cells get half the local
-edge target. Gmsh uses those targets to
-generate a conforming candidate mesh from the CAD model.
-Most nonperiodic 2D and 3D adaptive passes use MMG2D and MMG3D to remesh each
-CAD region's interior. With MMG, both neighboring regions keep the same boundary nodes
-and facets, including conductor walls, port apertures and far-field monitors.
-Initial CAD meshing and periodic adaptation use Gmsh. One-dimensional
-adaptation uses native interval bisection. Driven absorber-only passes keep
-their layer-doubling algorithm.
+edge target. Nonperiodic 2D and 3D refinement typically uses MMG2D or MMG3D
+to remesh CAD region interiors while preserving shared interfaces, conductor
+walls, port apertures and far-field monitors. Gmsh builds initial CAD meshes
+and handles periodic refinement. The 1D path bisects intervals. Driven PML
+updates double the number of shell layers.
 
 Each attempted refinement records ``refinement_backend`` in its starting
 history entry. If MMG fails, changes a protected interface, or produces cells
@@ -42,15 +42,15 @@ in MMG. Its shortest direction follows the local gradient of the squared
 residual indicator per unit cell measure. The maximum directional size
 ratio is two. The default uses scalar size targets.
 
-Periodic nodes share the smaller
-target across each seam and the new mesh supplies a fresh constraint map.
+Periodic nodes share the smaller target across each seam. The new mesh
+supplies a fresh constraint map.
 Manual refinement and failed-eigensolve recovery scale the local sizes on
 the current mesh, including regions refined in previous passes.
 
-For curved 2D meshes and periodic 3D meshes, ``mesh(geometry_tolerance=...)`` sets a physical chord-sagitta
-target in metres using sampled CAD curvature. The default curvature setting
-requests 24 segments per circle. Electrostatic adaptation regenerates the CAD interfaces in 2D and 3D. In periodic 2D, ``pml_layers`` sets the
-number of normal subdivisions per absorbing layer (default three).
+Where supported, ``mesh(geometry_tolerance=...)`` sets the chord-sagitta
+target in metres. The family mesh API lists the settings and defaults.
+In periodic 2D, ``pml_layers`` sets the number of normal subdivisions per
+absorbing layer (default three).
 
 Modal and driven solves accept ``max_elements`` and ``max_dofs`` as optional
 limits on refinement candidates. DOFs count the field space before constraints
@@ -83,9 +83,10 @@ Shell doublings count toward ``max_refinements`` and have a separate cap,
 ``max_pml_refinements`` (default three). An excited shell needs two solutions
 on the same physical mesh to establish convergence. ``pml_limit`` indicates
 that the physical mesh met its stopping criterion and the shell comparison still needs
-more refinement. Each history entry records ``physical_converged``,
-``pml_converged`` and the sampled observable. This check measures sensitivity to the shell discretization
-at the configured thickness and absorption profile.
+more refinement. Inspect the pass history for ``physical_converged``,
+``pml_converged`` and the sampled observable. The comparison measures
+sensitivity to shell discretization at the configured thickness and
+absorption profile.
 
 Use ``solver.configure_adaptivity(minimum_quality=..., max_growth=...)`` to
 reject a candidate mesh before assembly. For driven problems the quality floor
@@ -295,26 +296,3 @@ Use ``adaptation_frequencies=[...]`` to nominate known resonances in the sweep,
 or an empty list to dedicate the budget to its highest frequency. Every returned
 case uses the final shared mesh. ``mesh_adaptation_frequencies`` lists the samples
 visited for adaptation.
-
-Driven solves allow eight updates after the initial solve, including shell
-updates. Use seven updates to reproduce an eight-total-pass ceiling.
-Scattering and antenna solves both default to a physical residual tolerance
-of 0.02. An antenna can instead stop on complex port-matrix changes when
-``configure_s_parameter_convergence(tolerance=...)`` is set.
-PML convergence has its own observable check.
-The electrostatic and modal families retain their own convergence settings.
-
-Examples
---------
-
-Configure adaptation through a solver's ``solve(max_refinements=2,
-adaptive_tolerance=0.05)``. Each solver example under ``examples/`` recommends
-an initial mesh for its geometry. Use ``max_refinements=0`` for a fixed initial mesh.
-
-Tests
------
-
-Adaptive convergence, budget exhaustion, failures, and state restoration are
-tested across solver families in ``tests/test_adaptivity.py`` at the repository
-root. Package-specific residual estimators are additionally exercised by their
-own numerical suites.

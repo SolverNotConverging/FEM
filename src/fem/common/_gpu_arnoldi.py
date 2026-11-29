@@ -168,8 +168,8 @@ def iterate(operator, target, shift, count, tolerance, ncv, max_iterations, rand
             *, vector_rows=None):
     """Run resident CUDA iteration; export converged eigenpairs only at the end.
 
-    Readiness is resolved before factorization. Numerical failures propagate;
-    CPU and historical hybrid Ritz extraction are never automatic fallbacks.
+    Readiness is resolved before factorization. Numerical failures propagate
+    without falling back to CPU or hybrid Ritz extraction.
     """
     from ._gpu_resident_arnoldi import iterate_device
     import cupy as cp

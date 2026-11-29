@@ -16,8 +16,8 @@ from fem.common.linalg import generalized_eigenpairs
 @pytest.fixture(params=['cpu', 'gpu'])
 def backend(request):
     if request.param == 'gpu':
-        if not os.environ.get('CUDSS_LIBRARY'):
-            pytest.skip('Set CUDSS_LIBRARY to exercise the optional GPU regression')
+        if os.environ.get('FEM_TEST_CUDA') != '1':
+            pytest.skip('Set FEM_TEST_CUDA=1 to exercise the optional GPU regression')
         pytest.importorskip('cupy')
     return request.param
 

@@ -14,7 +14,7 @@ A 1 GHz vacuum coax has PEC walls of radius 1 and 4 mm. First-order triangles st
 
 ![Coaxial TEM field convergence](data/coaxial_waveguide_adaptivity/convergence.png)
 
-[Current data](data/coaxial_waveguide_adaptivity/comparison.csv) · [October reference](../../benchmarks/reference_results/coaxial_waveguide_adaptivity/comparison.csv) · [Adaptive history](data/coaxial_waveguide_adaptivity/adaptive_history.csv) · [Matched-target results](data/coaxial_waveguide_adaptivity/field_target.csv)
+[Current data](data/coaxial_waveguide_adaptivity/comparison.csv) · [Adaptive history](data/coaxial_waveguide_adaptivity/adaptive_history.csv) · [Matched-target results](data/coaxial_waveguide_adaptivity/field_target.csv)
 
 ![Initial and refined coaxial meshes](data/coaxial_waveguide_adaptivity/meshes.png)
 

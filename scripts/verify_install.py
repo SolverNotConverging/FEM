@@ -13,7 +13,7 @@ def main():
 
     assert not Path(fem.__file__).resolve().is_relative_to(checkout), fem.__file__
     assert fem.__version__ == version("electromagnetics-fem")
-    for name in ("common", "adaptivity", "electrostatics", "waveguide", "periodic", "scattering"):
+    for name in ("common", "adaptivity", "electrostatics", "waveguide", "periodic", "scattering", "antenna"):
         import_module(f"fem.{name}")
 
     solver = fem.ElectrostaticSolver(dim=1, x_range=1.0, outer_potential=None)

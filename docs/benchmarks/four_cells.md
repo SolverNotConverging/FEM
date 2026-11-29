@@ -15,7 +15,7 @@ Each cell uses one assembled quadratic eigenproblem. CPU ARPACK, hybrid CUDA and
 
 **Passed.** All 36 timed solves and 12 warmups passed the residual and one-to-one root-magnitude checks. CPU had the shortest median on these four coarse laptop meshes. These shared-load runs sample the smallest target set from the archived suite. The TITAN report covers all original sizes and uses a different host.
 
-[Summary CSV](data/four_cells/summary.csv) · [Eigenvalues, residuals and individual samples](data/four_cells/samples.json.gz) · [Geometry definitions](../../benchmarks/resident_comparison/geometries.py) · [Full TITAN sweep](titan_resident.md)
+[Summary CSV](data/four_cells/summary.csv) · [Eigenvalues, residuals and individual samples](data/four_cells/samples.json.gz) · [Geometry definitions](../../benchmarks/resident_comparison/geometries.py)
 
 ## Reproduce
 

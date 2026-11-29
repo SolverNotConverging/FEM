@@ -1,11 +1,10 @@
 from __future__ import annotations
-from fem.common import Material, SurfaceImpedance, materials, shapes
+from fem.common import materials, shapes
 
 import numpy as np
 import pytest
 
 from fem.electrostatics import ElectrostaticSolver
-from fem.common.shapes import Rectangle
 
 
 pytestmark = pytest.mark.gmsh
@@ -21,7 +20,7 @@ def _element_edge_mean(nodes: np.ndarray, elements: np.ndarray) -> np.ndarray:
 
 
 def test_high_dk_region_receives_smaller_gmsh_elements() -> None:
-    solver = ElectrostaticSolver(dim=2, x_range=((0.0, 2.0), (0.0, 1.0))[0], y_range=((0.0, 2.0), (0.0, 1.0))[1])
+    solver = ElectrostaticSolver(dim=2, x_range=(0.0, 2.0), y_range=(0.0, 1.0))
     solver.add_geometry(name='high_dk', material=materials.Material(epsilon=((16.0, 0.0), (0.0, 1.0)), mu=1.0), shape=shapes.Rectangle(bounds=((1.0, 2.0), (0.0, 1.0))))
     mesh = solver.mesh(max_element_size=0.16, interface_refinement=None, boundary_refinement=None)
     centers = mesh.nodes[mesh.elements].mean(axis=1)
@@ -34,7 +33,7 @@ def test_high_dk_region_receives_smaller_gmsh_elements() -> None:
 
 
 def test_dirichlet_boundary_refinement_reduces_near_boundary_size() -> None:
-    solver = ElectrostaticSolver(dim=2, x_range=((0.0, 1.0), (0.0, 1.0))[0], y_range=((0.0, 1.0), (0.0, 1.0))[1])
+    solver = ElectrostaticSolver(dim=2, x_range=(0.0, 1.0), y_range=(0.0, 1.0))
     solver.set_potential(potential=1.0, name='electrode', geometry=shapes.Rectangle(bounds=((0.45, 0.55), (0.2, 0.8))))
     mesh = solver.mesh(max_element_size=0.14, material_aware=False, interface_refinement=None, boundary_refinement=0.35, boundary_refinement_width=0.12)
     centers = mesh.nodes[mesh.elements].mean(axis=1)

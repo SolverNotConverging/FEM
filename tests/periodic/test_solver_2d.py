@@ -1,5 +1,5 @@
 from __future__ import annotations
-from fem.common import Material, SurfaceImpedance, materials, shapes
+from fem.common import materials, shapes
 
 import numpy as np
 import pytest

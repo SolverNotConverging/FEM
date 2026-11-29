@@ -11,8 +11,8 @@ from fem.common.linalg import generalized_eigenpairs, quadratic_eigenpairs
 
 @pytest.fixture(scope="module")
 def cuda():
-    if not os.environ.get("CUDSS_LIBRARY"):
-        pytest.skip("Set CUDSS_LIBRARY to run CUDA device tests")
+    if os.environ.get("FEM_TEST_CUDA") != "1":
+        pytest.skip("Set FEM_TEST_CUDA=1 to run CUDA device tests")
     cp = pytest.importorskip("cupy")
     if cp.cuda.runtime.getDeviceCount() == 0:
         pytest.skip("No CUDA device")

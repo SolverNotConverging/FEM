@@ -67,7 +67,7 @@ def test_auto_does_not_hide_numerical_failure(monkeypatch):
 
 
 @pytest.mark.parametrize('failure', ['CUDA geev unavailable', 'CUDA SVD unavailable', 'NVRTC compilation failed'])
-def test_missing_resident_step_warns_for_auto_and_errors_for_gpu(monkeypatch, failure):
+def test_missing_resident_step_uses_hybrid_for_auto_and_errors_for_gpu(monkeypatch, failure):
     from fem.common import _gpu_resident_arnoldi as resident
     monkeypatch.setattr(gpu, 'is_available', lambda: True)
     monkeypatch.setattr(gpu, 'require_available', lambda: None)
@@ -81,6 +81,38 @@ def test_missing_resident_step_warns_for_auto_and_errors_for_gpu(monkeypatch, fa
         resolve_eigen_backend('gpu')
 
 
+def test_unsupported_cuda_geev_key_uses_hybrid_for_auto_and_errors_for_gpu(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from fem.common import _gpu_arnoldi as arnoldi
+    def unavailable(name):
+        raise KeyError(name)
+    monkeypatch.setitem(sys.modules, 'cupy', SimpleNamespace(linalg=SimpleNamespace(eigvals=object())))
+    monkeypatch.setitem(sys.modules, 'cupyx.cusolver', SimpleNamespace(check_availability=unavailable))
+    monkeypatch.setattr(gpu, 'is_available', lambda: True)
+    monkeypatch.setattr(gpu, 'require_available', lambda: None)
+    monkeypatch.setattr(arnoldi, 'probe_hybrid_available', lambda: None)
+    assert resolve_eigen_backend('auto') == 'hybrid'
+    with pytest.raises(BackendCapabilityError, match='CUDA geev'):
+        resolve_eigen_backend('gpu')
+
+
+def test_resident_numerical_failure_does_not_retry_hybrid(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from fem.common import _gpu_arnoldi as arnoldi, _gpu_resident_arnoldi as resident
+    from fem.common.errors import SolverError
+    monkeypatch.setitem(sys.modules, 'cupy', SimpleNamespace())
+    def fail(*args):
+        raise SolverError('CUDA numerical failure')
+    def forbidden(*args):
+        pytest.fail('Numerical failures must not retry with the hybrid implementation')
+    monkeypatch.setattr(resident, 'iterate_device', fail)
+    monkeypatch.setattr(arnoldi, 'iterate_hybrid', forbidden)
+    with pytest.raises(SolverError, match='CUDA numerical failure'):
+        arnoldi.iterate(None, 0, 0, 1, 1e-8, None, None, 0)
+
+
 def test_direct_gpu_does_not_require_eigenvalue_libraries(monkeypatch):
     from fem.common import _gpu_resident_arnoldi as resident
     monkeypatch.setattr(gpu, 'require_available', lambda: None)
@@ -88,3 +120,25 @@ def test_direct_gpu_does_not_require_eigenvalue_libraries(monkeypatch):
         pytest.fail('Direct solves must not require CUDA geev/SVD')
     monkeypatch.setattr(resident, 'probe_resident_available', forbidden)
     assert resolve_backend('gpu') == 'gpu'
+
+
+@pytest.mark.parametrize("sm", [60, 61, 70, 72, 75, 80, 86, 89, 90])
+def test_cuda12_architecture_policy(sm):
+    gpu._check_architecture(sm, 12090)
+
+
+@pytest.mark.parametrize("sm", [75, 80, 86, 89, 90, 100, 120])
+def test_cuda13_architecture_policy(sm):
+    gpu._check_architecture(sm, 13030)
+
+
+@pytest.mark.parametrize("sm", [60, 61, 70, 72])
+def test_pascal_volta_require_cuda12(sm):
+    with pytest.raises(RuntimeError, match="cuda12"):
+        gpu._check_architecture(sm, 13000)
+
+
+@pytest.mark.parametrize("runtime", [12090, 13030])
+def test_maxwell_is_below_cudss_minimum(runtime):
+    with pytest.raises(RuntimeError, match="Pascal"):
+        gpu._check_architecture(52, runtime)

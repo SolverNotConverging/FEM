@@ -28,7 +28,7 @@ import numpy as np
 from fem.common._mesh_sizing import preset_edge, refined_size_targets
 from fem.adaptivity._budget import check_candidate
 from fem.common._cell_material import CellMaterial
-from numpy.typing import ArrayLike, NDArray
+from numpy.typing import NDArray
 
 from .assembly import (
     ModeFEMSystem2D,
@@ -37,29 +37,21 @@ from .assembly import (
     solve_qep_candidates,
 )
 from .boundaries import (
-    good_conductor_surface_impedance,
     validate_surface_impedance,
 )
 from fem.common.constants import C_0, ETA_0
 from .exceptions import (
-    BackendCapabilityError,
     ConfigurationError,
     NotDiscretizedError,
     SolverError,
     StaleDiscretizationError,
 )
 from .geometry import (
-    BoundaryRegion,
-    Circle,
     GeometryModel2D,
     MeshRefinement,
-    PMLSpec,
-    Polygon,
-    Rectangle,
-    Region,
     Shape2D,
 )
-from fem.common.diagonal import DiagonalMaterial, MaterialInput
+from fem.common.diagonal import DiagonalMaterial
 from .meshing import FEMMesh2D, discretize_2d
 from .results import Mode, ModeSet, SampledFields
 
@@ -162,49 +154,6 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         self._symmetry_cache = None
         self._invalidate_discretization()
 
-    @staticmethod
-    def _unused_subpixels(subpixels: int | None) -> None:
-        if subpixels is None:
-            return
-        _positive_integer(subpixels, "subpixels")
-
-    def _add_rectangle_impl(self, *, epsilon: MaterialInput, mu: MaterialInput, x_range: Sequence[float], y_range: Sequence[float], name: str | None=None) -> Region:
-        """Place a conformingly meshed rectangular material region."""
-
-        handle = self.geometry.add_region(
-            Rectangle(tuple(x_range), tuple(y_range)),
-            DiagonalMaterial(epsilon, mu),
-            name=name,
-        )
-        self._geometry_changed()
-        return handle
-
-    def _add_circle_impl(self, *, epsilon: MaterialInput, mu: MaterialInput, center: Sequence[float], r1: float, r2: float | None=None, name: str | None=None) -> Region:
-        """Place a circular or annular material region."""
-
-        handle = self.geometry.add_region(
-            Circle(tuple(center), r1, r2),  # type: ignore[arg-type]
-            DiagonalMaterial(epsilon, mu),
-            name=name,
-        )
-        self._geometry_changed()
-        return handle
-
-    def _add_polygon_impl(self, *, epsilon: MaterialInput, mu: MaterialInput, points: Sequence[Sequence[float]], name: str | None=None) -> Region:
-        """Place an arbitrary simple polygon material region."""
-
-        vertices = tuple((float(point[0]), float(point[1])) for point in points)
-        handle = self.geometry.add_region(
-            Polygon(vertices), DiagonalMaterial(epsilon, mu), name=name
-        )
-        self._geometry_changed()
-        return handle
-
-    def _add_triangle_impl(self, *, epsilon: MaterialInput, mu: MaterialInput, p1: Sequence[float], p2: Sequence[float], p3: Sequence[float], name: str | None=None) -> Region:
-        """Place a triangular material region."""
-
-        return self._add_polygon_impl(epsilon, mu, (p1, p2, p3), name=name)
-
     def add_mesh_refinement(self, *, shape: Shape2D, max_element_size: float, transition_width: float=0.0, name: str | None=None) -> MeshRefinement:
         """Place a local mesh-size control without changing the physics.
 
@@ -229,130 +178,6 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         )
         self._geometry_changed()
         return handle
-
-    def _add_wall(
-        self,
-        kind: str,
-        x_range: Sequence[float],
-        y_range: Sequence[float],
-        *,
-        components: Sequence[str] | str | None,
-        name: str | None,
-    ) -> BoundaryRegion:
-        if components is not None:
-            raise BackendCapabilityError(
-                "Component-selective conductor masks are a Yee-grid feature; "
-                "the FEM backend applies PEC/PMC trace conditions to the complete wall."
-            )
-        handle = self.geometry.add_boundary(
-            Rectangle(tuple(x_range), tuple(y_range)), kind, name=name
-        )
-        self._geometry_changed()
-        return handle
-
-    def _add_pec_impl(self, *, x_range: Sequence[float] | None=None, y_range: Sequence[float] | None=None, shape: Shape2D | None=None, clip: bool=False, components: Sequence[str] | str | None=None, name: str | None=None) -> BoundaryRegion | None:
-        """Add a PEC object, or select PEC for the outer wall.
-
-        Supply either both rectangle ranges (metres), or ``shape`` as a
-        Rectangle, Circle (including an annulus), or Polygon. With ``clip=True``,
-        only the intersection of the object with the model bounds is removed.
-        This permits a circular outer conductor to cover the rectangular model
-        corners. Clipping defaults to False; out-of-bounds objects then raise
-        GeometryError. With no object, select the outer PEC wall.
-        """
-
-        if shape is not None:
-            if x_range is not None or y_range is not None:
-                raise ConfigurationError("Provide shape or rectangle ranges, not both.")
-            if components is not None:
-                raise BackendCapabilityError("PEC shapes apply the complete tangential trace condition.")
-            handle = self.geometry.add_boundary(shape, "pec", name=name, clip=clip)
-            self._geometry_changed()
-            return handle
-        if clip:
-            raise ConfigurationError("clip=True requires a PEC shape.")
-
-        if x_range is None and y_range is None:
-            if components is not None or name is not None:
-                raise ConfigurationError(
-                    "components/name apply only to an internal PEC rectangle."
-                )
-            self._set_outer_boundary_impl(kind="pec")
-            return None
-        if x_range is None or y_range is None:
-            raise ConfigurationError(
-                "Provide both x_range and y_range for an internal PEC object."
-            )
-
-        return self._add_wall(
-            "pec", x_range, y_range, components=components, name=name
-        )
-
-    def _add_pmc_impl(self, *, x_range: Sequence[float] | None=None, y_range: Sequence[float] | None=None, components: Sequence[str] | str | None=None, name: str | None=None) -> BoundaryRegion | None:
-        """Add an internal PMC object, or select PMC for the outer wall."""
-
-        if x_range is None and y_range is None:
-            if components is not None or name is not None:
-                raise ConfigurationError(
-                    "components/name apply only to an internal PMC rectangle."
-                )
-            self._set_outer_boundary_impl(kind="pmc")
-            return None
-        if x_range is None or y_range is None:
-            raise ConfigurationError(
-                "Provide both x_range and y_range for an internal PMC object."
-            )
-
-        return self._add_wall(
-            "pmc", x_range, y_range, components=components, name=name
-        )
-
-    def _add_impedance_surface_impl(self, *, Zs: complex | None=None, preset: str | None=None, x_range: Sequence[float], y_range: Sequence[float], name: str | None=None) -> BoundaryRegion:
-        """Add an opaque conductor whose exposed facets obey scalar SIBC.
-
-        Supply exactly one of ``Zs`` (ohms) or a good-conductor metal
-        ``preset`` such as ``"Cu"``.  Presets are evaluated at this solver's
-        frequency using the package's ``exp(+j*omega*t)`` convention.
-        """
-
-        if (Zs is None) == (preset is None):
-            raise ConfigurationError("Provide exactly one of Zs or preset.")
-        impedance = (
-            good_conductor_surface_impedance(preset, self.frequency)
-            if preset is not None
-            else validate_surface_impedance(Zs)  # type: ignore[arg-type]
-        )
-        handle = self.geometry.add_boundary(
-            Rectangle(tuple(x_range), tuple(y_range)),
-            "impedance",
-            impedance=impedance,
-            name=name,
-        )
-        self._geometry_changed()
-        return handle
-
-
-
-    def _set_outer_boundary_impl(self, *, kind: str) -> None:
-        self.geometry.set_outer_boundary(kind)
-        self._geometry_changed()
-
-    def _remove_impl(
-        self, handle: Region | BoundaryRegion | MeshRefinement | PMLSpec
-    ) -> None:
-        """Remove a placed object and invalidate any existing mesh."""
-
-        if isinstance(handle, PMLSpec):
-            try:
-                self.geometry.pmls.remove(handle)
-            except ValueError as exc:
-                raise ConfigurationError(
-                    "The PML handle does not belong to this solver."
-                ) from exc
-            self.geometry._changed()
-        else:
-            self.geometry.remove(handle)
-        self._geometry_changed()
 
     # ------------------------------------------------------------------
     # Explicit discretization

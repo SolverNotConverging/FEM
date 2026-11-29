@@ -10,6 +10,7 @@ from pathlib import Path
 from fem import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
+
 DESCRIPTIONS = {
     "neff": "Effective indices with shape (frequencies, modes), or a vector for a single mode.",
     "show": "Open the plot window when true.",
@@ -18,130 +19,295 @@ DESCRIPTIONS = {
     "x_range": "Physical x extent or increasing bounds, in metres.",
     "y_range": "Physical y extent or increasing bounds, in metres.",
     "z_range": "Physical z extent or increasing bounds, in metres.",
-    "epsilon": "Relative permittivity; supported scalar/tensor forms are described below.",
-    "mu": "Relative permeability; supported scalar/diagonal forms are described below.",
-    "background_material": "Predefined bulk Material assigned to unfilled space.",
-    "boundary": "Predefined PEC or PMC exterior-boundary material.",
-    "material": "A predefined bulk, ideal-boundary, or supported SIBC material.",
-    "geometry": "A handle returned by add_geometry or a geometry convenience method.",
+    "epsilon": "Relative permittivity; supported scalar/tensor forms depend on the solver family.",
+    "mu": "Relative permeability; supported scalar/diagonal forms depend on the solver family.",
+    "background_material": "Bulk Material assigned to unfilled space.",
+    "boundary": "Exterior boundary preset (materials.PEC or materials.PMC).",
+    "material": "Bulk Material, ideal boundary (PEC/PMC), or supported SIBC assignment.",
+    "geometry": "Handle returned by add_geometry or a geometry helper.",
     "max_element_size": "Maximum initial element edge length in metres.",
-    "resolution": "Initial node counts; use instead of a maximum element size.",
-    "wavelength_elements": "Minimum number of initial elements per local wavelength.",
-    "element_order": "Finite-element polynomial order supported by this backend.",
-    "quadrature_order": "Polynomial integration degree for finite-element assembly. Defaults to five.",
-    "solve_options": "Additional keyword arguments accepted by this solver's solve method.",
+    "resolution": "Initial node count(s); use instead of max_element_size.",
+    "wavelength_elements": "Minimum initial elements per local wavelength.",
+    "element_order": "Finite-element polynomial order (1 or 2).",
+    "quadrature_order": "Polynomial integration degree for finite-element assembly.",
+    "solve_options": "Additional keyword arguments forwarded to solve().",
     "num_modes": "Number of modes requested; positive integer.",
-    "neff_guess": "Dimensionless complex effective-index search target.",
-    "neff_relative_tolerance": "Relative tolerance on each real and imaginary effective-index component under a stronger PML.",
+    "neff_guess": "Dimensionless complex effective-index search target; None selects automatically.",
+    "neff_relative_tolerance": "Relative tolerance on real and imaginary effective-index components under a stronger PML.",
     "neff_absolute_tolerance": "Absolute effective-index tolerance for each component, including near zero.",
-    "max_pml_checks": "Maximum number of fixed-mesh strength comparisons per mesh and frequency. Defaults to three.",
+    "max_pml_checks": "Maximum fixed-mesh PML strength comparisons per mesh and frequency.",
     "eigensolver_tolerance": "Algebraic eigensolver convergence tolerance.",
     "linear_solver_tolerance": "Algebraic linear-system residual tolerance.",
-    "residual_tolerance": "Maximum accepted eigenproblem residual, separate from adaptation.",
+    "residual_tolerance": "Maximum accepted eigenproblem residual (separate from mesh adaptation).",
     "divergence_tolerance": "Maximum accepted discrete Gauss-law residual.",
-    "max_refinements": "Maximum mesh refinements after the initial solve; zero means one solve.",
+    "max_refinements": "Maximum mesh refinements after the initial solve; zero performs one fixed-mesh solve.",
     "adaptive_tolerance": "Relative discretization-residual stopping threshold.",
-    "thickness": "Thickness in metres inside each selected outer face. Auto uses one third of the free-space wavelength.",
-    "order": "Polynomial order of the PML profile.",
-    "direction": "Propagation direction for solve; selected coordinate direction for PML.",
-    "sigma_max": "Backend PML-strength magnitude; the outgoing stretch has negative imaginary sign.",
-    "target_reflection": "Desired PML amplitude reflection ratio in (0, 1).",
-    "component": "Field component to display, such as Ey; electrostatics also accepts potential or mesh.",
-    "quantity": "Displayed field quantity: real, imag, magnitude/abs, or phase; static fields support real or magnitude.",
+    "thickness": "PML thickness in metres inside each selected outer face, or 'auto' (one third free-space wavelength).",
+    "order": "Polynomial order of the PML stretch profile.",
+    "direction": "Propagation direction for solve(), or target face(s) for add_pml().",
+    "sigma_max": "PML stretch magnitude; outgoing stretch uses negative imaginary sign.",
+    "target_reflection": "Target normal-incidence round-trip field reflection ratio in (0, 1).",
+    "component": "Field component to plot (e.g. 'Ey', 'E vector', 'H vector', 'potential').",
+    "quantity": "Displayed field quantity: 'real', 'imag', 'magnitude'/'abs', or 'phase' (static fields: 'real' or 'magnitude').",
     "mode": "Zero-based mode index.",
     "case": "Zero-based sweep case index.",
-    "block": "Wait for the interactive viewer to close when true.",
-    "path": "Destination/source HDF5 path. Saving is atomic; loading does not run a solver.",
+    "block": "Wait for the interactive viewer window to close when true.",
+    "path": "HDF5 archive path. Saving is atomic; loading does not run a solver.",
     "frequencies": "Strictly increasing positive frequencies in hertz.",
-    "adaptation_frequencies": "Optional frequencies from the sweep at which to adapt before the highest frequency. The default also samples the band centre when the budget permits.",
+    "adaptation_frequencies": "Optional sweep frequencies at which to adapt before the highest frequency.",
     "resolve_skin_depth": "Size the exterior of bulk lossy RF domains to at most half an attenuation length.",
     "potential": "Prescribed electric potential in volts.",
-    "outer_potential": "Exterior potential in volts; None permits natural boundaries.",
+    "outer_potential": "Exterior potential in volts; None leaves exterior faces natural (zero normal displacement).",
     "density": "Volume charge density in coulombs per cubic metre.",
     "region": "Geometry primitive or supported boundary name.",
-    "shape": "A predefined fem.common.shapes object in metres.",
-    "clip": "Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.",
-    "name": "Optional name used for later identification and diagnostics.",
+    "shape": "Continuous fem.shapes object in metres.",
+    "clip": "Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.",
+    "name": "Optional label for identification, charges, and diagnostics.",
     "center": "Physical centre coordinates in metres.",
     "radius": "Positive radius in metres.",
     "points": "Ordered polygon vertex coordinates in metres.",
-    "material_aware": "Use material-dependent initial mesh sizing.",
-    "dim": "Electrostatic mesh dimension (1, 2, or 3).",
-    "max_elements": "Adaptive mesh element budget.",
-    "observable": "Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.",
-    "relative_tolerance": "Relative change allowed for each observable component across physical meshes.",
-    "absolute_tolerance": "Additive change allowed in the units of each observable component, as a scalar or broadcastable array.",
+    "material_aware": "Scale initial mesh sizing by local material contrast/wavelength.",
+    "dim": "Spatial dimension (1, 2, or 3).",
+    "max_elements": "Maximum element budget for adaptive refinement.",
+    "observable": "Callable returning a scalar or fixed-shape array from a result; None disables goal stopping.",
+    "relative_tolerance": "Allowed relative change per observable component across physical meshes.",
+    "absolute_tolerance": "Allowed additive change per observable component (scalar or broadcastable array).",
     "minimum_passes": "Minimum physical mesh solves including the initial solve.",
-    "consecutive_checks": "Number of consecutive passing physical mesh comparisons.",
-    "weights": "One nonnegative relative weight per returned mode. Zero excludes a mode from the estimator. None gives equal weights.",
+    "consecutive_checks": "Required consecutive passing physical mesh comparisons.",
+    "weights": "Nonnegative relative refinement weight per returned mode (0 excludes a mode; None weights equally).",
     "refinement_region": "Optional physical shape restricting cell-center selection for driven refinement.",
-    "marking_strategy": "Cell selection rule: growth, fraction_of_worst_error, fraction_of_elements, or bulk. Defaults to growth, or bulk when only a fraction is supplied.",
-    "marking_fraction": "Fraction in (0, 1] for the selected error or element fraction rule. Defaults to 0.5.",
-    "target_growth": "Desired element-count ratio used to estimate the growth marking budget.",
-    "refinement_factor": "Local edge reduction factor, greater than one. The 1D solver uses bisection.",
-
-    "marking_weights": "Positive multipliers for individual squared residual terms during marking. Omitted terms use one. The stopping residual retains unit weights.",
-    "Zs": "Surface impedance in ohms; alternatively select a metal preset.",
-    "preset": "Initial RF mesh resolution, from Extremely coarse through Normal to Extremely fine. Automatic sizing uses Normal.",
-    "results": "Nonempty sequence of completed periodic mode sets, in sweep order.",
+    "marking_strategy": "Cell selection rule: 'growth', 'fraction_of_worst_error', 'fraction_of_elements', or 'bulk'.",
+    "marking_fraction": "Fraction in (0, 1] for the error- or element-fraction marking rule.",
+    "target_growth": "Target element-count ratio used by growth-based marking.",
+    "refinement_factor": "Local edge reduction factor (> 1). 1D uses bisection.",
+    "refinement_backend": "'auto' uses MMG with Gmsh fallback; 'gmsh' selects isotropic CAD remeshing.",
+    "marking_weights": "Positive multipliers on individual squared residual terms during marking (defaults to 1).",
+    "preset": "Initial RF mesh preset, from 'Extremely coarse' through 'Normal' to 'Extremely fine'.",
+    "results": "Nonempty sequence of completed periodic mode sets in sweep order.",
     "number": "Zero-based mode index.",
-    "num_points": "Number of field sampling points; positive integer.",
+    "backend": "Execution backend: 'auto' (hybrid GPU/CPU fallback), 'hybrid', 'gpu' (resident CUDA), or 'cpu' (SciPy).",
+    "anisotropic": "Use a directional MMG metric from local residual gradients in nonperiodic 2D and 3D.",
+    "minimum_quality": "Optional lower bound on candidate simplex mean-ratio quality.",
+    "max_growth": "Optional maximum candidate-to-previous element-count ratio.",
+    "stagnation_window": "Consecutive insufficient residual reductions before stopping; None disables.",
+    "minimum_reduction": "Minimum fractional residual reduction per pass for the stagnation check.",
+    "pml_tolerance": "Relative observable tolerance when doubling PML layers; defaults to adaptive_tolerance.",
+    "max_pml_refinements": "Maximum PML shell doublings within the overall refinement budget.",
+    "pml_observable": "Optional callable returning a finite scalar or array for the PML convergence check.",
+    "geometry_tolerance": "Target chord sagitta on curved CAD boundaries in metres; None uses curvature sizing.",
+    "max_dofs": "Maximum candidate field-space DOF budget before eliminating boundary DOFs.",
+    "pml_layers": "Number of mesh layers across each PML thickness.",
+    "boundary_refinement": "Boundary mesh-size multiplier in (0, 1]; None disables boundary refinement.",
+    "boundary_refinement_width": "Transition width in metres for boundary refinement; None uses the mesher default.",
+    "interface_refinement": "Material-interface mesh-size multiplier in (0, 1]; None disables interface refinement.",
+    "interface_refinement_width": "Transition width in metres for interface refinement; None uses the mesher default.",
+    "dense_limit": "Largest system dimension allowed for dense eigensolution.",
+    "dense_linearization_limit": "Largest linearized eigenproblem dimension allowed for dense eigensolution.",
+    "eigensolver": "Eigenproblem algorithm: 'auto', 'dense', or 'sparse'.",
+    "factor": "Mesh refinement factor greater than one.",
+    "polarization": "2D polarization: 'TE', 'TM', or 'both' (for result filtering, 'TE' or 'TM').",
+    "transition_width": "Distance in metres over which local mesh sizing transitions to background size.",
+    "propagation_ratio_tolerance": "Minimum real-power fraction used to classify a mode as propagating.",
+    "track_modes": "Retain symmetry labels and overlap-matched mode IDs/phases across 2D solves and remeshing.",
+    "track_options": "Optional partial mapping overriding symmetry ('auto'), degeneracy_tolerance (1e-5), overlap_threshold (0.5), or symmetry_tolerance (0.25).",
+    "max_pml_fraction": "Maximum permitted modal PML energy fraction; None disables PML-mode filtering.",
+    "ncv": "Arnoldi subspace dimension; None selects automatically.",
+    "max_iterations": "CPU: maximum ARPACK iterations. GPU: maximum Arnoldi operator applications (None allows 13 cycles).",
+    "random_seed": "Seed for reproducible eigensolver starting vectors.",
 }
-DESCRIPTIONS.update(
-    {
-        "backend": "Execution backend: auto (default) selects hybrid GPU Arnoldi/CPU Ritz when available, otherwise warns and selects SciPy CPU; hybrid, gpu (resident CUDA Ritz), and cpu explicitly select a backend.",
-        "anisotropic": "Use a directional MMG metric based on local residual-density gradients in nonperiodic 2D and 3D.",
-        "minimum_quality": "Optional lower bound on candidate simplex mean-ratio quality.",
-        "max_growth": "Optional maximum candidate-to-previous element-count ratio.",
-        "stagnation_window": "Consecutive insufficient reductions before stopping. None disables the check.",
-        "minimum_reduction": "Minimum fractional residual reduction per refinement for the stagnation check.",
-        "pml_tolerance": "Relative tolerance on the observable change after doubling shell layers. Defaults to adaptive_tolerance.",
-        "max_pml_refinements": "Maximum shell doublings within the overall refinement budget.",
-        "pml_observable": "Optional function returning a finite scalar or array from a result for the shell convergence check.",
-        "geometry_tolerance": "Target chord sagitta on curved CAD boundaries, in metres. None uses curvature-based sizing.",
-        "max_dofs": "Maximum field-space size on an adaptive candidate mesh before eliminating boundary DOFs.",
-        "pml_layers": "Number of partitions across each PML thickness.",
-        "boundary_refinement": "Boundary mesh-size multiplier in (0, 1]; None disables boundary refinement.",
-        "boundary_refinement_width": "Width in metres over which boundary mesh refinement transitions to the bulk size; None selects the mesher default.",
-        "interface_refinement": "Material-interface mesh-size multiplier in (0, 1]; None disables interface refinement.",
-        "interface_refinement_width": "Width in metres over which interface refinement transitions to the bulk size; None selects the mesher default.",
-        "dense_limit": "Largest system dimension allowed for dense eigensolution.",
-        "dense_linearization_limit": "Largest linearized eigenproblem dimension allowed for dense eigensolution.",
-        "eigensolver": "Eigenproblem algorithm: auto, dense, or sparse where supported.",
-        "factor": "Mesh refinement factor greater than one.",
-        "polarization": "TE, TM, or both for the 2D periodic solver; result filtering selects the named polarization.",
-        "transition_width": "Distance in metres over which local mesh sizing transitions to the background size.",
-        "propagation_ratio_tolerance": "Minimum real-power fraction used to classify a mode as propagating.",
-        "symmetry": "2D waveguide mode identification: None disables symmetry, auto detects a sampled Cnv subgroup (n=1..8), or declare a verified group such as C4v about the domain centre.",
-        "degeneracy_tolerance": "Relative effective-index diameter of a candidate modal cluster, scaled by max(1, abs(neff)); basis rotations must also pass the original residual and divergence checks.",
-        "track_modes": "Retain overlap-matched mode IDs and phases across 2D waveguide solves and remeshing; physical scene changes reset the reference.",
-        "track_options": "Optional partial tracking configuration: symmetry (auto), degeneracy_tolerance (1e-5), overlap_threshold (0.5, squared overlap), and symmetry_tolerance (0.25). Omitted keys use defaults; track_modes=False disables tracking.",
-        "max_pml_fraction": "Maximum permitted modal PML fraction; None disables PML-mode filtering.",
-        "ncv": "Arnoldi subspace dimension; None lets the eigensolver choose.",
-        "max_iterations": "CPU: maximum ARPACK iterations. GPU: maximum Arnoldi operator applications; None allows thirteen subspace cycles.",
-        "random_seed": "Seed for reproducible eigensolver starting vectors.",
-        "refine_interfaces": "Enable local refinement at dielectric interfaces.",
-        "dielectric_refinement_factor": "Mesh-size multiplier near dielectric interfaces.",
-        "pec_refinement_factor": "Mesh-size multiplier near PEC boundaries.",
-        "pec_refinement_distance": "Distance in metres over which PEC mesh refinement applies.",
-    }
-)
 
 TYPES = {
+    "absolute_tolerance": "float | array-like",
+    "adaptation_frequencies": "Sequence[float] | None",
+    "adaptive_tolerance": "float | None",
+    "amplitude": "float",
+    "anisotropic": "bool",
+    "axis": "Literal['x', 'y', 'z']",
+    "backend": "str",
     "block": "bool",
+    "cad_point_size": "float | None",
     "case": "int",
-    "mode": "int",
-    "number": "int",
-    "center": "tuple[float, ...] / m",
-    "points": "sequence[tuple[float, ...]] / m",
+    "center": "tuple[float, ...]",
+    "clip": "bool",
     "component": "str | None",
-    "quantity": "str",
+    "connect": "bool",
+    "consecutive_checks": "int",
+    "cross_section": "Shape",
+    "density": "float",
+    "direction": "str | Sequence[float]",
+    "directions": "array-like",
+    "distance": "float | Literal['auto']",
+    "electric_vector": "tuple[float, float, float]",
+    "element_order": "int",
+    "epsilon": "float | complex | array-like",
+    "frequencies": "Sequence[float]",
+    "frequency": "float",
+    "gap": "Box | Cylinder",
+    "geometry": "Handle | Shape | str",
+    "geometry_tolerance": "float | None",
+    "impedance": "float",
+    "marking_fraction": "float | None",
+    "marking_strategy": "str | None",
+    "marking_weights": "Mapping[str, float] | None",
+    "material": "MaterialAssignment",
+    "max_dofs": "int | None",
+    "max_element_size": "float | None",
+    "max_elements": "int | None",
+    "max_growth": "float | None",
+    "max_pml_refinements": "int",
+    "max_refinements": "int",
+    "minimum_passes": "int",
+    "minimum_quality": "float | None",
+    "minimum_reduction": "float",
+    "mode": "int",
+    "mu": "float | complex | array-like",
+    "name": "str | None",
+    "num_modes": "int | None",
+    "number": "int",
+    "observable": "Callable | None",
+    "order": "int",
     "path": "str | PathLike",
-    "epsilon": "float | complex | array-like / relative",
-    "mu": "float | complex | array-like / relative",
-    "x_range": "float | tuple[float, float] / m",
-    "y_range": "float | tuple[float, float] / m",
+    "phase_deg": "float",
+    "pml_layers": "int",
+    "pml_observable": "Callable | None",
+    "pml_thickness": "float | None",
+    "pml_tolerance": "float | None",
+    "points": "Sequence[tuple[float, float]]",
+    "polarization": "str",
+    "port": "str",
+    "position": "float",
+    "potential": "float",
+    "preset": "str | None",
+    "quadrature_order": "int",
+    "quantity": "str | None",
+    "radius": "float",
+    "refinement_backend": "str | None",
+    "refinement_factor": "float | None",
+    "refinement_region": "Shape | None",
+    "relative_tolerance": "float | array-like",
+    "resolve_skin_depth": "bool",
     "results": "Sequence[PeriodicModeSet]",
+    "shape": "Shape",
+    "show": "bool",
+    "sigma_max": "float | Literal['auto'] | None",
+    "solve_options": "**kwargs",
+    "stagnation_window": "int | None",
+    "target_growth": "float",
+    "thickness": "float | Literal['auto']",
+    "tolerance": "float | None",
+    "wavelength_elements": "int | None",
+    "weights": "Sequence[float] | None",
+    "x_range": "float | tuple[float, float]",
+    "y_range": "float | tuple[float, float]",
+    "z_range": "float | tuple[float, float]",
+}
+
+EXPORT_SUMMARIES = {
+    "AntennaResult": "Single-frequency 3D driven result with S-parameters, fields, currents, and far-field evaluation.",
+    "AntennaSolver3D": "3D driven antenna and multiport solver with waveguide and discrete ports.",
+    "AntennaSweep": "Frequency-ordered collection of ``AntennaResult`` cases sharing an adapted mesh.",
+    "ElectrostaticResult": "Static solution exposing potential, E/D fields, energy, and conductor charges.",
+    "ElectrostaticSolver": "1D, 2D, and 3D continuous-Lagrange electrostatic solver.",
+    "ElectrostaticsError": "Package-specific base error for ``fem.electrostatics`` (subclass of ``FEMError``).",
+    "Mode": "Single guided waveguide eigenmode (``neff``, ``beta``, ``alpha``, ``fields``, ``residual``).",
+    "ModeSet": "Collection of waveguide modes at one frequency with plotting, saving, and filtering.",
+    "ModeSolver1D": "1D x-stratified waveguide mode solver (TE/TM).",
+    "ModeSolver2D": "2D full-vector cross-section waveguide mode solver with SIBC, PML, and tracking.",
+    "NotDiscretizedError": "Raised when mesh-dependent properties are accessed before ``mesh()``.",
+    "PeriodicMode": "Single Floquet-Bloch eigenmode with periodic envelope fields and PML diagnostics.",
+    "PeriodicModeSet": "Collection of periodic modes at one frequency with plotting, saving, and filtering.",
+    "PeriodicModeSolver2D": "2D (x, z) periodic unit-cell Bloch mode solver (TE, TM, or both).",
+    "PeriodicModeSolver3D": "3D (x, y, z) full-vector tetrahedral periodic unit-cell Bloch mode solver.",
+    "PeriodicModesError": "Package-specific base error for ``fem.periodic`` (subclass of ``FEMError``).",
+    "PeriodicSampledFields": "Read-only sampled periodic field envelopes on the physical mesh.",
+    "PeriodicSweepResult": "Frequency-ordered sweep of periodic mode sets with lazy HDF5 case loading.",
+    "RadiationPattern": "Far-field electric amplitude (V), intensity (W/sr), directivity, gain, and realized gain.",
+    "SampledFields": "Read-only sampled waveguide E/H fields on the physical mesh.",
+    "ScatteringResult": "2D or 3D plane-wave scattering result with fields, RCS, surface currents, and VTK export.",
+    "ScatteringSolver2D": "2D plane-wave scattering solver (TE/Hz or TM/Ez) with Cartesian PML and NF2FF.",
+    "ScatteringSolver3D": "3D full-vector tetrahedral plane-wave scattering solver with PML, NF2FF, and VTK export.",
+    "StaleDiscretizationError": "Raised when a mesh no longer matches the current geometry revision.",
+    "WaveguideModesError": "Package-specific base error for ``fem.waveguide`` (subclass of ``FEMError``).",
+    "WaveguideSweepResult": "Frequency-ordered sweep of waveguide mode sets with dispersion plotting and lazy HDF5 case loading.",
+}
+
+FAMILY_OVERVIEW = {
+    "fem.electrostatics": (
+        "Static electric potential, fields, charges, and energies in 1D, 2D, and 3D. "
+        "Permittivity accepts a positive scalar, positive diagonal, or real symmetric positive-definite tensor.",
+        "``max_refinements=2``, ``adaptive_tolerance=0.05``.",
+        "a PyVista plotter in 3D or a Matplotlib Figure in 1D/2D",
+    ),
+    "fem.waveguide": (
+        "Guided and leaky eigenmodes propagating as ``exp(+i*omega*t - i*beta*z)`` in 1D and 2D cross-sections. "
+        "Supports scalar and diagonal passive materials, PEC/PMC walls, transverse PMLs, and 2D SIBC conductors.",
+        "``max_refinements=2``, ``adaptive_tolerance=0.05``.",
+        "a PyVista plotter for ``'E vector'``/``'H vector'`` views or a Matplotlib Figure for scalar views",
+    ),
+    "fem.periodic": (
+        "Complex Floquet-Bloch modes propagating as ``exp(+i*omega*t - i*beta*z)`` in 2D and 3D periodic unit cells. "
+        "Supports scalar and diagonal passive materials, PEC/PMC walls, and transverse PMLs.",
+        "``max_refinements=2``, ``adaptive_tolerance=0.05``.",
+        "a PyVista plotter for ``'E vector'``/``'H vector'`` views or a Matplotlib Figure for scalar views",
+    ),
+    "fem.scattering": (
+        "Plane-wave scattering and bistatic RCS in vacuum for 2D TE/TM and 3D targets surrounded by a Cartesian PML. "
+        "Supports passive isotropic bulk materials, PEC, constant surface impedance, and good-conductor SIBC.",
+        "``max_refinements=8``, ``adaptive_tolerance=0.02`` (plus automatic PML layer-doubling checks).",
+        "a PyVista plotter for 3D or full vector views, or a Matplotlib Figure for 2D planar fields and RCS",
+    ),
+    "fem.antenna": (
+        "Driven 3D antennas and multiport RF structures fed by numerical waveguide ports and discrete gap feeds. "
+        "Supports passive isotropic bulk materials, PEC, constant surface impedance, and good-conductor SIBC.",
+        "``max_refinements=8``, ``adaptive_tolerance=None`` (uses a residual tolerance of 0.02 by default). "
+        "Use ``configure_s_parameter_convergence`` to check complex S-parameter changes.",
+        "a Matplotlib Figure for S-parameters or a PyVista plotter for 3D fields, currents, and patterns",
+    ),
+}
+
+RESULT_ATTRIBUTES = {
+    "fem.electrostatics": [
+        ("``potential``", "1D float array (V)", "Nodal electric potential; ``potential_coefficients`` holds the full FE vector."),
+        ("``electric_field`` / ``displacement_field``", "float array (V/m, C/m²)", "Recovered nodal E and D field arrays."),
+        ("``element_electric_field`` / ``element_displacement_field``", "float array (V/m, C/m²)", "Cell-centre E and D field arrays."),
+        ("``conductor_charges``", "Mapping[str, float]", "Mapping from named electrodes to induced charge (C/m² in 1D, C/m in 2D, C in 3D)."),
+        ("``energy``", "float", "Stored electrostatic energy (J/m² in 1D, J/m in 2D, J in 3D)."),
+        ("``mesh_data`` / ``solve_info``", "MeshSnapshot / Mapping", "Read-only mesh view, algebraic residual (``residual_norm``), and adaptive history."),
+    ],
+    "fem.waveguide": [
+        ("``modes[i]`` / ``modes.neff`` / ``modes.beta``", "Mode / complex arrays", "Zero-based mode access, dimensionless complex effective index, and propagation constant (rad/m)."),
+        ("``mode.alpha`` / ``mode.residual``", "float", "Amplitude attenuation ``-Im(beta)`` (Np/m) and algebraic eigenproblem residual."),
+        ("``mode.fields``", "SampledFields", "Sampled E (V/m) and H (A/m) components (``Ex``, ``Ey``, ``Ez``, ``Hx``, ``Hy``, ``Hz``)."),
+        ("``mode.metadata``", "Mapping", "Mode diagnostics including 2D tracking/symmetry fields when ``track_modes=True``."),
+        ("``sweep.frequencies`` / ``sweep.neff``", "float array / tuple of complex arrays", "Ascending frequencies (Hz) and one effective-index array per case. HDF5 sweeps load cases lazily."),
+        ("``mesh_data`` / ``solve_info``", "MeshSnapshot / Mapping", "Read-only mesh view, PML convergence flags, and adaptive refinement history."),
+    ],
+    "fem.periodic": [
+        ("``modes[i]`` / ``modes.neff`` / ``modes.beta``", "PeriodicMode / complex arrays", "Zero-based Bloch mode access, complex effective index, and propagation constant (rad/m)."),
+        ("``mode.alpha`` / ``mode.pml_fraction`` / ``mode.residual``", "float", "Attenuation ``-Im(beta)`` (Np/m), PML energy fraction, and QEP residual."),
+        ("``mode.fields``", "PeriodicSampledFields", "Sampled periodic field envelopes (Bloch phase ``exp(-i*beta*z)`` is stored separately)."),
+        ("``mode.period`` / ``mode.bloch_multiplier``", "float / complex", "Unit-cell period (m) and Floquet multiplier ``exp(-i*beta*L)``."),
+        ("``sweep.frequencies`` / ``sweep.neff``", "float array / tuple of complex arrays", "Ascending frequencies (Hz) and one effective-index array per case. HDF5 sweeps load cases lazily."),
+        ("``mesh_data`` / ``solve_info``", "MeshSnapshot / Mapping", "Read-only mesh view, PML convergence flags, and adaptive refinement history."),
+    ],
+    "fem.scattering": [
+        ("``incident`` / ``scattered`` / ``total``", "complex array", "2D nodal Hz/Ez or 3D cell-centre E vectors with shape ``(tetrahedra, 3)`` (V/m)."),
+        ("``incident_transverse`` / ``scattered_transverse`` / ``total_transverse``", "complex array (2D)", "Triangle-centre transverse (x, y) field vectors (Et for TE, Ht for TM)."),
+        ("``incident_h`` / ``scattered_h`` / ``total_h``", "complex array (3D)", "Cell-centre magnetic field vectors with shape ``(tetrahedra, 3)`` (A/m)."),
+        ("``surface_current`` / ``surface_current_vertices``", "complex array (3D)", "Mean or per-corner conductor surface current vectors on PEC/SIBC facets (A/m)."),
+        ("``frequency`` / ``polarization`` / ``direction``", "float / str / array", "Operating frequency (Hz), polarization, and unit propagation direction."),
+        ("``mesh_data`` / ``solve_info``", "MeshSnapshot / Mapping", "Read-only mesh view (including ``nf2ff_bounds``) and physical/PML refinement history."),
+    ],
+    "fem.antenna": [
+        ("``s_parameters`` / ``active_s_parameters``", "complex arrays", "Multiport S-matrix (rows receive, columns launch) and active reflection ``(Sa)_i / a_i``."),
+        ("``modal_s_parameters`` / ``channels`` / ``outgoing``", "dict / tuple / dict", "Outgoing rows for all retained propagating modes, ``(port, mode)`` ordering, and coherent waves."),
+        ("``port_voltage`` / ``port_current``", "dict[str, complex]", "Peak complex terminal voltage (V) and current (A) at each discrete gap port."),
+        ("``radiated_power`` / ``accepted_power`` / ``incident_power``", "float (W)", "Integrated NF2FF radiated power, net port accepted power, and total incident power."),
+        ("``electric_field`` / ``magnetic_field`` / ``surface_current``", "complex arrays", "Cell-averaged E (V/m), H (A/m), and conductor surface currents (A/m)."),
+        ("``RadiationPattern`` (from ``far_field``)", "dataclass", "``electric`` (V), ``intensity`` (W/sr), ``directivity``, ``gain``, and ``realized_gain``."),
+        ("``sweep.frequencies`` / ``sweep.s_parameters``", "float / complex arrays", "Ascending sweep frequencies (Hz) and stacked S-parameter tensor."),
+        ("``mesh_data`` / ``solve_info``", "MeshSnapshot / dict", "Read-only mesh view (including ``nf2ff_bounds``) and physical/PML refinement history."),
+    ],
 }
 
 
@@ -149,12 +315,48 @@ def section(name, character="-"):
     return name + "\n" + character * len(name) + "\n\n"
 
 
+def _clean_annotation(text):
+    text = str(text)
+    if text.startswith("<class '") and text.endswith("'>"):
+        text = text[8:-2]
+    text = text.replace("typing.", "").replace("fem.common.pml.", "").replace("fem.common.shapes.", "")
+    text = re.sub(r"Union\[(.+),\s*NoneType\]", r"\1 | None", text)
+    text = re.sub(r"Union\[(.+)\]", lambda m: " | ".join(part.strip() for part in m.group(1).split(",")), text)
+    text = text.replace("NoneType", "None")
+    return text.strip("'\"")
+
+
+def _clean_default(value):
+    if value is inspect.Parameter.empty:
+        return "—"
+    rendered = repr(value)
+    if rendered.startswith("Material(name='vacuum'"):
+        return "materials.vacuum"
+    if rendered.startswith("IdealBoundary(name='PEC'"):
+        return "materials.PEC"
+    return rendered
+
+
+def _format_signature(name, parameters):
+    parts = []
+    kw_only_started = False
+    for p in parameters:
+        if p.kind == inspect.Parameter.KEYWORD_ONLY and not kw_only_started:
+            parts.append("*")
+            kw_only_started = True
+        prefix = "**" if p.kind == inspect.Parameter.VAR_KEYWORD else "*" if p.kind == inspect.Parameter.VAR_POSITIONAL else ""
+        if p.default is inspect.Parameter.empty:
+            parts.append(f"{prefix}{p.name}")
+        else:
+            parts.append(f"{prefix}{p.name}={_clean_default(p.default)}")
+    return f"{name}({', '.join(parts)})"
+
+
 def entry(name, obj, returned, descriptions=None):
     signature = inspect.signature(obj)
     parameters = [p for p in signature.parameters.values() if p.name not in ("self", "cls")]
-    signature = signature.replace(parameters=parameters)
     result = section(f"``{name}``", "~")
-    result += ".. code-block:: python\n\n    " + name + str(signature) + "\n\n"
+    result += ".. code-block:: python\n\n    " + _format_signature(name, parameters) + "\n\n"
     doc = inspect.getdoc(obj)
     if doc:
         first = doc.split("\n\n", 1)[0].replace("\n", " ")
@@ -162,284 +364,296 @@ def entry(name, obj, returned, descriptions=None):
         if not any(s in first for s in (":meth:", "legacy", "compatibility")):
             result += first + "\n\n"
     if parameters:
-        result += ".. list-table:: Arguments\n   :header-rows: 1\n   :widths: 16 20 12 16 36\n\n   * - Argument\n     - Type / units\n     - Required / optional\n     - Default\n     - Meaning\n"
+        result += (
+            ".. list-table:: Arguments\n"
+            "   :header-rows: 1\n"
+            "   :widths: 18 20 12 16 34\n\n"
+            "   * - Argument\n"
+            "     - Type\n"
+            "     - Required\n"
+            "     - Default\n"
+            "     - Meaning\n"
+        )
         for p in parameters:
-            annotation = (
-                str(p.annotation).replace("typing.", "")
-                if p.annotation is not inspect.Parameter.empty
-                else TYPES.get(
-                    p.name,
-                    type(p.default).__name__
-                    if p.default is not inspect.Parameter.empty and p.default is not None
-                    else "array-like or scalar",
-                )
-            )
-            if annotation.startswith("<class '"):
-                annotation = annotation[8:-2]
-            default = "—" if p.default is inspect.Parameter.empty else repr(p.default)
+            if p.annotation is not inspect.Parameter.empty:
+                annotation = _clean_annotation(p.annotation)
+            elif p.name in TYPES:
+                annotation = TYPES[p.name]
+            elif p.default is not inspect.Parameter.empty and p.default is not None:
+                annotation = type(p.default).__name__
+            else:
+                annotation = "object"
+            default = _clean_default(p.default)
             meaning = (descriptions or {}).get(p.name) or DESCRIPTIONS[p.name]
             required = p.default is inspect.Parameter.empty and p.kind != inspect.Parameter.VAR_KEYWORD
-            result += f"   * - ``{p.name}``\n     - ``{annotation}``\n     - {'Required' if required else 'Optional'}\n     - ``{default}``\n     - {meaning}\n"
+            result += (
+                f"   * - ``{p.name}``\n"
+                f"     - ``{annotation}``\n"
+                f"     - {'Yes' if required else 'No'}\n"
+                f"     - ``{default}``\n"
+                f"     - {meaning}\n"
+            )
         result += "\n"
     return result + "Returns: " + returned + ".\n\n"
 
 
+def _table(title, headers, rows, widths=None):
+    out = f".. list-table:: {title}\n   :header-rows: 1\n"
+    if widths:
+        out += f"   :widths: {widths}\n"
+    out += "\n"
+    out += "   * - " + "\n     - ".join(headers) + "\n"
+    for row in rows:
+        out += "   * - " + "\n     - ".join(row) + "\n"
+    return out + "\n"
+
+
 def render_references():
     inventory = json.loads((ROOT / "tests/public_api.json").read_text())
+    fem_load = import_module("fem").load
     for package, spec in inventory.items():
         module = import_module(package)
-        out = section(package + " user API", "=")
-        out += f"Version {__version__}. This reference covers the deliberately supported user API.\nImplementation helpers are documented in their source modules.\n\n"
+        family = package.split(".")[1]
+        summary_text, adaptive_text, plot_result_type = FAMILY_OVERVIEW[package]
+        solve_methods = "``solve()``"
+        if any("sweep" in methods for methods in spec["solvers"].values()):
+            solve_methods += " or ``sweep()``"
+
+        out = section(f"{package} API reference", "=")
+        out += ".. contents:: On this page\n   :local:\n   :depth: 2\n\n"
+        out += (
+            f"Version {__version__}. For guided walkthroughs and complete examples, see the "
+            f"`{family} solver guide <../solvers/{family}.rst>`_. Shared materials, shapes, "
+            f"constants, and errors are documented in the `common API <common.rst>`_, and "
+            f"adaptive refinement options in the `adaptivity API <adaptivity.rst>`_.\n\n"
+        )
+
+        out += section("Overview and conventions")
+        out += (
+            f"{summary_text}\n\n"
+            "- **Units and keywords:** Lengths are in metres, frequencies in hertz, and constitutive values are relative. "
+            "Solver configuration uses keyword arguments.\n"
+            "- **Lifecycle:** Call ``mesh()`` to discretize (or let ``solve()`` build the mesh automatically), "
+            f"{solve_methods} to compute results, and ``show()``, ``plot()``, or ``save(path)`` explicitly. "
+            "Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates ``result``.\n"
+            f"- **Adaptive defaults:** {adaptive_text}\n"
+            f"- **Plotting and display:** ``plot()`` returns {plot_result_type} without opening a window. "
+            "``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).\n"
+            "- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``1.0``). "
+            "Reopen any saved archive with ``fem.load(path)`` without re-solving.\n\n"
+        )
+
+        out += section("Supported exports")
+        out += _table(
+            f"Exports from {package}",
+            ("Symbol", "Role"),
+            [(f"``{name}``", EXPORT_SUMMARIES[name]) for name in spec["exports"]],
+            widths="28 72",
+        )
+
         if package in ("fem.scattering", "fem.antenna"):
-            family = package.split(".")[1]
-            out += section("Plane-wave scattering" if family == "scattering" else "Waveguide-fed antennas")
-            out += f"See the `solver guide <../solvers/{family}.rst>`_ for field conventions and examples.\n\n"
-            out += ", ".join(f"``{name}``" for name in spec["exports"]) + ".\n\n"
             descriptions = {
                 "direction": "Cartesian propagation direction, normalized internally.",
                 "directions": "Cartesian observation directions, one per row.",
                 "electric_vector": "Real incident electric polarization perpendicular to propagation.",
                 "polarization": "TE (Hz) or TM (Ez) relative to the invariant z axis.",
-                "pml_thickness": "Exterior PML thickness per side in metres. Defaults to one third of the free-space wavelength at the constructor frequency.",
+                "pml_thickness": "Exterior PML thickness per side in metres; None uses one third free-space wavelength.",
                 "pml_layers": "Number of mesh layers normal to each face of the physical box.",
-                "distance": "Inset in metres from each PML interface, or 'auto' for a wavelength-based vacuum clearance.",
-                "backend": "SciPy CPU or NVIDIA cuDSS (gpu or hybrid). Auto probes cuDSS.",
+                "distance": "Inset in metres from each PML interface, or 'auto' for wavelength-based vacuum clearance.",
+                "backend": "SciPy CPU ('cpu') or NVIDIA cuDSS ('gpu' or 'hybrid'). 'auto' probes cuDSS.",
                 "quantity": "Real part, imaginary part, or magnitude.",
-                "path": "HDF5 result path for save, or .vtm path for export_vtk.",
-                "component": "Incident, total or scattered field. Choose Et/Hz for 2D TE, Ez/Ht for 2D TM, or E/H in 3D. Full 2D arrows include 'Total E vector' and 'Total H vector'. RCS in either dimension, or Surface current on a 3D conductor.",
-                "material": "Isotropic bulk material, PEC, surface impedance or good conductor.",
-                "refinement_factor": "Divide marked element diameters by this factor to set local target lengths. Must exceed one.",
-                "refinement_backend": "Auto uses MMG with Gmsh fallback. Select gmsh for isotropic CAD remeshing.",
-                "marking_weights": "Positive multipliers on local squared residual terms. All terms default to one.",
+                "path": "HDF5 path for save(), or .vtm path for export_vtk().",
+                "component": "Incident, total, or scattered field ('Et'/'Hz' in 2D TE, 'Ez'/'Ht' in 2D TM, 'E'/'H' in 3D, 'Total E vector'/'Total H vector'), 'RCS', or 'Surface current' (3D).",
+                "material": "Passive isotropic bulk Material, PEC, SurfaceImpedance, or GoodConductor.",
+                "refinement_factor": "Divide marked element diameters by this factor (> 1) to set local target lengths.",
+                "marking_weights": "Positive multipliers on local squared residual terms (all terms default to 1).",
             }
-            returns = {"configure_goal_convergence": "None", "configure_adaptivity": "None", "mesh": "the physical mesh", "solve": "a ScatteringResult",
-                       "add_geometry": "None", "add_mesh_refinement": "None", "add_pml": "the PML profile", "add_nf2ff": "None", "show": "the displayed figure or plotter",
-                       "plot": "a PyVista plotter for 3D or full vector views and a Matplotlib figure for planar fields and scattering width",
-                       "vtk_datasets": "a VTK multiblock dataset",
-                       "radar_cross_section": "an array of widths (m) or areas (m²)",
-                       "save": "the HDF5 path", "export_vtk": "the VTM path"}
+            returns = {
+                "configure_goal_convergence": "None",
+                "configure_adaptivity": "None",
+                "mesh": "the physical mesh",
+                "solve": "a ``ScatteringResult``",
+                "add_geometry": "None",
+                "add_mesh_refinement": "None",
+                "add_pml": "the ``PMLSpec`` profile",
+                "add_nf2ff": "None",
+                "show": "the interactive viewer window",
+                "plot": plot_result_type,
+                "vtk_datasets": "a VTK multiblock dataset",
+                "radar_cross_section": "an array of scattering widths (m, 2D) or areas (m², 3D)",
+                "save": "the written HDF5 ``Path``",
+                "export_vtk": "the written ``.vtm`` ``Path``",
+            }
             if family == "antenna":
                 descriptions.update(
-                    adaptive_tolerance="Physical residual tolerance. None uses 0.02 or the explicitly configured port-matrix tolerance.",
-                    name="Unique port name.", axis="Waveguide axis (x, y or z).",
+                    adaptive_tolerance="Physical residual tolerance. With None, the default is 0.02. If S-parameter convergence is configured, its tolerance also supplies the default PML tolerance.",
+                    name="Unique port name.",
+                    axis="Waveguide or feed axis ('x', 'y', or 'z').",
                     position="Reference plane coordinate in metres along the guide axis.",
-                    u_range="First transverse Cartesian coordinate interval in metres.",
-                    v_range="Second transverse Cartesian coordinate interval in metres.",
-                    cross_section="2D shape selecting the conforming aperture.",
-                    num_modes="Retained mode count. Defaults to the selected mode rank.",
+                    cross_section="2D ``fem.shapes`` object selecting the conforming port aperture.",
+                    num_modes="Retained termination mode count; None defaults to the selected mode rank.",
                     mode="One-based effective-index rank of the launched mode.",
-                    gap="Box or cylinder spanning the two feed terminals along the port axis.",
+                    gap="``Box`` or ``Cylinder`` spanning the two feed conductors along the port axis.",
                     impedance="Positive real reference impedance in ohms.",
                     amplitude="Incident power-wave magnitude in square roots of watts.",
                     phase_deg="Phase in degrees for the drive or displayed vector phasor.",
-                    port="Name of the configured waveguide port.",
-                    tolerance="Maximum absolute complex S-matrix entry change between physical meshes. None uses residual convergence.",
-                    cad_point_size="Optional CAD vertex length in metres, capped by wavelength, material and feed-gap sizing.",
-                    minimum_passes="Minimum physical mesh solves, including the initial solve.",
+                    port="Name of a configured waveguide port.",
+                    tolerance="Maximum absolute complex S-matrix entry change between physical meshes; None restores residual convergence.",
+                    cad_point_size="Optional CAD vertex edge length in metres, capped by wavelength, material, and feed-gap sizing.",
+                    minimum_passes="Minimum physical mesh solves including the initial solve.",
                     consecutive_checks="Required consecutive physical mesh changes below tolerance.",
-                    path="HDF5 result path.", quantity="Network magnitude (dB) or phase; real or imaginary vector field.",
-                    component="S-parameters, Total E, Total H, Surface current, Directivity, Gain or Realized gain.",
+                    path="Destination HDF5 archive path.",
+                    quantity="Network magnitude (dB) or phase (deg); real or imaginary vector field.",
+                    component="'S-parameters', 'Total E', 'Total H', 'Surface current', 'Directivity', 'Gain', or 'Realized gain'.",
                 )
-                returns.update(solve="an AntennaResult", sweep="an AntennaSweep", configure_s_parameter_convergence="None",
-                               add_waveguide_port="None", add_discrete_port="None", solve_port_modes="a 2D waveguide ModeSet",
-                               show_port_modes="the 2D waveguide mode viewer", set_excitation="None",
-                               far_field="a RadiationPattern", plot="a Matplotlib figure or VTK plotter")
-            for cls_name, methods in (spec["solvers"] | spec["results"]).items():
+                returns.update(
+                    solve="an ``AntennaResult``",
+                    sweep="an ``AntennaSweep``",
+                    configure_s_parameter_convergence="None",
+                    add_waveguide_port="None",
+                    add_discrete_port="None",
+                    solve_port_modes="a 2D waveguide ``ModeSet``",
+                    show_port_modes="the 2D waveguide mode viewer",
+                    set_excitation="None",
+                    far_field="a ``RadiationPattern``",
+                )
+
+            out += section("Solver construction and operations")
+            for cls_name, methods in spec["solvers"].items():
                 cls = getattr(module, cls_name)
                 for method in methods:
                     if method == "__init__":
-                        out += entry(cls_name, cls, "the configured solver", descriptions)
+                        out += entry(cls_name, cls, f"a configured ``{cls_name}``", descriptions)
                     else:
-                        out += entry(f"{cls_name}.{method}", getattr(cls, method),
-                                     returns[method], ({**descriptions, "direction": "One face, an axis pair, or all exterior faces."}
-                                                       if method == "add_pml" else descriptions))
-            yield ROOT / spec["documentation"] / f"{family}.rst", out.rstrip() + "\n"
-            continue
-        plot_result_type = ("a PyVista plotter in 3D or a Matplotlib Figure in 1D/2D"
-                            if package == "fem.electrostatics" else
-                            "a PyVista plotter for full E/H vector views or a Matplotlib Figure for other views")
-        out += section("Workflow and units")
-        out += (
-            "All lengths are in metres, frequencies in hertz, and constitutive values are relative.\n"
-            "Construction and configuration use keyword arguments. Call ``mesh()`` to build\n"
-            "the initial mesh, ``solve()`` to obtain and store a typed result, and ``show()``\n"
-            "to inspect it interactively. ``mesh_data`` and ``result`` are initially None.\n"
-            "Geometry edits invalidate both; remeshing invalidates the result. Automatic\n"
-            "meshing reuses the last explicit settings. Calling ``show()`` without a result\n"
-            "raises ``NoResultError``.\n\n"
-            "Adaptive defaults are ``max_refinements=2`` and ``adaptive_tolerance=0.05``.\n"
-            "Zero refinements performs one solve. ``solve_info`` distinguishes algebraic\n"
-            "residuals from adaptive discretization residuals and records stopping reasons.\n"
-            "Python mode and case indices are zero-based.\n\n"
-            "``solve()`` and frequency sweeps neither save nor open windows. Call\n"
-            "``result.save(path)`` explicitly. ``load_result(path)`` returns inspection-ready\n"
-            "results without solving. Archives use ``fem-results`` schema ``1.0``;\n"
-            "old or convention-incompatible files raise ``PersistenceError``. Loaded\n"
-            "results can plot, show, and save; they do not restart a solver or restore callbacks.\n"
-            f"``plot()`` returns {plot_result_type} without opening a window.\n"
-            "``show(block=True)`` waits for the viewer; ``block=False`` returns immediately.\n\n"
-        )
-        if package == "fem.electrostatics":
-            out += "Electrostatic fields are static. ``epsilon`` accepts a positive scalar, a\npositive diagonal, or a real symmetric positive-definite tensor. Potential is\nnodal; ``element_electric_field`` and ``element_displacement_field`` are cell\nfields. ``electric_field`` and ``displacement_field`` are nodal averages.\n\n"
+                        method_desc = (
+                            {**descriptions, "direction": "One exterior face, an axis pair, or 'all' exterior faces."}
+                            if method == "add_pml"
+                            else descriptions
+                        )
+                        out += entry(f"{cls_name}.{method}", getattr(cls, method), returns[method], method_desc)
+
+            out += section("Returned results")
+            for cls_name, methods in spec["results"].items():
+                cls = getattr(module, cls_name)
+                for method in methods:
+                    out += entry(f"{cls_name}.{method}", getattr(cls, method), returns[method], descriptions)
         else:
-            out += "Pass ``component='E vector'`` or ``component='H vector'`` to ``plot()`` for a rotatable standalone plot.\n\n"
-            out += "The time convention is ``exp(+i*omega*t)`` with guided propagation\n``exp(-i*beta*z)``. Passive materials have nonpositive imaginary constitutive\nvalues; passive forward attenuation is ``-Im(beta)``.\n\n"
-            out += "Materials support scalar or diagonal epsilon and mu. Unsupported off-diagonal\nforms raise an explicit configuration error. Periodic archives store periodic\nfield envelopes; the Bloch phase is recorded separately from these fields.\n\n"
-        out += (
-            section("Supported exports")
-            + ", ".join(f"``{name}``" for name in spec["exports"])
-            + ".\n\n"
-        )
-        out += section("Solver construction and operations")
-        for solver, methods in spec["solvers"].items():
-            cls = getattr(module, solver)
-            for method in methods:
-                name = solver if method == "__init__" else solver + "." + method
-                obj = cls if method == "__init__" else getattr(cls, method)
-                returned = {
-                    "__init__": f"a configured ``{solver}``",
-                    "configure_adaptivity": "None",
-                    "configure_goal_convergence": "None",
-                    "configure_mode_refinement": "None",
-                    "mesh": "the initial mesh stored in ``mesh_data``",
-                    "solve": "the physics-specific result stored in ``result``",
-                    "show": "the interactive viewer window",
-                    "sweep": "a frequency-ordered sweep with indexing, save(), show(), and plot_dispersion()",
-                }.get(
-                    method,
-                    "the configured geometry/excitation handle, or None for in-place configuration",
-                )
-                descriptions = {}
-                if package == "fem.electrostatics":
-                    descriptions["marking_fraction"] = "Fraction of squared error indicators marked for refinement."
-                elif method == "add_pml" and package in ("fem.waveguide", "fem.periodic"):
-                    returned = "the configured transverse PML profile"
-                    descriptions.update(
-                        thickness="Width in metres. With automatic strength, auto uses up to one third of the background wavelength, limited by the transverse span and clearance.",
-                        sigma_max="Auto sets the stretch from the reflection target and checks modal convergence. The default selects auto for automatic thickness and 5.0 for a numeric thickness. A numeric strength selects a fixed profile.",
-                        target_reflection="Normal-incidence round-trip field amplitude used to initialize automatic strength. Must lie strictly between zero and one.",
-                        direction="Transverse face, axis pair, or all transverse faces. Use x+ for the open side of a grounded slab.",
-                    )
-                elif solver == "ModeSolver1D" and method == "solve":
-                    descriptions["direction"] = "Select the forward square root by real longitudinal power outside the PML, or by decay in +z for an evanescent mode."
-                out += entry(name, obj, returned, descriptions)
-        out += section("Returned results")
-        out += "Result objects are returned by solving or loading. Their constructors are\nimplementation details. Inspect ``mesh_data``, ``metadata``, ``solve_info``, and\n``frequency`` where applicable. Modal sets support iteration, indexing, ``neff``\nand ``beta``; each mode provides sampled fields and residual diagnostics.\n\n"
-        for kind, methods in spec["results"].items():
-            cls = getattr(module, kind)
-            for method in methods:
-                out += entry(
-                    kind + "." + method,
-                    getattr(cls, method),
-                    {
-                        "save": "the written Path",
-                        "plot": plot_result_type,
+            out += section("Solver construction and operations")
+            for solver, methods in spec["solvers"].items():
+                cls = getattr(module, solver)
+                for method in methods:
+                    name = solver if method == "__init__" else f"{solver}.{method}"
+                    obj = cls if method == "__init__" else getattr(cls, method)
+                    returned = {
+                        "__init__": f"a configured ``{solver}``",
+                        "configure_adaptivity": "None",
+                        "configure_goal_convergence": "None",
+                        "configure_mode_refinement": "None",
+                        "mesh": "the initial mesh stored in ``mesh_data``",
+                        "refine": "the refined mesh stored in ``mesh_data``",
+                        "remove": "None",
+                        "set_boundary": "None",
+                        "set_potential": "the prescribed-potential assignment",
+                        "add_charge_density": "the volume charge assignment",
+                        "solve": "the typed result stored in ``result``",
                         "show": "the interactive viewer window",
-                        "mode": "the selected mode",
-                        "deembed": "a result with updated reference planes",
-                        "conductor_charge": "conductor charge in coulombs (per metre for a 2D cross-section)",
-                    }.get(method, "the selected data or diagnostic report"),
-                )
+                        "sweep": "a frequency-ordered sweep result",
+                    }.get(method, "the configured geometry handle")
+                    descriptions = {}
+                    if package == "fem.electrostatics":
+                        descriptions["marking_fraction"] = "Fraction of squared error indicators marked for refinement."
+                        descriptions["backend"] = "SciPy CPU ('cpu') or NVIDIA cuDSS ('gpu' or 'hybrid'). 'auto' probes cuDSS."
+                        descriptions["material"] = "Bulk dielectric Material or materials.PEC with a prescribed potential."
+                        if method == "set_potential":
+                            descriptions["geometry"] = "A PEC handle, a shape, or a named outer face."
+                            descriptions["name"] = "Optional label for charge queries. A PEC handle uses its existing name."
+                        elif method == "add_charge_density":
+                            descriptions["geometry"] = "A dielectric handle or a shape."
+                    elif method == "set_boundary":
+                        descriptions["material"] = "Exterior wall preset (materials.PEC or materials.PMC)."
+                    elif method == "add_mesh_refinement":
+                        returned = "the local mesh-refinement specification"
+                    elif method == "add_pml" and package in ("fem.waveguide", "fem.periodic"):
+                        returned = "the configured transverse ``PMLSpec`` profile"
+                        descriptions.update(
+                            thickness="Width in metres, or 'auto' (up to one third background wavelength, limited by clearance).",
+                            sigma_max="'auto' tunes strength from target_reflection and checks modal convergence; None picks 'auto' for automatic thickness and 5.0 for numeric thickness.",
+                            target_reflection="Normal-incidence round-trip field amplitude in (0, 1) used to initialize automatic strength.",
+                            direction="Transverse face (e.g. 'x+'), axis pair, or 'all' transverse faces.",
+                        )
+                    elif solver == "ModeSolver1D" and method == "solve":
+                        descriptions["direction"] = "Select the forward root by real longitudinal power outside the PML, or decay in +z when evanescent."
+                    out += entry(name, obj, returned, descriptions)
+
+            out += section("Returned results")
+            for kind, methods in spec["results"].items():
+                cls = getattr(module, kind)
+                for method in methods:
+                    out += entry(
+                        f"{kind}.{method}",
+                        getattr(cls, method),
+                        {
+                            "save": "the written HDF5 ``Path``",
+                            "plot": plot_result_type,
+                            "show": "the interactive viewer window",
+                            "mode": "the selected mode",
+                            "by_polarization": "a filtered mode collection",
+                            "from_results": "a ``PeriodicSweepResult``",
+                            "plot_dispersion": "a Matplotlib Figure",
+                            "conductor_charge": "induced conductor charge (C/m² in 1D, C/m in 2D, C in 3D)",
+                        }.get(method, "the requested result data"),
+                    )
+
+        out += section("Result attributes and diagnostics")
+        out += _table(
+            "Key result properties",
+            ("Attribute", "Type / units", "Meaning"),
+            RESULT_ATTRIBUTES[package],
+            widths="28 22 50",
+        )
+
         if package == "fem.waveguide":
             out += section("ModeSolver2D tracking options")
-            out += """``ModeSolver2D.solve(track_modes=True)`` enables symmetry identification,
-degenerate-subspace handling, and overlap matching using the defaults below.
-``track_options`` is optional: omit it, pass ``None`` or ``{}``, or supply a
-mapping containing only the settings to override. The mapping is not modified.
+            out += (
+                "``ModeSolver2D.solve(track_modes=True)`` identifies symmetry sectors and tracks mode IDs "
+                "across remeshing and adaptive refinement within one solver instance. Pass a partial mapping "
+                "to ``track_options`` to override any subset of the defaults below:\n\n"
+            )
+            out += _table(
+                "Supported track_options keys",
+                ("Key", "Default", "Meaning"),
+                [
+                    ("``symmetry``", "``'auto'``", "Detect a centred coordinate-aligned Cnv subgroup (n=1..8), pass ``None`` for overlap-only tracking, or declare ``'C1v'`` through ``'C8v'``."),
+                    ("``degeneracy_tolerance``", "``1e-5``", "Positive relative effective-index cluster diameter scaled by ``max(1, abs(neff))``."),
+                    ("``overlap_threshold``", "``0.5``", "Minimum squared individual or principal-angle overlap in (0, 1] to retain IDs and align subspaces."),
+                    ("``symmetry_tolerance``", "``0.25``", "Maximum sampled symmetry-subspace residual for assigning a resolved irrep and mirror partner."),
+                ],
+                widths="24 14 62",
+            )
+            out += (
+                ".. code-block:: python\n\n"
+                "    modes = solver.solve(num_modes=24, track_modes=True)\n"
+                "    modes = solver.solve(num_modes=24, track_modes=True, track_options={\n"
+                "        'symmetry': 'C4v', 'degeneracy_tolerance': 1e-4, 'overlap_threshold': 0.8,\n"
+                "    })\n\n"
+                "Tracked modes record ``mode_id``, ``symmetry_irrep``, ``symmetry_partner``, ``tracking_overlap``, "
+                "``subspace_overlap``, and longitudinal field fractions in ``mode.metadata``. Geometry edits or "
+                "``track_modes=False`` clear the live tracking reference.\n\n"
+            )
 
-.. list-table:: Supported track_options keys
-   :header-rows: 1
-   :widths: 24 16 60
-
-   * - Key
-     - Default
-     - Meaning and allowed values
-   * - ``symmetry``
-     - ``"auto"``
-     - Sample the continuous scene for a centred Cnv subgroup with coordinate-aligned mirrors (n=1..8). Use ``None`` for overlap tracking without symmetry, or declare ``"C1v"`` through ``"C8v"``; declared groups are also verified.
-   * - ``degeneracy_tolerance``
-     - ``1e-5``
-     - Finite positive cluster diameter in effective index, scaled by max(1, abs(neff)). This groups candidate modes; it does not replace eigenproblem accuracy tolerances.
-   * - ``overlap_threshold``
-     - ``0.5``
-     - Minimum squared individual or principal-angle overlap in (0, 1] for retaining mode IDs and aligning modal subspaces. Unmatched modes receive new IDs.
-   * - ``symmetry_tolerance``
-     - ``0.25``
-     - Finite positive upper bound on the sampled symmetry-subspace residual for assigning a resolved irrep and mirror partner. Unresolved labels remain ``None``.
-
-.. code-block:: python
-
-    # Defaults; no track_options argument is required.
-    modes = solver.solve(num_modes=24, track_modes=True)
-
-    # Partial configuration; all other tracking settings keep their defaults.
-    modes = solver.solve(num_modes=24, track_modes=True, track_options={
-        "symmetry": "C4v",
-        "degeneracy_tolerance": 1e-4,
-        "overlap_threshold": 0.8,
-    })
-
-    # Disable identification and clear the tracking reference.
-    modes = solver.solve(num_modes=24, track_modes=False)
-
-``track_modes=False`` disables tracking even if ``track_options`` is supplied.
-Options are still validated; unknown keys, invalid values, or non-mapping
-configurations raise ``ConfigurationError``. Effective settings are stored in
-``result.metadata["track_options"]`` when tracking is enabled.
-
-Reuse the same solver to retain mode IDs and phases across remeshing and adaptive
-passes. Geometry changes reset the reference. Loading an archive restores its
-diagnostics, not a live tracking session. Each tracked mode records ``mode_id``,
-``symmetry_irrep``, ``symmetry_partner``, ``tracking_overlap``, ``subspace_overlap``,
-and longitudinal electric/magnetic fractions in ``mode.metadata``.
-Multidimensional irreps retain their common label and separate mirror partners.
-
-Rotated eigenvectors must pass the ordinary ``residual_tolerance`` and
-``divergence_tolerance`` arguments to ``solve()``. Otherwise valid eigenvectors
-are retained and ``symmetry_projection="residual_rejected"`` is recorded.
-See the `waveguide guide <../solvers/waveguide.rst>`_ for detector and sampling
-limits and the meaning of unresolved or truncated multiplets.
-
-"""
-        if package in ("fem.waveguide", "fem.periodic"):
-            out += section("Vector field views")
-            if package == "fem.periodic":
-                out += "Choose ``E`` or ``H`` to inspect the full vector field in VTK.\n"
-            else:
-                out += ("The 1D and 2D waveguide viewers show full ``E`` and ``H`` vectors facing the x-y plane.\n"
-                        "Select ``Ex``, ``Ey``, ``Ez``, ``Hx``, ``Hy``, or ``Hz`` for a scalar field component.\n")
-            out += ("The field controls select the mode, phasor quantity, and animation phase. "
-                    "Mesh and material overlays show the geometry.\n\n")
-        out += section("Result data and diagnostics")
-        out += "``mesh_data.coordinates`` stores physical nodes in metres; ``elements`` stores\nzero-based connectivity. ``axes`` identifies physical coordinate order.\n``mesh_data.metadata['context']`` records material and boundary configuration.\nThe result is an inspection snapshot; editing it cannot restart a solver.\n\n"
-        if package == "fem.electrostatics":
-            out += "``potential`` is nodal potential in V. ``electric_field`` and\n``displacement_field`` are recovered nodal arrays (V/m and C/m²);\n``element_electric_field`` and ``element_displacement_field`` retain cell fields.\n``conductor_charges`` maps configured conductor names to charge, and\n``energy`` records electrostatic energy (per unit transverse area in 1D,\nper unit length in 2D and total joules in 3D). ``residual_norm`` is the algebraic residual;\n``adaptive_history`` records mesh sizes, error indicators, and stopping status.\n\n"
-        else:
-            out += "Each selected mode exposes ``neff`` (dimensionless), ``beta`` (rad/m),\n``fields`` (sampled E/H in V/m and A/m), ``coefficients`` (FEM expansion),\nand ``residual`` (algebraic eigenproblem residual). Field component names\ninclude Ex, Ey, Ez, Hx, Hy, and Hz. Coordinate and cell ownership arrays\npreserve field locations; they must not be interpreted as interchangeable\nnodal or cell values. ``solve_info`` records adaptive history separately.\n\n"
-            if package == "fem.periodic":
-                out += "Periodic fields are Bloch envelopes. ``period`` is in m; each mode also\nprovides ``gamma``, ``bloch_multiplier``, folded propagation quantities,\nand Gauss-law/PML filtering diagnostics. Combine solved cases with\n``PeriodicSweepResult.from_results(results)`` and call ``save(path)``.\nLoaded multi-case archives index cases lazily.\n\n"
-        out += section("Geometry and material values")
+        out += section("Persistence, errors, and backends")
+        out += entry("fem.load", fem_load, "a typed result. Waveguide and periodic sweep cases load on demand")
         out += (
-            "Define reusable materials and shapes with ``fem.common`` before assigning them.\n"
-            "Use ``Material(name=..., epsilon=..., mu=...)`` for bulk media,\n"
-            "``materials.PEC`` or ``materials.PMC`` for ideal boundaries, and the\n"
-            "documented ``materials.copper``-style presets where SIBC is supported.\n"
-            "Continuous primitives and Boolean/transformed shapes live in\n"
-            "``fem.common.shapes``. Solver packages also re-export Material, materials, and shapes.\n\n"
+            "- **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; "
+            "unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures "
+            "raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; "
+            "invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).\n"
+            "- **Backends:** ``backend='auto'`` probes CUDA/cuDSS (preferring hybrid GPU Arnoldi / CPU Ritz for modal "
+            "solvers and cuDSS for direct solves) and falls back to SciPy CPU with a warning if unavailable. "
+            "``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).\n"
         )
-        out += entry("fem.load", import_module("fem").load,
-                     "a typed result; multi-case archives provide lazy case access")
-        out += (
-            section("Errors")
-            + "Invalid inputs raise ``ConfigurationError`` or ``GeometryError`` where available.\nMesh and numerical failures raise the corresponding ``MeshError`` or\n``SolverError``. ``NoResultError`` requires a successful solve first.\n``PersistenceError`` identifies an incompatible or unreadable archive.\nViewer errors include the executable path or installation setting needed to\ncorrect a launch failure. Saving and loading do not require an active GUI.\n\n"
-        )
-        out += section("Backend selection")
-        out += (
-            '``backend="auto"`` tries hybrid GPU Arnoldi/CPU Ritz, then warns before SciPy CPU fallback.\n'
-            '``hybrid`` explicitly selects that path; ``gpu`` explicitly requires resident CUDA Ritz.\n'
-            "Both accelerated choices use cuDSS for direct scattering solves.\n\n"
-        )
-        yield ROOT / spec["documentation"] / (package.split(".")[1] + ".rst"), out.rstrip() + "\n"
+
+        yield ROOT / spec["documentation"] / f"{family}.rst", out.rstrip() + "\n"
 
 
 def main():

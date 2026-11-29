@@ -30,8 +30,3 @@ def load_result(path):
             return result
     except (OSError, KeyError, TypeError, ValueError) as exc:
         raise PersistenceError(f"Cannot load scattering result from {path}: {exc}") from exc
-
-
-def show_result(result, *, block=True):
-    from fem.common.viewer import show
-    return show(result, block=block)

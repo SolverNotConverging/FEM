@@ -1,5 +1,5 @@
 """Public lifecycle across the modal FEM implementations."""
-from fem.common import Material, SurfaceImpedance, materials, shapes
+from fem.common import materials
 import numpy as np
 import pytest
 

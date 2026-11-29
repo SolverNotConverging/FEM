@@ -1,167 +1,328 @@
-Plane-wave electromagnetic scattering
-=====================================
+Plane-Wave Scattering Solver
+============================
 
-Choose ``ScatteringSolver2D`` for targets invariant along z, or
-``ScatteringSolver3D`` for a finite target. Both solve for a single plane
-wave in vacuum. Lengths are in metres and frequency is in hertz.
+.. contents:: On this page
+   :local:
+   :depth: 2
 
-2D cylinder
------------
+Overview
+--------
+
+``fem.ScatteringSolver2D`` and ``fem.ScatteringSolver3D`` compute the scattered
+and total electromagnetic fields and bistatic radar cross section (RCS) of
+bounded targets illuminated by a single time-harmonic plane wave in vacuum.
+Both solvers enclose the target in a vacuum box surrounded by a Cartesian
+perfectly matched layer (PML) and integrate equivalent currents on a closed
+near-to-far-field (NF2FF) Huygens surface.
+
+- ``ScatteringSolver2D`` models infinite :math:`z`-invariant targets in the
+  :math:`x\text{–}y` plane for TE (:math:`H_z`) or TM (:math:`E_z`) incidence,
+  returning bistatic scattering width in metres.
+- ``ScatteringSolver3D`` models arbitrary bounded 3D targets with full-vector
+  tetrahedral edge elements, returning bistatic radar cross section in m²,
+  volume :math:`\mathbf{E}` and :math:`\mathbf{H}` fields, conductor surface
+  currents, and ParaView VTK exports.
+
+All lengths are in metres, frequencies in hertz, and constitutive parameters are
+relative. Phasors use :math:`\exp(+i\omega t)` and the incident plane wave has
+spatial phase :math:`\exp(-i k_0 \hat{\mathbf{d}} \cdot \mathbf{x})` with phase
+origin at the coordinate origin.
+
+First example
+-------------
+
+This 2D example illuminates a 20 mm radius dielectric cylinder
+(:math:`\varepsilon_r = 2.25`) at 3 GHz with a TE plane wave travelling along
+:math:`+x`, computes backscatter and forward scattering width, and opens the
+viewer:
 
 .. code-block:: python
 
     import fem
 
-    solver = fem.ScatteringSolver2D(frequency=3e9, x_range=(-.163, .163),
-                                    y_range=(-.163, .163), polarization="TE",
-                                    direction=(1, 0))
-    rod = fem.shapes.Circle(center=(0, 0), radius=.02)
-    solver.add_geometry(shape=rod, material=fem.Material(epsilon=2.25))
+    solver = fem.ScatteringSolver2D(
+        frequency=3e9, x_range=(-0.163, 0.163), y_range=(-0.163, 0.163),
+        polarization="TE", direction=(1, 0),
+    )
+    rod = fem.shapes.Circle(center=(0, 0), radius=0.02)
+    solver.add_geometry(shape=rod, material=fem.Material(name="dielectric", epsilon=2.25))
     solver.add_pml(thickness="auto")
     solver.add_nf2ff(distance="auto")
+
     solver.mesh("Fine")
-    result = solver.solve(max_refinements=3)
+    result = solver.solve(max_refinements=3, backend="auto")
+
+    rcs = result.radar_cross_section([[-1, 0], [1, 0]])
+    print(f"backscatter = {rcs[0]:.5g} m, forward = {rcs[1]:.5g} m")
+
     result.save("cylinder.h5")
     result.show()
-    print(result.radar_cross_section([[-1, 0], [1, 0]]))  # back and forward width (m)
 
-TE means transverse electric to z and solves for Hz (A/m). TM solves for Ez
-(V/m). The incident scalar amplitude is one. The propagation direction is a
-Cartesian vector in the xy plane. Phasors use exp(+iωt) and the incident
-spatial phase is exp(−ik d·x), with the phase origin at the coordinate origin.
-The complex nodal arrays ``incident``, ``scattered`` and ``total`` share the same
-mesh. ``result.plot(quantity="real")`` returns a Matplotlib figure showing all
-three fields and the polar scattering width. Use ``imag`` or ``magnitude`` for
-the other field views. For each of the incident, total and scattered fields,
-the viewer draws **E** and **H** as VTK vectors. It opens on **Total E** with
-mesh and material overlays enabled. The transverse field uses arrows at
-triangle centres and the longitudinal field uses arrows normal to the mesh at
-its nodes. The camera opens facing the x-y plane with y up. Drag to rotate,
-Shift-drag to pan, or scroll to zoom. **Reset view** restores that orientation.
-Animate the phase or
-select **RCS** for the polar scattering width.
-For example, ``result.plot(component="Total Et", quantity="real")`` plots the
-TE electric field. The complex x and y components at triangle centres are
-available as ``incident_transverse``, ``total_transverse`` and ``scattered_transverse``.
+Step-by-step walkthrough
+~~~~~~~~~~~~~~~~~~~~~~~~
 
-In either dimension, choose an incident, scattered or total field and select
-``real`` or ``imag``. Click **Animate phase** to play a cycle, or set **Phase**
-in degrees to inspect one frame. The displayed field follows
-:math:`\exp(+i\omega t)` with fixed colour and arrow scales. The 3D surface
-current supports the same controls. RCS is a time-independent power observable.
+1. **Create the solver:** ``ScatteringSolver2D(frequency=3e9, x_range=(-0.163, 0.163), y_range=(-0.163, 0.163), polarization="TE", direction=(1, 0))``
+   defines the computational box (which includes the outer PML), the operating
+   frequency, TE (:math:`H_z`) polarization, and the incident wave direction.
+2. **Add the scatterer:** ``add_geometry(shape=rod, material=...)`` places the
+   dielectric cylinder inside the vacuum physical box.
+3. **Configure PML and NF2FF:** ``add_pml(thickness="auto")`` allocates one
+   third of a free-space wavelength per exterior face (five layers by default);
+   ``add_nf2ff(distance="auto")`` places a closed vacuum contour around the
+   cylinder inside the PML interface. Both automatic settings also apply if
+   omitted.
+4. **Mesh and solve:** ``mesh("Fine")`` generates quadratic triangles sized to
+   the shorter wavelength inside the dielectric; ``solve(max_refinements=3, backend="auto")``
+   refines the physical mesh by local residual and then checks RCS convergence
+   against a finer PML shell.
+5. **Evaluate RCS, save, and visualize:** ``radar_cross_section([[-1, 0], [1, 0]])``
+   integrates the NF2FF contour for backscatter (:math:`-\hat{\mathbf{d}}`) and
+   forward scattering (:math:`+\hat{\mathbf{d}}`). ``save(...)`` writes an HDF5
+   archive and ``show()`` opens the interactive field and polar-RCS viewer.
 
-3D target and surface impedance
--------------------------------
+Workflow
+--------
+
+Every scattering simulation follows five stages:
+
+1. **Construct** ``fem.ScatteringSolver2D`` or ``fem.ScatteringSolver3D`` with
+   frequency, domain box bounds, incident direction, and polarization.
+2. **Build the target** with ``add_geometry``, optional ``add_mesh_refinement``,
+   and optional explicit ``add_pml`` and ``add_nf2ff`` settings.
+3. **Discretize** with ``mesh("Normal")`` (or another preset / explicit size),
+   or let ``solve()`` build the mesh automatically.
+4. **Solve** with ``solve(...)`` (optionally after ``configure_adaptivity`` or
+   ``configure_goal_convergence``).
+5. **Post-process** via ``radar_cross_section(...)``, ``plot(...)``,
+   ``export_vtk(...)`` (3D), ``save(...)``, and ``show()``.
+
+Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates
+``result``. ``solve()`` never saves files or opens windows automatically.
+
+Key API
+-------
+
+.. list-table:: Important solver and result API
+   :header-rows: 1
+   :widths: 24 38 38
+
+   * - Function / Method
+     - Arguments and defaults
+     - Usage
+   * - ``ScatteringSolver2D``
+     - ``frequency``, ``x_range``, ``y_range``, ``polarization='TM'``,
+       ``direction=(1, 0)``, ``pml_thickness=None``, ``pml_layers=5``
+     - Create a 2D plane-wave scattering solver (``'TE'`` solves :math:`H_z`;
+       ``'TM'`` solves :math:`E_z`). Box bounds include the exterior PML.
+   * - ``ScatteringSolver3D``
+     - ``frequency``, ``x_range``, ``y_range``, ``z_range``,
+       ``direction=(1, 0, 0)``, ``electric_vector=(0, 1, 0)``,
+       ``pml_thickness=None``, ``pml_layers=5``
+     - Create a 3D full-vector scattering solver with linear incident
+       polarization ``electric_vector`` perpendicular to ``direction``.
+   * - ``add_geometry``
+     - ``shape``, ``material``
+     - Add a bounded scatterer inside the physical box with isotropic
+       ``Material``, ``PEC``, ``SurfaceImpedance``, or ``GoodConductor``. Later
+       objects take precedence in overlaps.
+   * - ``add_mesh_refinement``
+     - ``shape``, ``max_element_size``
+     - Force a smaller element size inside a rectangle/circle (2D) or
+       box/sphere (3D).
+   * - ``add_pml``
+     - ``thickness='auto'``, ``order=3``, ``sigma_max=5.0``, ``direction='all'``
+     - Configure exterior polynomial PML profiles. Omitting ``add_pml`` uses
+       automatic one-third-wavelength PML on all faces.
+   * - ``add_nf2ff``
+     - ``distance='auto'``, ``x_range=None``, ``y_range=None``, ``z_range=None``
+     - Place the closed vacuum Huygens surface by inset from the PML or by
+       explicit axis ranges. Omitting ``add_nf2ff`` places it automatically.
+   * - ``mesh``
+     - ``preset=None``, ``max_element_size=None``, ``wavelength_elements=None``,
+       ``element_order=2``, ``quadrature_order=5``, ``geometry_tolerance=None``,
+       ``resolve_skin_depth=False``
+     - Build the conforming triangular (2D) or tetrahedral (3D) mesh.
+   * - ``solve``
+     - ``backend='auto'``, ``max_refinements=8``, ``adaptive_tolerance=0.02``,
+       ``max_elements=None``, ``max_dofs=None``, ``pml_tolerance=None``,
+       ``pml_observable=None``, ``max_pml_refinements=3``
+     - Solve the scattered field with physical adaptive refinement and PML
+       layer-doubling checks; returns ``ScatteringResult``.
+   * - ``result.radar_cross_section``
+     - ``directions``
+     - Return bistatic scattering width (m, 2D) or area (m², 3D) for Cartesian
+       observation direction rows (negative incident direction = backscatter).
+   * - ``result.plot``
+     - ``component=None``, ``quantity='real'``
+     - Plot incident/total/scattered fields, ``'RCS'``, or ``'Surface current'``
+       (3D). Returns a Matplotlib figure (2D planar/RCS) or PyVista plotter
+       (3D / full vector views).
+   * - ``result.export_vtk`` / ``result.save`` / ``result.show``
+     - ``path`` / ``path`` / ``block=True``
+     - Export ParaView ``.vtm`` multiblock datasets (3D), save HDF5 (reloadable
+       with ``fem.load``), or open the interactive viewer.
+
+For complete signatures, adaptivity controls (``configure_adaptivity``,
+``configure_goal_convergence``), and VTK helpers, see the
+`scattering API reference <../api/scattering.rst>`_ and
+`materials and shapes <../materials_and_shapes.rst>`_.
+
+Execution, formulation, and outputs
+-----------------------------------
+
+Mathematical formulation and discretization
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The total field splits into a known vacuum plane wave and an unknown scattered
+field, :math:`\mathbf{E} = \mathbf{E}_{\text{inc}} + \mathbf{E}_{\text{scat}}`,
+with unit incident amplitude (1 V/m for 2D TM and 3D; 1 A/m for 2D TE).
+
+- **2D scalar Helmholtz (TE / TM):** Solves for :math:`H_z` (TE) or :math:`E_z`
+  (TM) on quadratic triangles (``element_order=2``, degree-5 quadrature) and
+  recovers the transverse vector field at triangle centres.
+- **3D vector curl-curl:** Solves
+
+  .. math::
+
+     \nabla \times \left(\mu_r^{-1} \nabla \times \mathbf{E}_{\text{scat}}\right)
+     - k_0^2 \varepsilon_r \mathbf{E}_{\text{scat}}
+     = \text{material / surface contrast source}
+
+  on second-order Nédélec tetrahedra (``element_order=2``, degree-5 quadrature;
+  pass ``element_order=1`` to ``mesh()`` for first order). Total
+  :math:`\mathbf{H}` is recovered from the curl of total :math:`\mathbf{E}`
+  using each cell's permeability.
+- **Materials and boundaries:** Bulk regions accept passive isotropic
+  ``Material(epsilon=..., mu=...)`` and retain interior fields. ``PEC``,
+  ``SurfaceImpedance``, and ``GoodConductor`` (e.g. ``materials.copper``) mesh
+  only the exterior and enforce Dirichlet or Leontovich surface-impedance
+  conditions directly on the target surface. All objects must fit inside the
+  physical box with a vacuum margin.
+- **PML and NF2FF:** Each exterior face defaults to five stretched layers
+  spanning :math:`\lambda_0 / 3` with zero scattered field on the outer wall.
+  ``add_nf2ff(distance="auto")`` places each Huygens face :math:`0.3\lambda_0`
+  inside the PML interface (capped at half the clearance to the target); the
+  resolved box is stored in ``mesh_data.info["nf2ff_bounds"]``.
+  ``radar_cross_section(directions)`` integrates equivalent currents on the
+  NF2FF surface to evaluate :math:`\lim_{r\to\infty} 2\pi r |u_s/u_i|^2` (2D,
+  metres) or :math:`\lim_{r\to\infty} 4\pi r^2 |\mathbf{E}_s|^2/|\mathbf{E}_i|^2`
+  (3D, m²).
+
+Execution, adaptivity, and acceleration
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- **Two-stage adaptive loop:** ``solve(max_refinements=8, adaptive_tolerance=0.02)``
+  first refines physical cells with the largest volume, interface-jump, and
+  boundary residuals (or until a ``configure_goal_convergence`` observable
+  stabilizes). Once the physical residual meets tolerance, it doubles the PML
+  layer count on the same physical mesh and checks relative RCS change against
+  ``pml_tolerance`` (up to ``max_pml_refinements=3`` doublings). Both stages
+  count toward ``max_refinements``; inspect ``result.solve_info`` for the
+  residual history and stopping reason.
+- **Initial sizing:** Default ``Normal`` targets 8 quadratic elements per local
+  wavelength in 2D and 5 in 3D, with material-based sizing inside dielectrics.
+  Pass ``resolve_skin_depth=True`` to ``mesh()`` for bulk lossy conductors. See
+  the `adaptivity guide <../adaptivity.rst>`_.
+- **CPU and GPU backends:** ``backend="cpu"`` uses SciPy; ``backend="gpu"`` and
+  ``backend="hybrid"`` both use NVIDIA cuDSS for the complex sparse direct
+  solve. ``backend="auto"`` probes cuDSS and falls back to SciPy with a warning
+  if unavailable. Assembly and NF2FF evaluation run on CPU. See
+  `CPU and GPU acceleration <../acceleration.md>`_.
+
+Outputs, visualization, and persistence
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- **2D arrays:** Complex nodal arrays ``incident``, ``scattered``, and ``total``
+  (for :math:`H_z` or :math:`E_z`), plus triangle-centre transverse arrays
+  ``incident_transverse``, ``scattered_transverse``, and ``total_transverse``.
+- **3D arrays:** Complex cell-centre arrays ``incident``, ``scattered``, and
+  ``total`` for :math:`\mathbf{E}` (V/m) and ``incident_h``, ``scattered_h``,
+  and ``total_h`` for :math:`\mathbf{H}` (A/m), each of shape ``(tetrahedra, 3)``.
+- **Interactive viewer (``show()``):** Opens on **Total E** with **Mesh** and
+  **Material** overlays enabled. Switch between Incident, Scattered, and Total
+  **E** or **H**, **Surface current** (3D PEC/SIBC targets), or **RCS** (2D
+  polar width / 3D radial surface). Click **Animate phase** or set **Phase**
+  (degrees) to step any field or surface current through :math:`\exp(+i\omega t)`
+  with fixed scales.
+- **ParaView export (3D):** ``result.export_vtk("outputs/sphere.vtm")`` writes
+  a VTM multiblock collection containing volume :math:`\mathbf{E}` and
+  :math:`\mathbf{H}` vectors (real, imaginary, and magnitude), the radial RCS
+  block (with ``direction`` vectors), and per-corner ``surface_current`` vectors
+  on conductors. Keep the accompanying dataset directory alongside the ``.vtm``
+  file.
+- **Persistence:** ``result.save(path)`` writes an atomic ``fem-results`` HDF5
+  archive containing the mesh, fields, and equivalent NF2FF sources.
+  ``fem.load(path)`` restores full visualization and allows querying
+  ``radar_cross_section(...)`` at new observation directions without re-solving.
+
+More examples
+-------------
+
+3D copper sphere with SIBC and ParaView export
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+This 3D example computes plane-wave scattering from a 15 mm radius copper
+sphere at 3 GHz using the frequency-dependent copper SIBC. It evaluates
+monostatic backscatter and exports ParaView VTK datasets. The automatic
+backend uses cuDSS when available.
 
 .. code-block:: python
 
-    solver = fem.ScatteringSolver3D(frequency=3e9, x_range=(-.093, .093),
-                                    y_range=(-.093, .093), z_range=(-.093, .093),
-                                    direction=(1, 0, 0), electric_vector=(0, 1, 0))
-    sphere = fem.shapes.Sphere(center=(0, 0, 0), radius=.015)
+    import fem
+
+    solver = fem.ScatteringSolver3D(
+        frequency=3e9,
+        x_range=(-0.093, 0.093), y_range=(-0.093, 0.093), z_range=(-0.093, 0.093),
+        direction=(1, 0, 0), electric_vector=(0, 1, 0),
+    )
+    sphere = fem.shapes.Sphere(center=(0, 0, 0), radius=0.015)
     solver.add_geometry(shape=sphere, material=fem.materials.copper)
+
     solver.mesh("Normal")
-    result = solver.solve(max_refinements=2, backend="gpu")
+    result = solver.solve(max_refinements=2, backend="auto")
+
+    print(f"monostatic RCS = {result.radar_cross_section([[-1, 0, 0]])[0]:.5g} m^2")
     result.save("sphere.h5")
-    print(result.radar_cross_section([[-1, 0, 0]]))  # monostatic RCS (m²)
     result.export_vtk("outputs/sphere.vtm")
     result.show()
 
-The 3D solver uses Nédélec edge elements. The incident E vector
-is linearly polarized, transverse to propagation, and normalized to 1 V/m.
-The viewer offers E (V/m) and H (A/m) arrows for the incident, total and
-scattered fields. For example, select **Total H** or call
-``result.plot(component="Total H", quantity="real")``. Each complex array has
-shape (tetrahedra, 3) and samples the field at physical cell centres.
-``incident``, ``total`` and ``scattered`` hold E, and ``incident_h``,
-``total_h`` and ``scattered_h`` hold H. The solver recovers total H from the
-curl of total E using each cell's permeability. Real and imaginary views
-orient the arrows by that phasor part. Magnitude uses a global phase
-reference. Colour gives the full vector magnitude. Select RCS to display the radial surface. The mesh
-and material toggles overlay the geometry in spatial field views. In ParaView,
-open the VTM collection and select the fields or RCS block. Real and imaginary
-Cartesian vectors and their magnitudes are available for each field, for
-example ``total_real`` for E and ``total_h_real`` for H. Keep
-the accompanying dataset directory with the VTM file.
+In the viewer, select **Total H** to inspect the magnetic field, **Surface
+current** for the conductor current on the sphere, or **RCS** for the 3D
+bistatic scattering surface.
 
-Materials and accuracy
-----------------------
+Goal-driven RCS convergence in 2D
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-Assign an isotropic ``fem.Material(epsilon=..., mu=...)``, ``fem.materials.PEC``,
-a constant ``fem.SurfaceImpedance(impedance=...)`` in ohms, or a
-frequency-dependent ``fem.GoodConductor`` such as ``fem.materials.copper``.
-For surface impedance (SIBC) and PEC, the solver meshes the exterior and
-applies the condition directly on the target surface. Bulk dielectric and
-magnetic regions retain their interior fields. Later objects take precedence
-in overlaps. All objects must fit inside the box with a vacuum margin.
+To stop physical mesh refinement once backscatter converges within 1% across
+successive meshes (before running the automatic PML layer-doubling check), pair
+``configure_goal_convergence`` with ``radar_cross_section``:
 
-The supplied box ranges include a Cartesian perfectly matched layer
-(PML) on every side by default. The layer absorbs the scattered field with a polynomial
-stretch in each exterior coordinate and a zero scalar or tangential electric
-field at the outer wall. Field plots, exports and RCS sources cover the
-physical domain. By default each side has five layers spanning one third of
-the free-space wavelength. Use ``add_pml(thickness="auto", order=3, sigma_max=5.0,
-direction="all")`` or assign profiles to individual faces such as ``"x+"``.
-An explicit selection terminates uncovered sides with zero scattered scalar or
-tangential electric field. Set ``pml_layers`` at construction to vary absorber
-resolution and check RCS convergence. Independently check spatial
-convergence by refining the physical mesh at fixed box size. Resolve the shortest
-material wavelength and geometric features. To refine a target locally,
-call ``add_mesh_refinement(shape=region, max_element_size=h)`` before
-``mesh()``. Use a rectangle or circle in 2D, or a box or sphere in 3D.
-Overlapping size controls use the smallest target.
+.. code-block:: python
 
-``add_nf2ff(distance="auto")`` places a closed vacuum contour in 2D or a
-surface in 3D. Each face sits 0.3 free-space wavelengths inside the PML
-interface, capped at half the available clearance to the target on that side.
-Pass a positive distance in metres for a uniform inset or supply explicit
-``x_range``, ``y_range`` and, in 3D, ``z_range``. The surface must enclose all
-targets with vacuum on both sides. Automatic PML and NF2FF settings also
-apply when the methods are omitted. The mesh records the resolved monitor
-coordinates in ``mesh_data.info["nf2ff_bounds"]``.
+    import fem
 
-``radar_cross_section(directions)`` integrates the scattered field and its
-derivative on the NF2FF contour or surface. In 2D it returns
-the far-field limit of 2πr times the scattered-to-incident intensity ratio
-(scattering width in m). In 3D the factor is 4πr² (area in m²). Observation
-directions are Cartesian unit vectors pointing away from the target. The
-negative incident direction gives backscatter. In the VTK RCS block, radius
-and colour both give the linear cross section in m². The point-data array
-``direction`` stores the observation vector, including at pattern nulls.
+    solver = fem.ScatteringSolver2D(
+        frequency=3e9, x_range=(-0.163, 0.163), y_range=(-0.163, 0.163),
+        polarization="TM", direction=(1, 0),
+    )
+    solver.add_geometry(
+        shape=fem.shapes.Circle(center=(0, 0), radius=0.02),
+        material=fem.Material(name="dielectric", epsilon=2.25),
+    )
+    solver.add_mesh_refinement(
+        shape=fem.shapes.Circle(center=(0, 0), radius=0.03),
+        max_element_size=0.008,
+    )
+    solver.mesh("Fine")
+    solver.configure_goal_convergence(
+        lambda case: case.radar_cross_section([[-1, 0]]),
+        relative_tolerance=0.01,
+    )
+    result = solver.solve(max_refinements=4, backend="auto")
+    print("stop reason:", result.solve_info["adaptive_history"][-1]["status"])
+    print("TM backscatter width:", result.radar_cross_section([[-1, 0]])[0], "m")
 
-Execution and outputs
----------------------
-
-The 2D scalar formulation defaults to quadratic triangles and the 3D vector
-formulation defaults to second-order Nédélec tetrahedra. Both support
-first order through ``mesh(element_order=1)`` and use degree-five
-quadrature. Set the orders with ``mesh(element_order=..., quadrature_order=...)``.
-The tetrahedral geometry is affine at either field order. Refine the surface
-mesh to resolve the curvature of a smooth target.
-By default ``solve(max_refinements=8, adaptive_tolerance=0.02)`` checks
-volume equations, interface flux jumps and natural boundary conditions after
-each solve. It refines the cells with the largest contributions. A zero budget uses the current mesh. The final
-residual and stopping reason are available in ``result.solve_info``.
-After the physical residual meets tolerance, the solver compares RCS on the
-same physical mesh with successively doubled PML layers. Set ``pml_tolerance``
-to control the relative observable change or pass a custom ``pml_observable``.
-Both types of mesh update count toward ``max_refinements``.
-Use ``mesh("Fine")`` to choose a finer initial target. The default
-``Normal`` uses eight quadratic elements per wavelength in 2D and five in
-3D. Material-based sizing resolves shorter wavelengths inside a target.
-See the `mesh presets and refinement controls <../adaptivity.rst>`_.
-
-For a 3D PEC or impedance target, select **Surface current** to inspect
-the total-field conductor current. The VTK ``surface_current`` block
-stores real and imaginary vectors in A/m at each triangle's corners.
-Separate corner values preserve the two one-sided traces at a sharp edge.
-
-``backend="cpu"`` uses SciPy. ``backend="gpu"`` and ``backend="hybrid"`` use
-NVIDIA cuDSS for the sparse complex direct solve. ``backend="auto"`` probes
-cuDSS and falls back to SciPy with a warning if unavailable. Assembly and
-far-field evaluation run on the CPU. See `CUDA setup <../acceleration.md>`_.
-
-``result.save("case.h5")`` stores the mesh, complex fields and equivalent
-sources. ``fem.load("case.h5")`` supports visualization and new observation
-directions. See the `examples <../../examples/scattering/README.rst>`_ and
-`API reference <../api/scattering.rst>`_.
+More runnable scattering scripts and post-processors live in the
+`scattering example index <../../examples/scattering/README.rst>`_, and Mie and
+PML convergence benchmarks are documented in the
+`benchmark guide <../../benchmarks/README.md>`_.

@@ -1,8 +1,8 @@
 # Getting started
 
-FEM is a pure-Python package (`py3-none-any`). Every dependency, including Gmsh,
-HDF5, PyVista and Qt for Python (PySide6), installs from PyPI wheels; no compiler,
-CMake or system libraries are needed. Python 3.11–3.13 on Windows, Linux and macOS.
+FEM supports Python 3.11–3.13 on Windows, Linux and macOS. FEM itself ships as a
+pure-Python wheel. Its dependencies include Gmsh, HDF5, PyVista and PySide6.
+On Linux, Gmsh can also require the system OpenGL utility library (libGLU).
 
 ## Install
 
@@ -12,39 +12,43 @@ cd Electromagnetics-FEM
 python -m pip install -e .
 ```
 
-For development with the locked toolchain, run `uv sync --locked` instead.
+If you use uv, run `uv sync --locked` from the checkout and prefix commands with
+`uv run`.
 
-Optional extras: `pip install -e .[cuda12]` (or `cuda13`) for GPU factorization with
-NVIDIA cuDSS. See [acceleration](acceleration.md).
+See [CPU and GPU acceleration](acceleration.md) for the optional NVIDIA CUDA
+installation.
 
 ## First solve
 
 ```python
 import fem
 
-solver = fem.ModeSolver2D(frequency=10e9, x_range=(0, 22.86e-3), y_range=(0, 10.16e-3))
+solver = fem.ModeSolver2D(frequency=10e9, x_range=22.86e-3, y_range=10.16e-3)
 solver.mesh("Normal")
-modes = solver.solve(num_modes=2, direction="forward", max_refinements=2)
+modes = solver.solve(num_modes=1, direction="forward", backend="cpu")
 print(modes.neff)
 modes.save("modes.h5")
 modes.show()
 ```
 
-Construct the solver with SI keyword arguments, add materials and geometry,
-then call `solve()`. It builds the initial mesh automatically. Use `plot()`,
-`show()` or `save(path)` to inspect or save the result. `fem.load(path)` reopens any saved result.
+This model is a vacuum-filled WR-90 waveguide with PEC walls. At 10 GHz, the
+fundamental mode has an effective index of about 0.755. Dimensions are in metres
+and frequency is in hertz. The `mesh("Normal")` call selects the initial mesh
+preset. If you omit it, `solve()` builds the initial mesh using the defaults.
 
 ## Run examples
 
-Examples live in `examples/<family>/`. Each is a short top-to-bottom script that
-uses only the public `fem` API; change the numbers at the top and run it again:
+Run these scripts from the repository root.
 
 ```sh
 python examples/waveguide/1d_parallel_plate_waveguide.py
 python examples/periodic/2d_uniform_cell.py
 ```
 
-Each example writes to an ignored `outputs/<example>/` folder next to the script.
+Each simulation saves an HDF5 archive under
+`examples/<family>/outputs/<example>/` before opening the viewer. Scripts in a
+family's `post_processing/` directory reopen these archives after the
+corresponding simulation has run.
 
 ## Solver output
 
@@ -58,29 +62,22 @@ sweeps report the frequency in Hz, and separate polarization solves are labelled
 
 ## View results
 
-`result.show()` displays the incident, scattered and total fields and RCS for
-plane-wave scattering. In a modal viewer, choose the case, mode, component
-and quantity. Every solver viewer starts with **Mesh** and **Material** checked.
+Use `result.show()` for interactive inspection and `result.plot()` for a
+scripted plot. Depending on the family and field selection, `plot()` returns a
+Matplotlib figure or a PyVista plotter. The solver guides list the options.
 
-- **Mesh** — the finite-element mesh drawn over the field.
-- **Material** — the material regions, labelled with their relative permittivity.
+The viewer starts with **Mesh** and **Material** enabled. Toggle them to control
+the overlays, and use **Reset view** to fit the current selection. Modal viewers
+offer field components and vectors, and sweeps add a frequency selector.
 
-The electrostatic field selector shows **E** and **D** vectors and the signed
-electric **potential** in volts. **Material** shows the material regions and
-the prescribed electrode voltages. Periodic and waveguide viewers offer **E** and **H** as full VTK vectors.
-Both 1D and 2D waveguides show these fields facing the x-y plane.
-Waveguides also show the six Cartesian components as 1D profiles or 2D field maps. Waveguide, periodic and scattering
-viewers offer **Animate phase** for real and imaginary
-field views. In 3D periodic cells the vector fields `E`
-and `H` are drawn as arrows coloured by magnitude (`real`/`imag` select the
-phasor part). Saved archives open from
-the command line:
+Call `fem.load(path)` to reopen an archive in Python. You can also open or
+inspect it from the command line.
 
 ```sh
-fem view examples/periodic/outputs/2d_uniform_cell/results.h5
-fem inspect result.h5     # print a short summary without opening a window
-fem info                  # version and automatic solver backend
+fem view modes.h5
+fem inspect modes.h5
+fem info
 ```
 
-Headless machines can set `QT_QPA_PLATFORM=offscreen`; `result.plot()` returns a
-Matplotlib figure without opening a window.
+For a batch run, save the archive and omit `show()`. Use `fem inspect` to print
+the result type and available summary fields without opening the viewer.

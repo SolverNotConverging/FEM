@@ -1,15 +1,41 @@
-fem.scattering user API
-=======================
+fem.scattering API reference
+============================
 
-Version 2.2.0. This reference covers the deliberately supported user API.
-Implementation helpers are documented in their source modules.
+.. contents:: On this page
+   :local:
+   :depth: 2
 
-Plane-wave scattering
----------------------
+Version 2.2.0. For guided walkthroughs and complete examples, see the `scattering solver guide <../solvers/scattering.rst>`_. Shared materials, shapes, constants, and errors are documented in the `common API <common.rst>`_, and adaptive refinement options in the `adaptivity API <adaptivity.rst>`_.
 
-See the `solver guide <../solvers/scattering.rst>`_ for field conventions and examples.
+Overview and conventions
+------------------------
 
-``ScatteringResult``, ``ScatteringSolver2D``, ``ScatteringSolver3D``.
+Plane-wave scattering and bistatic RCS in vacuum for 2D TE/TM and 3D targets surrounded by a Cartesian PML. Supports passive isotropic bulk materials, PEC, constant surface impedance, and good-conductor SIBC.
+
+- **Units and keywords:** Lengths are in metres, frequencies in hertz, and constitutive values are relative. Solver configuration uses keyword arguments.
+- **Lifecycle:** Call ``mesh()`` to discretize (or let ``solve()`` build the mesh automatically), ``solve()`` to compute results, and ``show()``, ``plot()``, or ``save(path)`` explicitly. Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates ``result``.
+- **Adaptive defaults:** ``max_refinements=8``, ``adaptive_tolerance=0.02`` (plus automatic PML layer-doubling checks).
+- **Plotting and display:** ``plot()`` returns a PyVista plotter for 3D or full vector views, or a Matplotlib Figure for 2D planar fields and RCS without opening a window. ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
+- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``1.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
+
+Supported exports
+-----------------
+
+.. list-table:: Exports from fem.scattering
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Symbol
+     - Role
+   * - ``ScatteringResult``
+     - 2D or 3D plane-wave scattering result with fields, RCS, surface currents, and VTK export.
+   * - ``ScatteringSolver2D``
+     - 2D plane-wave scattering solver (TE/Hz or TM/Ez) with Cartesian PML and NF2FF.
+   * - ``ScatteringSolver3D``
+     - 3D full-vector tetrahedral plane-wave scattering solver with PML, NF2FF, and VTK export.
+
+Solver construction and operations
+----------------------------------
 
 ``ScatteringSolver2D``
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -22,50 +48,50 @@ Plane-wave scattering in the xy plane by infinite z-invariant targets.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``frequency``
-     - ``array-like or scalar``
-     - Required
+     - ``float``
+     - Yes
      - ``—``
      - Operating frequency in hertz; finite and positive.
    * - ``x_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical x extent or increasing bounds, in metres.
    * - ``y_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical y extent or increasing bounds, in metres.
    * - ``polarization``
      - ``str``
-     - Optional
+     - No
      - ``'TM'``
      - TE (Hz) or TM (Ez) relative to the invariant z axis.
    * - ``direction``
-     - ``tuple``
-     - Optional
+     - ``str | Sequence[float]``
+     - No
      - ``(1, 0)``
      - Cartesian propagation direction, normalized internally.
    * - ``pml_thickness``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Exterior PML thickness per side in metres. Defaults to one third of the free-space wavelength at the constructor frequency.
+     - Exterior PML thickness per side in metres; None uses one third free-space wavelength.
    * - ``pml_layers``
      - ``int``
-     - Optional
+     - No
      - ``5``
      - Number of mesh layers normal to each face of the physical box.
 
-Returns: the configured solver.
+Returns: a configured ``ScatteringSolver2D``.
 
 ``ScatteringSolver2D.add_geometry``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -78,23 +104,23 @@ Add a bounded inclusion. Later objects take precedence in overlaps.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``shape``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - Isotropic bulk material, PEC, surface impedance or good conductor.
+     - Passive isotropic bulk Material, PEC, SurfaceImpedance, or GoodConductor.
 
 Returns: None.
 
@@ -109,21 +135,21 @@ Set a local size in a rectangle, box, circle or sphere in physical coordinates.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``shape``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
    * - ``max_element_size``
-     - ``array-like or scalar``
-     - Required
+     - ``float | None``
+     - Yes
      - ``—``
      - Maximum initial element edge length in metres.
 
@@ -134,41 +160,41 @@ Returns: None.
 
 .. code-block:: python
 
-    ScatteringSolver2D.add_pml(*, thickness: "float | Literal['auto']" = 'auto', order: 'int' = 3, sigma_max: 'float' = 5.0, direction: 'str' = 'all') -> 'PMLSpec'
+    ScatteringSolver2D.add_pml(*, thickness='auto', order=3, sigma_max=5.0, direction='all')
 
 Add a polynomial PML on selected exterior sides. Auto thickness is one third wavelength.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``thickness``
      - ``float | Literal['auto']``
-     - Optional
+     - No
      - ``'auto'``
-     - Thickness in metres inside each selected outer face. Auto uses one third of the free-space wavelength.
+     - PML thickness in metres inside each selected outer face, or 'auto' (one third free-space wavelength).
    * - ``order``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Polynomial order of the PML profile.
+     - Polynomial order of the PML stretch profile.
    * - ``sigma_max``
      - ``float``
-     - Optional
+     - No
      - ``5.0``
-     - Backend PML-strength magnitude; the outgoing stretch has negative imaginary sign.
+     - PML stretch magnitude; outgoing stretch uses negative imaginary sign.
    * - ``direction``
      - ``str``
-     - Optional
+     - No
      - ``'all'``
-     - One face, an axis pair, or all exterior faces.
+     - One exterior face, an axis pair, or 'all' exterior faces.
 
-Returns: the PML profile.
+Returns: the ``PMLSpec`` profile.
 
 ``ScatteringSolver2D.add_nf2ff``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -181,31 +207,31 @@ Place a closed vacuum NF2FF surface by its inset from the PML or by axis ranges.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``distance``
-     - ``str``
-     - Optional
+     - ``float | Literal['auto']``
+     - No
      - ``'auto'``
-     - Inset in metres from each PML interface, or 'auto' for a wavelength-based vacuum clearance.
+     - Inset in metres from each PML interface, or 'auto' for wavelength-based vacuum clearance.
    * - ``x_range``
-     - ``float | tuple[float, float] / m``
-     - Optional
+     - ``float | tuple[float, float]``
+     - No
      - ``None``
      - Physical x extent or increasing bounds, in metres.
    * - ``y_range``
-     - ``float | tuple[float, float] / m``
-     - Optional
+     - ``float | tuple[float, float]``
+     - No
      - ``None``
      - Physical y extent or increasing bounds, in metres.
    * - ``z_range``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | tuple[float, float]``
+     - No
      - ``None``
      - Physical z extent or increasing bounds, in metres.
 
@@ -216,52 +242,52 @@ Returns: None.
 
 .. code-block:: python
 
-    ScatteringSolver2D.mesh(preset: str | None = None, *, max_element_size=None, wavelength_elements=None, element_order=2, quadrature_order=5, geometry_tolerance=None, resolve_skin_depth=False)
+    ScatteringSolver2D.mesh(preset=None, *, max_element_size=None, wavelength_elements=None, element_order=2, quadrature_order=5, geometry_tolerance=None, resolve_skin_depth=False)
 
 Build a conforming triangular or tetrahedral mesh with a target size in metres.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``preset``
      - ``str | None``
-     - Optional
+     - No
      - ``None``
-     - Initial RF mesh resolution, from Extremely coarse through Normal to Extremely fine. Automatic sizing uses Normal.
+     - Initial RF mesh preset, from 'Extremely coarse' through 'Normal' to 'Extremely fine'.
    * - ``max_element_size``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Maximum initial element edge length in metres.
    * - ``wavelength_elements``
-     - ``array-like or scalar``
-     - Optional
+     - ``int | None``
+     - No
      - ``None``
-     - Minimum number of initial elements per local wavelength.
+     - Minimum initial elements per local wavelength.
    * - ``element_order``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Finite-element polynomial order supported by this backend.
+     - Finite-element polynomial order (1 or 2).
    * - ``quadrature_order``
      - ``int``
-     - Optional
+     - No
      - ``5``
-     - Polynomial integration degree for finite-element assembly. Defaults to five.
+     - Polynomial integration degree for finite-element assembly.
    * - ``geometry_tolerance``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Target chord sagitta on curved CAD boundaries, in metres. None uses curvature-based sizing.
+     - Target chord sagitta on curved CAD boundaries in metres; None uses curvature sizing.
    * - ``resolve_skin_depth``
      - ``bool``
-     - Optional
+     - No
      - ``False``
      - Size the exterior of bulk lossy RF domains to at most half an attenuation length.
 
@@ -278,71 +304,71 @@ Configure residual-based cell selection and the driven remeshing backend.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``minimum_quality``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Optional lower bound on candidate simplex mean-ratio quality.
    * - ``max_growth``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Optional maximum candidate-to-previous element-count ratio.
    * - ``stagnation_window``
-     - ``int``
-     - Optional
+     - ``int | None``
+     - No
      - ``3``
-     - Consecutive insufficient reductions before stopping. None disables the check.
+     - Consecutive insufficient residual reductions before stopping; None disables.
    * - ``minimum_reduction``
      - ``float``
-     - Optional
+     - No
      - ``0.01``
-     - Minimum fractional residual reduction per refinement for the stagnation check.
+     - Minimum fractional residual reduction per pass for the stagnation check.
    * - ``anisotropic``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Use a directional MMG metric based on local residual-density gradients in nonperiodic 2D and 3D.
+     - Use a directional MMG metric from local residual gradients in nonperiodic 2D and 3D.
    * - ``marking_strategy``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Cell selection rule: growth, fraction_of_worst_error, fraction_of_elements, or bulk. Defaults to growth, or bulk when only a fraction is supplied.
+     - Cell selection rule: 'growth', 'fraction_of_worst_error', 'fraction_of_elements', or 'bulk'.
    * - ``marking_fraction``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Fraction in (0, 1] for the selected error or element fraction rule. Defaults to 0.5.
+     - Fraction in (0, 1] for the error- or element-fraction marking rule.
    * - ``refinement_factor``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Divide marked element diameters by this factor to set local target lengths. Must exceed one.
+     - Divide marked element diameters by this factor (> 1) to set local target lengths.
    * - ``target_growth``
      - ``float``
-     - Optional
+     - No
      - ``1.7``
-     - Desired element-count ratio used to estimate the growth marking budget.
+     - Target element-count ratio used by growth-based marking.
    * - ``refinement_backend``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Auto uses MMG with Gmsh fallback. Select gmsh for isotropic CAD remeshing.
+     - 'auto' uses MMG with Gmsh fallback; 'gmsh' selects isotropic CAD remeshing.
    * - ``marking_weights``
-     - ``array-like or scalar``
-     - Optional
+     - ``Mapping[str, float] | None``
+     - No
      - ``None``
-     - Positive multipliers on local squared residual terms. All terms default to one.
+     - Positive multipliers on local squared residual terms (all terms default to 1).
    * - ``refinement_region``
-     - ``array-like or scalar``
-     - Optional
+     - ``Shape | None``
+     - No
      - ``None``
      - Optional physical shape restricting cell-center selection for driven refinement.
 
@@ -359,38 +385,38 @@ Stop physical refinement when each component of an observable stabilizes across 
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``observable``
-     - ``array-like or scalar``
-     - Optional
+     - ``Callable | None``
+     - No
      - ``None``
-     - Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.
+     - Callable returning a scalar or fixed-shape array from a result; None disables goal stopping.
    * - ``relative_tolerance``
-     - ``float``
-     - Optional
+     - ``float | array-like``
+     - No
      - ``0.01``
-     - Relative change allowed for each observable component across physical meshes.
+     - Allowed relative change per observable component across physical meshes.
    * - ``absolute_tolerance``
-     - ``float``
-     - Optional
+     - ``float | array-like``
+     - No
      - ``0.0``
-     - Additive change allowed in the units of each observable component, as a scalar or broadcastable array.
+     - Allowed additive change per observable component (scalar or broadcastable array).
    * - ``minimum_passes``
      - ``int``
-     - Optional
+     - No
      - ``2``
      - Minimum physical mesh solves including the initial solve.
    * - ``consecutive_checks``
      - ``int``
-     - Optional
+     - No
      - ``1``
-     - Number of consecutive passing physical mesh comparisons.
+     - Required consecutive passing physical mesh comparisons.
 
 Returns: None.
 
@@ -405,79 +431,79 @@ Refine the physical mesh by residual and the PML by observable change.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``backend``
      - ``str``
-     - Optional
+     - No
      - ``'auto'``
-     - SciPy CPU or NVIDIA cuDSS (gpu or hybrid). Auto probes cuDSS.
+     - SciPy CPU ('cpu') or NVIDIA cuDSS ('gpu' or 'hybrid'). 'auto' probes cuDSS.
    * - ``max_refinements``
      - ``int``
-     - Optional
+     - No
      - ``8``
-     - Maximum mesh refinements after the initial solve; zero means one solve.
+     - Maximum mesh refinements after the initial solve; zero performs one fixed-mesh solve.
    * - ``adaptive_tolerance``
-     - ``float``
-     - Optional
+     - ``float | None``
+     - No
      - ``0.02``
      - Relative discretization-residual stopping threshold.
    * - ``max_elements``
-     - ``array-like or scalar``
-     - Optional
+     - ``int | None``
+     - No
      - ``None``
-     - Adaptive mesh element budget.
+     - Maximum element budget for adaptive refinement.
    * - ``max_dofs``
-     - ``array-like or scalar``
-     - Optional
+     - ``int | None``
+     - No
      - ``None``
-     - Maximum field-space size on an adaptive candidate mesh before eliminating boundary DOFs.
+     - Maximum candidate field-space DOF budget before eliminating boundary DOFs.
    * - ``pml_tolerance``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Relative tolerance on the observable change after doubling shell layers. Defaults to adaptive_tolerance.
+     - Relative observable tolerance when doubling PML layers; defaults to adaptive_tolerance.
    * - ``pml_observable``
-     - ``array-like or scalar``
-     - Optional
+     - ``Callable | None``
+     - No
      - ``None``
-     - Optional function returning a finite scalar or array from a result for the shell convergence check.
+     - Optional callable returning a finite scalar or array for the PML convergence check.
    * - ``max_pml_refinements``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Maximum shell doublings within the overall refinement budget.
+     - Maximum PML shell doublings within the overall refinement budget.
 
-Returns: a ScatteringResult.
+Returns: a ``ScatteringResult``.
 
 ``ScatteringSolver2D.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    ScatteringSolver2D.show(*, block: 'bool' = True)
+    ScatteringSolver2D.show(*, block=True)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
-Returns: the displayed figure or plotter.
+Returns: the interactive viewer window.
 
 ``ScatteringSolver3D``
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -490,55 +516,55 @@ Full-vector Maxwell scattering by bounded three-dimensional targets.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``frequency``
-     - ``array-like or scalar``
-     - Required
+     - ``float``
+     - Yes
      - ``—``
      - Operating frequency in hertz; finite and positive.
    * - ``x_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical x extent or increasing bounds, in metres.
    * - ``y_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical y extent or increasing bounds, in metres.
    * - ``z_range``
-     - ``array-like or scalar``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical z extent or increasing bounds, in metres.
    * - ``direction``
-     - ``tuple``
-     - Optional
+     - ``str | Sequence[float]``
+     - No
      - ``(1, 0, 0)``
      - Cartesian propagation direction, normalized internally.
    * - ``electric_vector``
-     - ``tuple``
-     - Optional
+     - ``tuple[float, float, float]``
+     - No
      - ``(0, 1, 0)``
      - Real incident electric polarization perpendicular to propagation.
    * - ``pml_thickness``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Exterior PML thickness per side in metres. Defaults to one third of the free-space wavelength at the constructor frequency.
+     - Exterior PML thickness per side in metres; None uses one third free-space wavelength.
    * - ``pml_layers``
      - ``int``
-     - Optional
+     - No
      - ``5``
      - Number of mesh layers normal to each face of the physical box.
 
-Returns: the configured solver.
+Returns: a configured ``ScatteringSolver3D``.
 
 ``ScatteringSolver3D.add_geometry``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -551,23 +577,23 @@ Add a bounded inclusion. Later objects take precedence in overlaps.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``shape``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - Isotropic bulk material, PEC, surface impedance or good conductor.
+     - Passive isotropic bulk Material, PEC, SurfaceImpedance, or GoodConductor.
 
 Returns: None.
 
@@ -582,21 +608,21 @@ Set a local size in a rectangle, box, circle or sphere in physical coordinates.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``shape``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
    * - ``max_element_size``
-     - ``array-like or scalar``
-     - Required
+     - ``float | None``
+     - Yes
      - ``—``
      - Maximum initial element edge length in metres.
 
@@ -607,41 +633,41 @@ Returns: None.
 
 .. code-block:: python
 
-    ScatteringSolver3D.add_pml(*, thickness: "float | Literal['auto']" = 'auto', order: 'int' = 3, sigma_max: 'float' = 5.0, direction: 'str' = 'all') -> 'PMLSpec'
+    ScatteringSolver3D.add_pml(*, thickness='auto', order=3, sigma_max=5.0, direction='all')
 
 Add a polynomial PML on selected exterior sides. Auto thickness is one third wavelength.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``thickness``
      - ``float | Literal['auto']``
-     - Optional
+     - No
      - ``'auto'``
-     - Thickness in metres inside each selected outer face. Auto uses one third of the free-space wavelength.
+     - PML thickness in metres inside each selected outer face, or 'auto' (one third free-space wavelength).
    * - ``order``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Polynomial order of the PML profile.
+     - Polynomial order of the PML stretch profile.
    * - ``sigma_max``
      - ``float``
-     - Optional
+     - No
      - ``5.0``
-     - Backend PML-strength magnitude; the outgoing stretch has negative imaginary sign.
+     - PML stretch magnitude; outgoing stretch uses negative imaginary sign.
    * - ``direction``
      - ``str``
-     - Optional
+     - No
      - ``'all'``
-     - One face, an axis pair, or all exterior faces.
+     - One exterior face, an axis pair, or 'all' exterior faces.
 
-Returns: the PML profile.
+Returns: the ``PMLSpec`` profile.
 
 ``ScatteringSolver3D.add_nf2ff``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -654,31 +680,31 @@ Place a closed vacuum NF2FF surface by its inset from the PML or by axis ranges.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``distance``
-     - ``str``
-     - Optional
+     - ``float | Literal['auto']``
+     - No
      - ``'auto'``
-     - Inset in metres from each PML interface, or 'auto' for a wavelength-based vacuum clearance.
+     - Inset in metres from each PML interface, or 'auto' for wavelength-based vacuum clearance.
    * - ``x_range``
-     - ``float | tuple[float, float] / m``
-     - Optional
+     - ``float | tuple[float, float]``
+     - No
      - ``None``
      - Physical x extent or increasing bounds, in metres.
    * - ``y_range``
-     - ``float | tuple[float, float] / m``
-     - Optional
+     - ``float | tuple[float, float]``
+     - No
      - ``None``
      - Physical y extent or increasing bounds, in metres.
    * - ``z_range``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | tuple[float, float]``
+     - No
      - ``None``
      - Physical z extent or increasing bounds, in metres.
 
@@ -689,52 +715,52 @@ Returns: None.
 
 .. code-block:: python
 
-    ScatteringSolver3D.mesh(preset: str | None = None, *, max_element_size=None, wavelength_elements=None, element_order=2, quadrature_order=5, geometry_tolerance=None, resolve_skin_depth=False)
+    ScatteringSolver3D.mesh(preset=None, *, max_element_size=None, wavelength_elements=None, element_order=2, quadrature_order=5, geometry_tolerance=None, resolve_skin_depth=False)
 
 Build a conforming triangular or tetrahedral mesh with a target size in metres.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``preset``
      - ``str | None``
-     - Optional
+     - No
      - ``None``
-     - Initial RF mesh resolution, from Extremely coarse through Normal to Extremely fine. Automatic sizing uses Normal.
+     - Initial RF mesh preset, from 'Extremely coarse' through 'Normal' to 'Extremely fine'.
    * - ``max_element_size``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Maximum initial element edge length in metres.
    * - ``wavelength_elements``
-     - ``array-like or scalar``
-     - Optional
+     - ``int | None``
+     - No
      - ``None``
-     - Minimum number of initial elements per local wavelength.
+     - Minimum initial elements per local wavelength.
    * - ``element_order``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Finite-element polynomial order supported by this backend.
+     - Finite-element polynomial order (1 or 2).
    * - ``quadrature_order``
      - ``int``
-     - Optional
+     - No
      - ``5``
-     - Polynomial integration degree for finite-element assembly. Defaults to five.
+     - Polynomial integration degree for finite-element assembly.
    * - ``geometry_tolerance``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Target chord sagitta on curved CAD boundaries, in metres. None uses curvature-based sizing.
+     - Target chord sagitta on curved CAD boundaries in metres; None uses curvature sizing.
    * - ``resolve_skin_depth``
      - ``bool``
-     - Optional
+     - No
      - ``False``
      - Size the exterior of bulk lossy RF domains to at most half an attenuation length.
 
@@ -751,71 +777,71 @@ Configure residual-based cell selection and the driven remeshing backend.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``minimum_quality``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Optional lower bound on candidate simplex mean-ratio quality.
    * - ``max_growth``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Optional maximum candidate-to-previous element-count ratio.
    * - ``stagnation_window``
-     - ``int``
-     - Optional
+     - ``int | None``
+     - No
      - ``3``
-     - Consecutive insufficient reductions before stopping. None disables the check.
+     - Consecutive insufficient residual reductions before stopping; None disables.
    * - ``minimum_reduction``
      - ``float``
-     - Optional
+     - No
      - ``0.01``
-     - Minimum fractional residual reduction per refinement for the stagnation check.
+     - Minimum fractional residual reduction per pass for the stagnation check.
    * - ``anisotropic``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Use a directional MMG metric based on local residual-density gradients in nonperiodic 2D and 3D.
+     - Use a directional MMG metric from local residual gradients in nonperiodic 2D and 3D.
    * - ``marking_strategy``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Cell selection rule: growth, fraction_of_worst_error, fraction_of_elements, or bulk. Defaults to growth, or bulk when only a fraction is supplied.
+     - Cell selection rule: 'growth', 'fraction_of_worst_error', 'fraction_of_elements', or 'bulk'.
    * - ``marking_fraction``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Fraction in (0, 1] for the selected error or element fraction rule. Defaults to 0.5.
+     - Fraction in (0, 1] for the error- or element-fraction marking rule.
    * - ``refinement_factor``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Divide marked element diameters by this factor to set local target lengths. Must exceed one.
+     - Divide marked element diameters by this factor (> 1) to set local target lengths.
    * - ``target_growth``
      - ``float``
-     - Optional
+     - No
      - ``1.7``
-     - Desired element-count ratio used to estimate the growth marking budget.
+     - Target element-count ratio used by growth-based marking.
    * - ``refinement_backend``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Auto uses MMG with Gmsh fallback. Select gmsh for isotropic CAD remeshing.
+     - 'auto' uses MMG with Gmsh fallback; 'gmsh' selects isotropic CAD remeshing.
    * - ``marking_weights``
-     - ``array-like or scalar``
-     - Optional
+     - ``Mapping[str, float] | None``
+     - No
      - ``None``
-     - Positive multipliers on local squared residual terms. All terms default to one.
+     - Positive multipliers on local squared residual terms (all terms default to 1).
    * - ``refinement_region``
-     - ``array-like or scalar``
-     - Optional
+     - ``Shape | None``
+     - No
      - ``None``
      - Optional physical shape restricting cell-center selection for driven refinement.
 
@@ -832,38 +858,38 @@ Stop physical refinement when each component of an observable stabilizes across 
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``observable``
-     - ``array-like or scalar``
-     - Optional
+     - ``Callable | None``
+     - No
      - ``None``
-     - Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.
+     - Callable returning a scalar or fixed-shape array from a result; None disables goal stopping.
    * - ``relative_tolerance``
-     - ``float``
-     - Optional
+     - ``float | array-like``
+     - No
      - ``0.01``
-     - Relative change allowed for each observable component across physical meshes.
+     - Allowed relative change per observable component across physical meshes.
    * - ``absolute_tolerance``
-     - ``float``
-     - Optional
+     - ``float | array-like``
+     - No
      - ``0.0``
-     - Additive change allowed in the units of each observable component, as a scalar or broadcastable array.
+     - Allowed additive change per observable component (scalar or broadcastable array).
    * - ``minimum_passes``
      - ``int``
-     - Optional
+     - No
      - ``2``
      - Minimum physical mesh solves including the initial solve.
    * - ``consecutive_checks``
      - ``int``
-     - Optional
+     - No
      - ``1``
-     - Number of consecutive passing physical mesh comparisons.
+     - Required consecutive passing physical mesh comparisons.
 
 Returns: None.
 
@@ -878,79 +904,82 @@ Refine the physical mesh by residual and the PML by observable change.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``backend``
      - ``str``
-     - Optional
+     - No
      - ``'auto'``
-     - SciPy CPU or NVIDIA cuDSS (gpu or hybrid). Auto probes cuDSS.
+     - SciPy CPU ('cpu') or NVIDIA cuDSS ('gpu' or 'hybrid'). 'auto' probes cuDSS.
    * - ``max_refinements``
      - ``int``
-     - Optional
+     - No
      - ``8``
-     - Maximum mesh refinements after the initial solve; zero means one solve.
+     - Maximum mesh refinements after the initial solve; zero performs one fixed-mesh solve.
    * - ``adaptive_tolerance``
-     - ``float``
-     - Optional
+     - ``float | None``
+     - No
      - ``0.02``
      - Relative discretization-residual stopping threshold.
    * - ``max_elements``
-     - ``array-like or scalar``
-     - Optional
+     - ``int | None``
+     - No
      - ``None``
-     - Adaptive mesh element budget.
+     - Maximum element budget for adaptive refinement.
    * - ``max_dofs``
-     - ``array-like or scalar``
-     - Optional
+     - ``int | None``
+     - No
      - ``None``
-     - Maximum field-space size on an adaptive candidate mesh before eliminating boundary DOFs.
+     - Maximum candidate field-space DOF budget before eliminating boundary DOFs.
    * - ``pml_tolerance``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Relative tolerance on the observable change after doubling shell layers. Defaults to adaptive_tolerance.
+     - Relative observable tolerance when doubling PML layers; defaults to adaptive_tolerance.
    * - ``pml_observable``
-     - ``array-like or scalar``
-     - Optional
+     - ``Callable | None``
+     - No
      - ``None``
-     - Optional function returning a finite scalar or array from a result for the shell convergence check.
+     - Optional callable returning a finite scalar or array for the PML convergence check.
    * - ``max_pml_refinements``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Maximum shell doublings within the overall refinement budget.
+     - Maximum PML shell doublings within the overall refinement budget.
 
-Returns: a ScatteringResult.
+Returns: a ``ScatteringResult``.
 
 ``ScatteringSolver3D.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    ScatteringSolver3D.show(*, block: 'bool' = True)
+    ScatteringSolver3D.show(*, block=True)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
-Returns: the displayed figure or plotter.
+Returns: the interactive viewer window.
+
+Returned results
+----------------
 
 ``ScatteringResult.radar_cross_section``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -963,20 +992,20 @@ Bistatic width (m) or area (m²) for each Cartesian observation direction.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``directions``
-     - ``array-like or scalar``
-     - Required
+     - ``array-like``
+     - Yes
      - ``—``
      - Cartesian observation directions, one per row.
 
-Returns: an array of widths (m) or areas (m²).
+Returns: an array of scattering widths (m, 2D) or areas (m², 3D).
 
 ``ScatteringResult.plot``
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -989,49 +1018,49 @@ Plot a field such as 'Total Et' (TE) or 'Incident Ez' (TM), or 'RCS'.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``component``
      - ``str | None``
-     - Optional
+     - No
      - ``None``
-     - Incident, total or scattered field. Choose Et/Hz for 2D TE, Ez/Ht for 2D TM, or E/H in 3D. Full 2D arrows include 'Total E vector' and 'Total H vector'. RCS in either dimension, or Surface current on a 3D conductor.
+     - Incident, total, or scattered field ('Et'/'Hz' in 2D TE, 'Ez'/'Ht' in 2D TM, 'E'/'H' in 3D, 'Total E vector'/'Total H vector'), 'RCS', or 'Surface current' (3D).
    * - ``quantity``
-     - ``str``
-     - Optional
+     - ``str | None``
+     - No
      - ``'real'``
      - Real part, imaginary part, or magnitude.
 
-Returns: a PyVista plotter for 3D or full vector views and a Matplotlib figure for planar fields and scattering width.
+Returns: a PyVista plotter for 3D or full vector views, or a Matplotlib Figure for 2D planar fields and RCS.
 
 ``ScatteringResult.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    ScatteringResult.show(*, block: 'bool' = True)
+    ScatteringResult.show(*, block=True)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
-Returns: the displayed figure or plotter.
+Returns: the interactive viewer window.
 
 ``ScatteringResult.export_vtk``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1044,20 +1073,20 @@ Write a .vtm collection with its field and angular RCS blocks for ParaView.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``path``
      - ``str | PathLike``
-     - Required
+     - Yes
      - ``—``
-     - HDF5 result path for save, or .vtm path for export_vtk.
+     - HDF5 path for save(), or .vtm path for export_vtk().
 
-Returns: the VTM path.
+Returns: the written ``.vtm`` ``Path``.
 
 ``ScatteringResult.vtk_datasets``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1079,17 +1108,78 @@ Returns: a VTK multiblock dataset.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``path``
      - ``str | PathLike``
-     - Required
+     - Yes
      - ``—``
-     - HDF5 result path for save, or .vtm path for export_vtk.
+     - HDF5 path for save(), or .vtm path for export_vtk().
 
-Returns: the HDF5 path.
+Returns: the written HDF5 ``Path``.
+
+Result attributes and diagnostics
+---------------------------------
+
+.. list-table:: Key result properties
+   :header-rows: 1
+   :widths: 28 22 50
+
+   * - Attribute
+     - Type / units
+     - Meaning
+   * - ``incident`` / ``scattered`` / ``total``
+     - complex array
+     - 2D nodal Hz/Ez or 3D cell-centre E vectors with shape ``(tetrahedra, 3)`` (V/m).
+   * - ``incident_transverse`` / ``scattered_transverse`` / ``total_transverse``
+     - complex array (2D)
+     - Triangle-centre transverse (x, y) field vectors (Et for TE, Ht for TM).
+   * - ``incident_h`` / ``scattered_h`` / ``total_h``
+     - complex array (3D)
+     - Cell-centre magnetic field vectors with shape ``(tetrahedra, 3)`` (A/m).
+   * - ``surface_current`` / ``surface_current_vertices``
+     - complex array (3D)
+     - Mean or per-corner conductor surface current vectors on PEC/SIBC facets (A/m).
+   * - ``frequency`` / ``polarization`` / ``direction``
+     - float / str / array
+     - Operating frequency (Hz), polarization, and unit propagation direction.
+   * - ``mesh_data`` / ``solve_info``
+     - MeshSnapshot / Mapping
+     - Read-only mesh view (including ``nf2ff_bounds``) and physical/PML refinement history.
+
+Persistence, errors, and backends
+---------------------------------
+
+``fem.load``
+~~~~~~~~~~~~
+
+.. code-block:: python
+
+    fem.load(path)
+
+Load any FEM result archive; the archive records which solver wrote it.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 18 20 12 16 34
+
+   * - Argument
+     - Type
+     - Required
+     - Default
+     - Meaning
+   * - ``path``
+     - ``str | os.PathLike[str]``
+     - Yes
+     - ``—``
+     - HDF5 archive path. Saving is atomic; loading does not run a solver.
+
+Returns: a typed result. Waveguide and periodic sweep cases load on demand.
+
+- **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
+- **Backends:** ``backend='auto'`` probes CUDA/cuDSS (preferring hybrid GPU Arnoldi / CPU Ritz for modal solvers and cuDSS for direct solves) and falls back to SciPy CPU with a warning if unavailable. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

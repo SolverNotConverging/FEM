@@ -1,47 +1,31 @@
 fem
 ===
 
-Finite-element electromagnetic solvers with one workflow for every problem type:
+FEM solves electrostatic, waveguide, periodic, scattering and antenna problems.
+Start with the `installation and first solve <getting_started.md>`_ or choose a
+solver below.
 
-.. code-block:: python
-
-   import fem
-
-   fr4 = fem.Material(name="FR-4", epsilon=4.4 * (1 - 0.02j))  # lossy dielectric, tan(delta) = 0.02
-   copper = fem.materials.copper                                # surface-impedance conductor
-
-   solver = fem.ModeSolver2D(frequency=10e9, x_range=(-6e-3, 6e-3), y_range=(-35e-6, 6e-3),
-                             boundary=fem.materials.PEC)
-   solver.add_rectangle(x_range=(-6e-3, 6e-3), y_range=(0, 1.6e-3), name="substrate", material=fr4)
-   solver.add_rectangle(x_range=(-6e-3, 6e-3), y_range=(-35e-6, 0), name="ground", material=copper)
-   solver.add_rectangle(x_range=(-1.5e-3, 1.5e-3), y_range=(1.6e-3, 1.635e-3), name="strip", material=copper)
-   solver.mesh(max_element_size=0.5e-3)
-   modes = solver.solve(num_modes=1)
-
-   print(f"neff = {modes[0].neff:.4f}, loss = {modes[0].alpha * 8.686:.1f} dB/m")
-   modes.save("microstrip.h5")
-   modes.show()  # fields, mesh and material regions
-
-Selecting a field or toggling **Mesh** or **Material** preserves pan and zoom
-in planar plots and the camera pose, zoom and projection in 3D views. Each
-viewer remembers the framing of its planar and rotatable views when switching
-between them. Use **Reset view** at the bottom to fit the current selection.
-
-.. list-table:: Solvers
+.. list-table::
    :header-rows: 1
-   :widths: 35 65
+   :widths: 24 34 42
 
-   * - Class
+   * - Guide
+     - Solver class
      - Problem
-   * - ``fem.ElectrostaticSolver``
+   * - `Electrostatics <solvers/electrostatics.rst>`_
+     - ``fem.ElectrostaticSolver``
      - Potentials, fields, charges and energies in 1D, 2D or 3D
-   * - ``fem.ModeSolver1D``, ``fem.ModeSolver2D``
+   * - `Waveguide modes <solvers/waveguide.rst>`_
+     - ``fem.ModeSolver1D``, ``fem.ModeSolver2D``
      - Guided modes of a z-invariant slab or cross-section
-   * - ``fem.PeriodicModeSolver2D``, ``fem.PeriodicModeSolver3D``
-     - Complex Bloch modes of a structure periodic along z (leaky-wave antennas)
-   * - ``fem.ScatteringSolver2D``, ``fem.ScatteringSolver3D``
+   * - `Periodic modes <solvers/periodic.rst>`_
+     - ``fem.PeriodicModeSolver2D``, ``fem.PeriodicModeSolver3D``
+     - Complex Bloch modes of structures periodic along z
+   * - `Scattering <solvers/scattering.rst>`_
+     - ``fem.ScatteringSolver2D``, ``fem.ScatteringSolver3D``
      - Plane-wave scattering fields and bistatic RCS for 2D TE/TM and 3D targets
-   * - ``fem.AntennaSolver3D``
+   * - `Antenna and multiport <solvers/antenna.rst>`_
+     - ``fem.AntennaSolver3D``
      - Numerical waveguide and discrete feeds, active S-parameters and radiation patterns
 
 .. toctree::
@@ -62,7 +46,6 @@ between them. Use **Reset view** at the bottom to fit the current selection.
    solvers/electrostatics
    solvers/waveguide
    solvers/periodic
-   solvers/image_line_pilot
    solvers/scattering
    solvers/antenna
 

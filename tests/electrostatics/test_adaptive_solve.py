@@ -1,11 +1,10 @@
 """Solution-driven refinement must improve fields and preserve interfaces."""
-from fem.common import Material, SurfaceImpedance, materials, shapes
+from fem.common import materials, shapes
 
 import numpy as np
 import pytest
 
 from fem.electrostatics import ElectrostaticSolver
-from fem.common.shapes import Interval, Rectangle
 from fem.common.errors import SolverError
 from fem.electrostatics.solver import EPSILON_0
 

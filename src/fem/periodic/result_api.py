@@ -1,6 +1,5 @@
 """Typed periodic result loading with lazy sweep cases."""
 from collections.abc import Sequence
-from pathlib import Path
 from types import MappingProxyType
 
 from .persistence import open_periodic_h5, save_periodic_h5, save_periodic_sweep_h5
@@ -88,8 +87,3 @@ def plot_result(result, *, component=None, quantity="real", mode=0):
     axis = figure.add_subplot(111, projection="3d") if result.dimension == 3 else figure.subplots()
     visualize(result.mode(mode), component=component or "Ey", quantity=quantity, show=False, ax=axis)
     return figure
-
-
-def show_result(result, *, block=True):
-    from fem.common.viewer import show
-    return show(result, block=block)

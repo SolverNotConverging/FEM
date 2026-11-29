@@ -1,47 +1,50 @@
-fem.periodic user API
-=====================
+fem.periodic API reference
+==========================
 
-Version 2.2.0. This reference covers the deliberately supported user API.
-Implementation helpers are documented in their source modules.
+.. contents:: On this page
+   :local:
+   :depth: 2
 
-Workflow and units
-------------------
+Version 2.2.0. For guided walkthroughs and complete examples, see the `periodic solver guide <../solvers/periodic.rst>`_. Shared materials, shapes, constants, and errors are documented in the `common API <common.rst>`_, and adaptive refinement options in the `adaptivity API <adaptivity.rst>`_.
 
-All lengths are in metres, frequencies in hertz, and constitutive values are relative.
-Construction and configuration use keyword arguments. Call ``mesh()`` to build
-the initial mesh, ``solve()`` to obtain and store a typed result, and ``show()``
-to inspect it interactively. ``mesh_data`` and ``result`` are initially None.
-Geometry edits invalidate both; remeshing invalidates the result. Automatic
-meshing reuses the last explicit settings. Calling ``show()`` without a result
-raises ``NoResultError``.
+Overview and conventions
+------------------------
 
-Adaptive defaults are ``max_refinements=2`` and ``adaptive_tolerance=0.05``.
-Zero refinements performs one solve. ``solve_info`` distinguishes algebraic
-residuals from adaptive discretization residuals and records stopping reasons.
-Python mode and case indices are zero-based.
+Complex Floquet-Bloch modes propagating as ``exp(+i*omega*t - i*beta*z)`` in 2D and 3D periodic unit cells. Supports scalar and diagonal passive materials, PEC/PMC walls, and transverse PMLs.
 
-``solve()`` and frequency sweeps neither save nor open windows. Call
-``result.save(path)`` explicitly. ``load_result(path)`` returns inspection-ready
-results without solving. Archives use ``fem-results`` schema ``1.0``;
-old or convention-incompatible files raise ``PersistenceError``. Loaded
-results can plot, show, and save; they do not restart a solver or restore callbacks.
-``plot()`` returns a PyVista plotter for full E/H vector views or a Matplotlib Figure for other views without opening a window.
-``show(block=True)`` waits for the viewer; ``block=False`` returns immediately.
-
-Pass ``component='E vector'`` or ``component='H vector'`` to ``plot()`` for a rotatable standalone plot.
-
-The time convention is ``exp(+i*omega*t)`` with guided propagation
-``exp(-i*beta*z)``. Passive materials have nonpositive imaginary constitutive
-values; passive forward attenuation is ``-Im(beta)``.
-
-Materials support scalar or diagonal epsilon and mu. Unsupported off-diagonal
-forms raise an explicit configuration error. Periodic archives store periodic
-field envelopes; the Bloch phase is recorded separately from these fields.
+- **Units and keywords:** Lengths are in metres, frequencies in hertz, and constitutive values are relative. Solver configuration uses keyword arguments.
+- **Lifecycle:** Call ``mesh()`` to discretize (or let ``solve()`` build the mesh automatically), ``solve()`` or ``sweep()`` to compute results, and ``show()``, ``plot()``, or ``save(path)`` explicitly. Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates ``result``.
+- **Adaptive defaults:** ``max_refinements=2``, ``adaptive_tolerance=0.05``.
+- **Plotting and display:** ``plot()`` returns a PyVista plotter for ``'E vector'``/``'H vector'`` views or a Matplotlib Figure for scalar views without opening a window. ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
+- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``1.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
 
 Supported exports
 -----------------
 
-``NotDiscretizedError``, ``PeriodicMode``, ``PeriodicModeSet``, ``PeriodicModeSolver2D``, ``PeriodicModeSolver3D``, ``PeriodicModesError``, ``PeriodicSampledFields``, ``PeriodicSweepResult``, ``StaleDiscretizationError``.
+.. list-table:: Exports from fem.periodic
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Symbol
+     - Role
+   * - ``NotDiscretizedError``
+     - Raised when mesh-dependent properties are accessed before ``mesh()``.
+   * - ``PeriodicMode``
+     - Single Floquet-Bloch eigenmode with periodic envelope fields and PML diagnostics.
+   * - ``PeriodicModeSet``
+     - Collection of periodic modes at one frequency with plotting, saving, and filtering.
+   * - ``PeriodicModeSolver2D``
+     - 2D (x, z) periodic unit-cell Bloch mode solver (TE, TM, or both).
+   * - ``PeriodicModeSolver3D``
+     - 3D (x, y, z) full-vector tetrahedral periodic unit-cell Bloch mode solver.
+   * - ``PeriodicModesError``
+     - Package-specific base error for ``fem.periodic`` (subclass of ``FEMError``).
+   * - ``PeriodicSampledFields``
+     - Read-only sampled periodic field envelopes on the physical mesh.
+   * - ``PeriodicSweepResult``
+     - Frequency-ordered sweep of periodic mode sets with lazy HDF5 case loading.
+   * - ``StaleDiscretizationError``
+     - Raised when a mesh no longer matches the current geometry revision.
 
 Solver construction and operations
 ----------------------------------
@@ -51,49 +54,49 @@ Solver construction and operations
 
 .. code-block:: python
 
-    PeriodicModeSolver2D(*, frequency: 'float', x_range: 'float | Sequence[float]', z_range: 'float | Sequence[float]', polarization: 'str' = 'both', background_material: 'materials.Material' = Material(name='vacuum', epsilon=(1+0j), mu=(1+0j)), boundary: 'materials.IdealBoundary' = IdealBoundary(name='PEC', kind='pec')) -> 'None'
+    PeriodicModeSolver2D(*, frequency, x_range, z_range, polarization='both', background_material=materials.vacuum, boundary=materials.PEC)
 
 Solve complex Floquet propagation constants in one ``x-z`` unit cell.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``frequency``
      - ``float``
-     - Required
+     - Yes
      - ``—``
      - Operating frequency in hertz; finite and positive.
    * - ``x_range``
      - ``float | Sequence[float]``
-     - Required
+     - Yes
      - ``—``
      - Physical x extent or increasing bounds, in metres.
    * - ``z_range``
      - ``float | Sequence[float]``
-     - Required
+     - Yes
      - ``—``
      - Physical z extent or increasing bounds, in metres.
    * - ``polarization``
      - ``str``
-     - Optional
+     - No
      - ``'both'``
-     - TE, TM, or both for the 2D periodic solver; result filtering selects the named polarization.
+     - 2D polarization: 'TE', 'TM', or 'both' (for result filtering, 'TE' or 'TM').
    * - ``background_material``
      - ``materials.Material``
-     - Optional
-     - ``Material(name='vacuum', epsilon=(1+0j), mu=(1+0j))``
-     - Predefined bulk Material assigned to unfilled space.
+     - No
+     - ``materials.vacuum``
+     - Bulk Material assigned to unfilled space.
    * - ``boundary``
      - ``materials.IdealBoundary``
-     - Optional
-     - ``IdealBoundary(name='PEC', kind='pec')``
-     - Predefined PEC or PMC exterior-boundary material.
+     - No
+     - ``materials.PEC``
+     - Exterior boundary preset (materials.PEC or materials.PMC).
 
 Returns: a configured ``PeriodicModeSolver2D``.
 
@@ -108,35 +111,35 @@ Assign a predefined material to a continuous shape in metres.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``shape``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk Material, ideal boundary (PEC/PMC), or supported SIBC assignment.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``PeriodicModeSolver2D.add_rectangle``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -147,40 +150,40 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``x_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical x extent or increasing bounds, in metres.
    * - ``z_range``
-     - ``array-like or scalar``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical z extent or increasing bounds, in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk Material, ideal boundary (PEC/PMC), or supported SIBC assignment.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``PeriodicModeSolver2D.add_circle``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -191,40 +194,40 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``center``
-     - ``tuple[float, ...] / m``
-     - Required
+     - ``tuple[float, ...]``
+     - Yes
      - ``—``
      - Physical centre coordinates in metres.
    * - ``radius``
-     - ``array-like or scalar``
-     - Required
+     - ``float``
+     - Yes
      - ``—``
      - Positive radius in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk Material, ideal boundary (PEC/PMC), or supported SIBC assignment.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``PeriodicModeSolver2D.add_polygon``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -235,35 +238,35 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``points``
-     - ``sequence[tuple[float, ...]] / m``
-     - Required
+     - ``Sequence[tuple[float, float]]``
+     - Yes
      - ``—``
      - Ordered polygon vertex coordinates in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk Material, ideal boundary (PEC/PMC), or supported SIBC assignment.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``PeriodicModeSolver2D.set_material``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -276,25 +279,25 @@ Reassign a predefined material and invalidate mesh/result.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``geometry``
-     - ``array-like or scalar``
-     - Required
+     - ``Handle | Shape | str``
+     - Yes
      - ``—``
-     - A handle returned by add_geometry or a geometry convenience method.
+     - Handle returned by add_geometry or a geometry helper.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk Material, ideal boundary (PEC/PMC), or supported SIBC assignment.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``PeriodicModeSolver2D.set_shape``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -307,25 +310,25 @@ Replace a shape in metres and invalidate mesh/result.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``geometry``
-     - ``array-like or scalar``
-     - Required
+     - ``Handle | Shape | str``
+     - Yes
      - ``—``
-     - A handle returned by add_geometry or a geometry convenience method.
+     - Handle returned by add_geometry or a geometry helper.
    * - ``shape``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``PeriodicModeSolver2D.set_boundary``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -338,115 +341,115 @@ Set the exterior PEC/PMC wall; internal SIBC uses geometry assignment.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Exterior wall preset (materials.PEC or materials.PMC).
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: None.
 
 ``PeriodicModeSolver2D.add_mesh_refinement``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSolver2D.add_mesh_refinement(*, shape: 'Shape2D', max_element_size: 'float', name: 'str | None' = None) -> 'MeshRefinement'
+    PeriodicModeSolver2D.add_mesh_refinement(*, shape, max_element_size, name=None)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``shape``
      - ``Shape2D``
-     - Required
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
    * - ``max_element_size``
      - ``float``
-     - Required
+     - Yes
      - ``—``
      - Maximum initial element edge length in metres.
    * - ``name``
      - ``str | None``
-     - Optional
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the local mesh-refinement specification.
 
 ``PeriodicModeSolver2D.add_pml``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSolver2D.add_pml(*, thickness: Union[float, Literal['auto']] = 'auto', order: int = 3, sigma_max: Union[float, Literal['auto'], NoneType] = None, direction: str = 'all', target_reflection: float = 0.0001, neff_relative_tolerance: float = 0.01, neff_absolute_tolerance: float = 1e-05, max_pml_checks: int = 3) -> fem.common.pml.PMLSpec
+    PeriodicModeSolver2D.add_pml(*, thickness='auto', order=3, sigma_max=None, direction='all', target_reflection=0.0001, neff_relative_tolerance=0.01, neff_absolute_tolerance=1e-05, max_pml_checks=3)
 
 Add a transverse PML. Automatic strength checks matched complex effective indices at solve time.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``thickness``
-     - ``Union[float, Literal['auto']]``
-     - Optional
+     - ``float | Literal['auto']``
+     - No
      - ``'auto'``
-     - Width in metres. With automatic strength, auto uses up to one third of the background wavelength, limited by the transverse span and clearance.
+     - Width in metres, or 'auto' (up to one third background wavelength, limited by clearance).
    * - ``order``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Polynomial order of the PML profile.
+     - Polynomial order of the PML stretch profile.
    * - ``sigma_max``
-     - ``Union[float, Literal['auto'], NoneType]``
-     - Optional
+     - ``float, Literal['auto'] | None``
+     - No
      - ``None``
-     - Auto sets the stretch from the reflection target and checks modal convergence. The default selects auto for automatic thickness and 5.0 for a numeric thickness. A numeric strength selects a fixed profile.
+     - 'auto' tunes strength from target_reflection and checks modal convergence; None picks 'auto' for automatic thickness and 5.0 for numeric thickness.
    * - ``direction``
      - ``str``
-     - Optional
+     - No
      - ``'all'``
-     - Transverse face, axis pair, or all transverse faces. Use x+ for the open side of a grounded slab.
+     - Transverse face (e.g. 'x+'), axis pair, or 'all' transverse faces.
    * - ``target_reflection``
      - ``float``
-     - Optional
+     - No
      - ``0.0001``
-     - Normal-incidence round-trip field amplitude used to initialize automatic strength. Must lie strictly between zero and one.
+     - Normal-incidence round-trip field amplitude in (0, 1) used to initialize automatic strength.
    * - ``neff_relative_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``0.01``
-     - Relative tolerance on each real and imaginary effective-index component under a stronger PML.
+     - Relative tolerance on real and imaginary effective-index components under a stronger PML.
    * - ``neff_absolute_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``1e-05``
      - Absolute effective-index tolerance for each component, including near zero.
    * - ``max_pml_checks``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Maximum number of fixed-mesh strength comparisons per mesh and frequency. Defaults to three.
+     - Maximum fixed-mesh PML strength comparisons per mesh and frequency.
 
-Returns: the configured transverse PML profile.
+Returns: the configured transverse ``PMLSpec`` profile.
 
 ``PeriodicModeSolver2D.remove``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -459,103 +462,103 @@ Remove an object and invalidate its mesh/result.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``geometry``
-     - ``array-like or scalar``
-     - Required
+     - ``Handle | Shape | str``
+     - Yes
      - ``—``
-     - A handle returned by add_geometry or a geometry convenience method.
+     - Handle returned by add_geometry or a geometry helper.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: None.
 
 ``PeriodicModeSolver2D.refine``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSolver2D.refine(factor: 'float' = 2.0) -> 'FEMPeriodicMesh2D'
+    PeriodicModeSolver2D.refine(factor=2.0)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``factor``
      - ``float``
-     - Optional
+     - No
      - ``2.0``
      - Mesh refinement factor greater than one.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the refined mesh stored in ``mesh_data``.
 
 ``PeriodicModeSolver2D.mesh``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSolver2D.mesh(preset: 'str | None' = None, *, geometry_tolerance: 'float | None' = None, pml_layers: 'int' = 3, max_element_size: 'float | None' = None, resolution: 'tuple[int, int] | None' = None, wavelength_elements: 'int | None' = None, element_order: 'int' = 2, quadrature_order: 'int' = 5)
+    PeriodicModeSolver2D.mesh(preset=None, *, geometry_tolerance=None, pml_layers=3, max_element_size=None, resolution=None, wavelength_elements=None, element_order=2, quadrature_order=5)
 
 Build the initial mesh; solve() may subsequently refine it.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``preset``
      - ``str | None``
-     - Optional
+     - No
      - ``None``
-     - Initial RF mesh resolution, from Extremely coarse through Normal to Extremely fine. Automatic sizing uses Normal.
+     - Initial RF mesh preset, from 'Extremely coarse' through 'Normal' to 'Extremely fine'.
    * - ``geometry_tolerance``
      - ``float | None``
-     - Optional
+     - No
      - ``None``
-     - Target chord sagitta on curved CAD boundaries, in metres. None uses curvature-based sizing.
+     - Target chord sagitta on curved CAD boundaries in metres; None uses curvature sizing.
    * - ``pml_layers``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Number of partitions across each PML thickness.
+     - Number of mesh layers across each PML thickness.
    * - ``max_element_size``
      - ``float | None``
-     - Optional
+     - No
      - ``None``
      - Maximum initial element edge length in metres.
    * - ``resolution``
      - ``tuple[int, int] | None``
-     - Optional
+     - No
      - ``None``
-     - Initial node counts; use instead of a maximum element size.
+     - Initial node count(s); use instead of max_element_size.
    * - ``wavelength_elements``
      - ``int | None``
-     - Optional
+     - No
      - ``None``
-     - Minimum number of initial elements per local wavelength.
+     - Minimum initial elements per local wavelength.
    * - ``element_order``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Finite-element polynomial order supported by this backend.
+     - Finite-element polynomial order (1 or 2).
    * - ``quadrature_order``
      - ``int``
-     - Optional
+     - No
      - ``5``
-     - Polynomial integration degree for finite-element assembly. Defaults to five.
+     - Polynomial integration degree for finite-element assembly.
 
 Returns: the initial mesh stored in ``mesh_data``.
 
@@ -570,58 +573,58 @@ Choose which cells to refine and configure candidate acceptance limits.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``minimum_quality``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Optional lower bound on candidate simplex mean-ratio quality.
    * - ``max_growth``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Optional maximum candidate-to-previous element-count ratio.
    * - ``stagnation_window``
-     - ``int``
-     - Optional
+     - ``int | None``
+     - No
      - ``3``
-     - Consecutive insufficient reductions before stopping. None disables the check.
+     - Consecutive insufficient residual reductions before stopping; None disables.
    * - ``minimum_reduction``
      - ``float``
-     - Optional
+     - No
      - ``0.01``
-     - Minimum fractional residual reduction per refinement for the stagnation check.
+     - Minimum fractional residual reduction per pass for the stagnation check.
    * - ``anisotropic``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Use a directional MMG metric based on local residual-density gradients in nonperiodic 2D and 3D.
+     - Use a directional MMG metric from local residual gradients in nonperiodic 2D and 3D.
    * - ``marking_strategy``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Cell selection rule: growth, fraction_of_worst_error, fraction_of_elements, or bulk. Defaults to growth, or bulk when only a fraction is supplied.
+     - Cell selection rule: 'growth', 'fraction_of_worst_error', 'fraction_of_elements', or 'bulk'.
    * - ``marking_fraction``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Fraction in (0, 1] for the selected error or element fraction rule. Defaults to 0.5.
+     - Fraction in (0, 1] for the error- or element-fraction marking rule.
    * - ``refinement_factor``
-     - ``float``
-     - Optional
+     - ``float | None``
+     - No
      - ``2.0``
-     - Local edge reduction factor, greater than one. The 1D solver uses bisection.
+     - Local edge reduction factor (> 1). 1D uses bisection.
    * - ``target_growth``
      - ``float``
-     - Optional
+     - No
      - ``1.7``
-     - Desired element-count ratio used to estimate the growth marking budget.
+     - Target element-count ratio used by growth-based marking.
 
 Returns: None.
 
@@ -636,38 +639,38 @@ Stop physical refinement when each component of an observable stabilizes across 
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``observable``
-     - ``array-like or scalar``
-     - Optional
+     - ``Callable | None``
+     - No
      - ``None``
-     - Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.
+     - Callable returning a scalar or fixed-shape array from a result; None disables goal stopping.
    * - ``relative_tolerance``
-     - ``float``
-     - Optional
+     - ``float | array-like``
+     - No
      - ``0.01``
-     - Relative change allowed for each observable component across physical meshes.
+     - Allowed relative change per observable component across physical meshes.
    * - ``absolute_tolerance``
-     - ``float``
-     - Optional
+     - ``float | array-like``
+     - No
      - ``0.0``
-     - Additive change allowed in the units of each observable component, as a scalar or broadcastable array.
+     - Allowed additive change per observable component (scalar or broadcastable array).
    * - ``minimum_passes``
      - ``int``
-     - Optional
+     - No
      - ``2``
      - Minimum physical mesh solves including the initial solve.
    * - ``consecutive_checks``
      - ``int``
-     - Optional
+     - No
      - ``1``
-     - Number of consecutive passing physical mesh comparisons.
+     - Required consecutive passing physical mesh comparisons.
 
 Returns: None.
 
@@ -682,18 +685,18 @@ Set relative error weights in returned mode order. Zero excludes a mode from ada
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``weights``
-     - ``array-like or scalar``
-     - Optional
+     - ``Sequence[float] | None``
+     - No
      - ``None``
-     - One nonnegative relative weight per returned mode. Zero excludes a mode from the estimator. None gives equal weights.
+     - Nonnegative relative refinement weight per returned mode (0 excludes a mode; None weights equally).
 
 Returns: None.
 
@@ -702,91 +705,91 @@ Returns: None.
 
 .. code-block:: python
 
-    PeriodicModeSolver2D.solve(*, neff_guess: 'complex | None' = None, num_modes: 'int' = 4, direction: 'Direction' = 'forward', eigensolver: 'str' = 'auto', backend: 'str' = 'auto', eigensolver_tolerance: 'float' = 1e-10, residual_tolerance: 'float' = 1e-08, propagation_ratio_tolerance: 'float' = 0.001, max_pml_fraction: 'float | None' = 0.5, dense_linearization_limit: 'int' = 700, max_refinements: 'int' = 2, adaptive_tolerance: 'float' = 0.05, max_elements: 'int | None' = None, max_dofs: 'int | None' = None)
+    PeriodicModeSolver2D.solve(*, neff_guess=None, num_modes=4, direction='forward', eigensolver='auto', backend='auto', eigensolver_tolerance=1e-10, residual_tolerance=1e-08, propagation_ratio_tolerance=0.001, max_pml_fraction=0.5, dense_linearization_limit=700, max_refinements=2, adaptive_tolerance=0.05, max_elements=None, max_dofs=None)
 
 Solve and return modes with separate algebraic and adaptive controls.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``neff_guess``
      - ``complex | None``
-     - Optional
+     - No
      - ``None``
-     - Dimensionless complex effective-index search target.
+     - Dimensionless complex effective-index search target; None selects automatically.
    * - ``num_modes``
      - ``int``
-     - Optional
+     - No
      - ``4``
      - Number of modes requested; positive integer.
    * - ``direction``
      - ``Direction``
-     - Optional
+     - No
      - ``'forward'``
-     - Propagation direction for solve; selected coordinate direction for PML.
+     - Propagation direction for solve(), or target face(s) for add_pml().
    * - ``eigensolver``
      - ``str``
-     - Optional
+     - No
      - ``'auto'``
-     - Eigenproblem algorithm: auto, dense, or sparse where supported.
+     - Eigenproblem algorithm: 'auto', 'dense', or 'sparse'.
    * - ``backend``
      - ``str``
-     - Optional
+     - No
      - ``'auto'``
-     - Execution backend: auto (default) selects hybrid GPU Arnoldi/CPU Ritz when available, otherwise warns and selects SciPy CPU; hybrid, gpu (resident CUDA Ritz), and cpu explicitly select a backend.
+     - Execution backend: 'auto' (hybrid GPU/CPU fallback), 'hybrid', 'gpu' (resident CUDA), or 'cpu' (SciPy).
    * - ``eigensolver_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``1e-10``
      - Algebraic eigensolver convergence tolerance.
    * - ``residual_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``1e-08``
-     - Maximum accepted eigenproblem residual, separate from adaptation.
+     - Maximum accepted eigenproblem residual (separate from mesh adaptation).
    * - ``propagation_ratio_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``0.001``
      - Minimum real-power fraction used to classify a mode as propagating.
    * - ``max_pml_fraction``
      - ``float | None``
-     - Optional
+     - No
      - ``0.5``
-     - Maximum permitted modal PML fraction; None disables PML-mode filtering.
+     - Maximum permitted modal PML energy fraction; None disables PML-mode filtering.
    * - ``dense_linearization_limit``
      - ``int``
-     - Optional
+     - No
      - ``700``
      - Largest linearized eigenproblem dimension allowed for dense eigensolution.
    * - ``max_refinements``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Maximum mesh refinements after the initial solve; zero means one solve.
+     - Maximum mesh refinements after the initial solve; zero performs one fixed-mesh solve.
    * - ``adaptive_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``0.05``
      - Relative discretization-residual stopping threshold.
    * - ``max_elements``
      - ``int | None``
-     - Optional
+     - No
      - ``None``
-     - Adaptive mesh element budget.
+     - Maximum element budget for adaptive refinement.
    * - ``max_dofs``
      - ``int | None``
-     - Optional
+     - No
      - ``None``
-     - Maximum field-space size on an adaptive candidate mesh before eliminating boundary DOFs.
+     - Maximum candidate field-space DOF budget before eliminating boundary DOFs.
 
-Returns: the physics-specific result stored in ``result``.
+Returns: the typed result stored in ``result``.
 
 ``PeriodicModeSolver2D.sweep``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -799,62 +802,62 @@ Return a frequency sweep with modes in increasing frequency order on the final m
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``frequencies``
-     - ``array-like or scalar``
-     - Required
+     - ``Sequence[float]``
+     - Yes
      - ``—``
      - Strictly increasing positive frequencies in hertz.
    * - ``max_refinements``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Maximum mesh refinements after the initial solve; zero means one solve.
+     - Maximum mesh refinements after the initial solve; zero performs one fixed-mesh solve.
    * - ``adaptive_tolerance``
-     - ``float``
-     - Optional
+     - ``float | None``
+     - No
      - ``0.05``
      - Relative discretization-residual stopping threshold.
    * - ``adaptation_frequencies``
-     - ``array-like or scalar``
-     - Optional
+     - ``Sequence[float] | None``
+     - No
      - ``None``
-     - Optional frequencies from the sweep at which to adapt before the highest frequency. The default also samples the band centre when the budget permits.
+     - Optional sweep frequencies at which to adapt before the highest frequency.
    * - ``solve_options``
-     - ``array-like or scalar``
-     - Optional
+     - ``**kwargs``
+     - No
      - ``—``
-     - Additional keyword arguments accepted by this solver's solve method.
+     - Additional keyword arguments forwarded to solve().
 
-Returns: a frequency-ordered sweep with indexing, save(), show(), and plot_dispersion().
+Returns: a frequency-ordered sweep result.
 
 ``PeriodicModeSolver2D.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSolver2D.show(*, block: 'bool' = True)
+    PeriodicModeSolver2D.show(*, block=True)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
 Returns: the interactive viewer window.
 
@@ -863,49 +866,49 @@ Returns: the interactive viewer window.
 
 .. code-block:: python
 
-    PeriodicModeSolver3D(*, frequency: 'float', x_range: 'float | tuple[float, float]', y_range: 'float | tuple[float, float]', z_range: 'float | tuple[float, float]', background_material: 'materials.Material' = Material(name='vacuum', epsilon=(1+0j), mu=(1+0j)), boundary: 'materials.IdealBoundary' = IdealBoundary(name='PEC', kind='pec')) -> 'None'
+    PeriodicModeSolver3D(*, frequency, x_range, y_range, z_range, background_material=materials.vacuum, boundary=materials.PEC)
 
 Solve complex fixed-frequency Bloch propagation in a tetrahedral cell.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``frequency``
      - ``float``
-     - Required
+     - Yes
      - ``—``
      - Operating frequency in hertz; finite and positive.
    * - ``x_range``
      - ``float | tuple[float, float]``
-     - Required
+     - Yes
      - ``—``
      - Physical x extent or increasing bounds, in metres.
    * - ``y_range``
      - ``float | tuple[float, float]``
-     - Required
+     - Yes
      - ``—``
      - Physical y extent or increasing bounds, in metres.
    * - ``z_range``
      - ``float | tuple[float, float]``
-     - Required
+     - Yes
      - ``—``
      - Physical z extent or increasing bounds, in metres.
    * - ``background_material``
      - ``materials.Material``
-     - Optional
-     - ``Material(name='vacuum', epsilon=(1+0j), mu=(1+0j))``
-     - Predefined bulk Material assigned to unfilled space.
+     - No
+     - ``materials.vacuum``
+     - Bulk Material assigned to unfilled space.
    * - ``boundary``
      - ``materials.IdealBoundary``
-     - Optional
-     - ``IdealBoundary(name='PEC', kind='pec')``
-     - Predefined PEC or PMC exterior-boundary material.
+     - No
+     - ``materials.PEC``
+     - Exterior boundary preset (materials.PEC or materials.PMC).
 
 Returns: a configured ``PeriodicModeSolver3D``.
 
@@ -920,35 +923,35 @@ Assign a predefined material to a continuous shape in metres.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``shape``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk Material, ideal boundary (PEC/PMC), or supported SIBC assignment.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``PeriodicModeSolver3D.add_box``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -959,45 +962,45 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``x_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical x extent or increasing bounds, in metres.
    * - ``y_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical y extent or increasing bounds, in metres.
    * - ``z_range``
-     - ``array-like or scalar``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical z extent or increasing bounds, in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk Material, ideal boundary (PEC/PMC), or supported SIBC assignment.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``PeriodicModeSolver3D.add_sphere``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1008,40 +1011,40 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``center``
-     - ``tuple[float, ...] / m``
-     - Required
+     - ``tuple[float, ...]``
+     - Yes
      - ``—``
      - Physical centre coordinates in metres.
    * - ``radius``
-     - ``array-like or scalar``
-     - Required
+     - ``float``
+     - Yes
      - ``—``
      - Positive radius in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk Material, ideal boundary (PEC/PMC), or supported SIBC assignment.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``PeriodicModeSolver3D.add_cylinder``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1052,45 +1055,45 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``center``
-     - ``tuple[float, ...] / m``
-     - Required
+     - ``tuple[float, ...]``
+     - Yes
      - ``—``
      - Physical centre coordinates in metres.
    * - ``radius``
-     - ``array-like or scalar``
-     - Required
+     - ``float``
+     - Yes
      - ``—``
      - Positive radius in metres.
    * - ``z_range``
-     - ``array-like or scalar``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical z extent or increasing bounds, in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk Material, ideal boundary (PEC/PMC), or supported SIBC assignment.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``PeriodicModeSolver3D.set_material``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1103,25 +1106,25 @@ Reassign a predefined material and invalidate mesh/result.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``geometry``
-     - ``array-like or scalar``
-     - Required
+     - ``Handle | Shape | str``
+     - Yes
      - ``—``
-     - A handle returned by add_geometry or a geometry convenience method.
+     - Handle returned by add_geometry or a geometry helper.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk Material, ideal boundary (PEC/PMC), or supported SIBC assignment.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``PeriodicModeSolver3D.set_shape``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1134,25 +1137,25 @@ Replace a shape in metres and invalidate mesh/result.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``geometry``
-     - ``array-like or scalar``
-     - Required
+     - ``Handle | Shape | str``
+     - Yes
      - ``—``
-     - A handle returned by add_geometry or a geometry convenience method.
+     - Handle returned by add_geometry or a geometry helper.
    * - ``shape``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``PeriodicModeSolver3D.set_boundary``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1165,115 +1168,115 @@ Set the exterior PEC/PMC wall; internal SIBC uses geometry assignment.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Exterior wall preset (materials.PEC or materials.PMC).
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: None.
 
 ``PeriodicModeSolver3D.add_mesh_refinement``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSolver3D.add_mesh_refinement(*, shape: 'Shape3D', max_element_size: 'float', name: 'str | None' = None) -> 'object'
+    PeriodicModeSolver3D.add_mesh_refinement(*, shape, max_element_size, name=None)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``shape``
      - ``Shape3D``
-     - Required
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
    * - ``max_element_size``
      - ``float``
-     - Required
+     - Yes
      - ``—``
      - Maximum initial element edge length in metres.
    * - ``name``
      - ``str | None``
-     - Optional
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the local mesh-refinement specification.
 
 ``PeriodicModeSolver3D.add_pml``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSolver3D.add_pml(*, thickness: Union[float, Literal['auto']] = 'auto', order: int = 3, sigma_max: Union[float, Literal['auto'], NoneType] = None, direction: str = 'all', target_reflection: float = 0.0001, neff_relative_tolerance: float = 0.01, neff_absolute_tolerance: float = 1e-05, max_pml_checks: int = 3) -> fem.common.pml.PMLSpec
+    PeriodicModeSolver3D.add_pml(*, thickness='auto', order=3, sigma_max=None, direction='all', target_reflection=0.0001, neff_relative_tolerance=0.01, neff_absolute_tolerance=1e-05, max_pml_checks=3)
 
 Add a transverse PML. Automatic strength checks matched complex effective indices at solve time.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``thickness``
-     - ``Union[float, Literal['auto']]``
-     - Optional
+     - ``float | Literal['auto']``
+     - No
      - ``'auto'``
-     - Width in metres. With automatic strength, auto uses up to one third of the background wavelength, limited by the transverse span and clearance.
+     - Width in metres, or 'auto' (up to one third background wavelength, limited by clearance).
    * - ``order``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Polynomial order of the PML profile.
+     - Polynomial order of the PML stretch profile.
    * - ``sigma_max``
-     - ``Union[float, Literal['auto'], NoneType]``
-     - Optional
+     - ``float, Literal['auto'] | None``
+     - No
      - ``None``
-     - Auto sets the stretch from the reflection target and checks modal convergence. The default selects auto for automatic thickness and 5.0 for a numeric thickness. A numeric strength selects a fixed profile.
+     - 'auto' tunes strength from target_reflection and checks modal convergence; None picks 'auto' for automatic thickness and 5.0 for numeric thickness.
    * - ``direction``
      - ``str``
-     - Optional
+     - No
      - ``'all'``
-     - Transverse face, axis pair, or all transverse faces. Use x+ for the open side of a grounded slab.
+     - Transverse face (e.g. 'x+'), axis pair, or 'all' transverse faces.
    * - ``target_reflection``
      - ``float``
-     - Optional
+     - No
      - ``0.0001``
-     - Normal-incidence round-trip field amplitude used to initialize automatic strength. Must lie strictly between zero and one.
+     - Normal-incidence round-trip field amplitude in (0, 1) used to initialize automatic strength.
    * - ``neff_relative_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``0.01``
-     - Relative tolerance on each real and imaginary effective-index component under a stronger PML.
+     - Relative tolerance on real and imaginary effective-index components under a stronger PML.
    * - ``neff_absolute_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``1e-05``
      - Absolute effective-index tolerance for each component, including near zero.
    * - ``max_pml_checks``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Maximum number of fixed-mesh strength comparisons per mesh and frequency. Defaults to three.
+     - Maximum fixed-mesh PML strength comparisons per mesh and frequency.
 
-Returns: the configured transverse PML profile.
+Returns: the configured transverse ``PMLSpec`` profile.
 
 ``PeriodicModeSolver3D.remove``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1286,98 +1289,98 @@ Remove an object and invalidate its mesh/result.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``geometry``
-     - ``array-like or scalar``
-     - Required
+     - ``Handle | Shape | str``
+     - Yes
      - ``—``
-     - A handle returned by add_geometry or a geometry convenience method.
+     - Handle returned by add_geometry or a geometry helper.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: None.
 
 ``PeriodicModeSolver3D.refine``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSolver3D.refine(factor: 'float' = 2.0) -> 'PeriodicMesh3D'
+    PeriodicModeSolver3D.refine(factor=2.0)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``factor``
      - ``float``
-     - Optional
+     - No
      - ``2.0``
      - Mesh refinement factor greater than one.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the refined mesh stored in ``mesh_data``.
 
 ``PeriodicModeSolver3D.mesh``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSolver3D.mesh(preset: 'str | None' = None, *, geometry_tolerance: 'float | None' = None, max_element_size: 'float | None' = None, wavelength_elements: 'int | None' = None, material_aware: 'bool' = True, element_order: 'int' = 2, quadrature_order: 'int' = 5)
+    PeriodicModeSolver3D.mesh(preset=None, *, geometry_tolerance=None, max_element_size=None, wavelength_elements=None, material_aware=True, element_order=2, quadrature_order=5)
 
 Build the initial mesh; solve() may subsequently refine it.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``preset``
      - ``str | None``
-     - Optional
+     - No
      - ``None``
-     - Initial RF mesh resolution, from Extremely coarse through Normal to Extremely fine. Automatic sizing uses Normal.
+     - Initial RF mesh preset, from 'Extremely coarse' through 'Normal' to 'Extremely fine'.
    * - ``geometry_tolerance``
      - ``float | None``
-     - Optional
+     - No
      - ``None``
-     - Target chord sagitta on curved CAD boundaries, in metres. None uses curvature-based sizing.
+     - Target chord sagitta on curved CAD boundaries in metres; None uses curvature sizing.
    * - ``max_element_size``
      - ``float | None``
-     - Optional
+     - No
      - ``None``
      - Maximum initial element edge length in metres.
    * - ``wavelength_elements``
      - ``int | None``
-     - Optional
+     - No
      - ``None``
-     - Minimum number of initial elements per local wavelength.
+     - Minimum initial elements per local wavelength.
    * - ``material_aware``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Use material-dependent initial mesh sizing.
+     - Scale initial mesh sizing by local material contrast/wavelength.
    * - ``element_order``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Finite-element polynomial order supported by this backend.
+     - Finite-element polynomial order (1 or 2).
    * - ``quadrature_order``
      - ``int``
-     - Optional
+     - No
      - ``5``
-     - Polynomial integration degree for finite-element assembly. Defaults to five.
+     - Polynomial integration degree for finite-element assembly.
 
 Returns: the initial mesh stored in ``mesh_data``.
 
@@ -1392,58 +1395,58 @@ Choose which cells to refine and configure candidate acceptance limits.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``minimum_quality``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Optional lower bound on candidate simplex mean-ratio quality.
    * - ``max_growth``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Optional maximum candidate-to-previous element-count ratio.
    * - ``stagnation_window``
-     - ``int``
-     - Optional
+     - ``int | None``
+     - No
      - ``3``
-     - Consecutive insufficient reductions before stopping. None disables the check.
+     - Consecutive insufficient residual reductions before stopping; None disables.
    * - ``minimum_reduction``
      - ``float``
-     - Optional
+     - No
      - ``0.01``
-     - Minimum fractional residual reduction per refinement for the stagnation check.
+     - Minimum fractional residual reduction per pass for the stagnation check.
    * - ``anisotropic``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Use a directional MMG metric based on local residual-density gradients in nonperiodic 2D and 3D.
+     - Use a directional MMG metric from local residual gradients in nonperiodic 2D and 3D.
    * - ``marking_strategy``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Cell selection rule: growth, fraction_of_worst_error, fraction_of_elements, or bulk. Defaults to growth, or bulk when only a fraction is supplied.
+     - Cell selection rule: 'growth', 'fraction_of_worst_error', 'fraction_of_elements', or 'bulk'.
    * - ``marking_fraction``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Fraction in (0, 1] for the selected error or element fraction rule. Defaults to 0.5.
+     - Fraction in (0, 1] for the error- or element-fraction marking rule.
    * - ``refinement_factor``
-     - ``float``
-     - Optional
+     - ``float | None``
+     - No
      - ``2.0``
-     - Local edge reduction factor, greater than one. The 1D solver uses bisection.
+     - Local edge reduction factor (> 1). 1D uses bisection.
    * - ``target_growth``
      - ``float``
-     - Optional
+     - No
      - ``1.7``
-     - Desired element-count ratio used to estimate the growth marking budget.
+     - Target element-count ratio used by growth-based marking.
 
 Returns: None.
 
@@ -1458,38 +1461,38 @@ Stop physical refinement when each component of an observable stabilizes across 
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``observable``
-     - ``array-like or scalar``
-     - Optional
+     - ``Callable | None``
+     - No
      - ``None``
-     - Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.
+     - Callable returning a scalar or fixed-shape array from a result; None disables goal stopping.
    * - ``relative_tolerance``
-     - ``float``
-     - Optional
+     - ``float | array-like``
+     - No
      - ``0.01``
-     - Relative change allowed for each observable component across physical meshes.
+     - Allowed relative change per observable component across physical meshes.
    * - ``absolute_tolerance``
-     - ``float``
-     - Optional
+     - ``float | array-like``
+     - No
      - ``0.0``
-     - Additive change allowed in the units of each observable component, as a scalar or broadcastable array.
+     - Allowed additive change per observable component (scalar or broadcastable array).
    * - ``minimum_passes``
      - ``int``
-     - Optional
+     - No
      - ``2``
      - Minimum physical mesh solves including the initial solve.
    * - ``consecutive_checks``
      - ``int``
-     - Optional
+     - No
      - ``1``
-     - Number of consecutive passing physical mesh comparisons.
+     - Required consecutive passing physical mesh comparisons.
 
 Returns: None.
 
@@ -1504,18 +1507,18 @@ Set relative error weights in returned mode order. Zero excludes a mode from ada
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``weights``
-     - ``array-like or scalar``
-     - Optional
+     - ``Sequence[float] | None``
+     - No
      - ``None``
-     - One nonnegative relative weight per returned mode. Zero excludes a mode from the estimator. None gives equal weights.
+     - Nonnegative relative refinement weight per returned mode (0 excludes a mode; None weights equally).
 
 Returns: None.
 
@@ -1524,111 +1527,111 @@ Returns: None.
 
 .. code-block:: python
 
-    PeriodicModeSolver3D.solve(*, neff_guess: 'complex | None' = None, num_modes: 'int' = 4, direction: 'Direction' = 'forward', eigensolver: 'str' = 'auto', backend: 'str' = 'auto', eigensolver_tolerance: 'float' = 1e-10, residual_tolerance: 'float' = 1e-08, divergence_tolerance: 'float' = 1e-06, propagation_ratio_tolerance: 'float' = 0.001, max_pml_fraction: 'float | None' = 0.5, dense_linearization_limit: 'int' = 700, ncv: 'int | None' = None, max_iterations: 'int | None' = None, random_seed: 'int' = 0, max_refinements: 'int' = 2, adaptive_tolerance: 'float' = 0.05, max_elements: 'int | None' = None, max_dofs: 'int | None' = None)
+    PeriodicModeSolver3D.solve(*, neff_guess=None, num_modes=4, direction='forward', eigensolver='auto', backend='auto', eigensolver_tolerance=1e-10, residual_tolerance=1e-08, divergence_tolerance=1e-06, propagation_ratio_tolerance=0.001, max_pml_fraction=0.5, dense_linearization_limit=700, ncv=None, max_iterations=None, random_seed=0, max_refinements=2, adaptive_tolerance=0.05, max_elements=None, max_dofs=None)
 
 Solve and return modes with separate algebraic and adaptive controls.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``neff_guess``
      - ``complex | None``
-     - Optional
+     - No
      - ``None``
-     - Dimensionless complex effective-index search target.
+     - Dimensionless complex effective-index search target; None selects automatically.
    * - ``num_modes``
      - ``int``
-     - Optional
+     - No
      - ``4``
      - Number of modes requested; positive integer.
    * - ``direction``
      - ``Direction``
-     - Optional
+     - No
      - ``'forward'``
-     - Propagation direction for solve; selected coordinate direction for PML.
+     - Propagation direction for solve(), or target face(s) for add_pml().
    * - ``eigensolver``
      - ``str``
-     - Optional
+     - No
      - ``'auto'``
-     - Eigenproblem algorithm: auto, dense, or sparse where supported.
+     - Eigenproblem algorithm: 'auto', 'dense', or 'sparse'.
    * - ``backend``
      - ``str``
-     - Optional
+     - No
      - ``'auto'``
-     - Execution backend: auto (default) selects hybrid GPU Arnoldi/CPU Ritz when available, otherwise warns and selects SciPy CPU; hybrid, gpu (resident CUDA Ritz), and cpu explicitly select a backend.
+     - Execution backend: 'auto' (hybrid GPU/CPU fallback), 'hybrid', 'gpu' (resident CUDA), or 'cpu' (SciPy).
    * - ``eigensolver_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``1e-10``
      - Algebraic eigensolver convergence tolerance.
    * - ``residual_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``1e-08``
-     - Maximum accepted eigenproblem residual, separate from adaptation.
+     - Maximum accepted eigenproblem residual (separate from mesh adaptation).
    * - ``divergence_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``1e-06``
      - Maximum accepted discrete Gauss-law residual.
    * - ``propagation_ratio_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``0.001``
      - Minimum real-power fraction used to classify a mode as propagating.
    * - ``max_pml_fraction``
      - ``float | None``
-     - Optional
+     - No
      - ``0.5``
-     - Maximum permitted modal PML fraction; None disables PML-mode filtering.
+     - Maximum permitted modal PML energy fraction; None disables PML-mode filtering.
    * - ``dense_linearization_limit``
      - ``int``
-     - Optional
+     - No
      - ``700``
      - Largest linearized eigenproblem dimension allowed for dense eigensolution.
    * - ``ncv``
      - ``int | None``
-     - Optional
+     - No
      - ``None``
-     - Arnoldi subspace dimension; None lets the eigensolver choose.
+     - Arnoldi subspace dimension; None selects automatically.
    * - ``max_iterations``
      - ``int | None``
-     - Optional
+     - No
      - ``None``
-     - CPU: maximum ARPACK iterations. GPU: maximum Arnoldi operator applications; None allows thirteen subspace cycles.
+     - CPU: maximum ARPACK iterations. GPU: maximum Arnoldi operator applications (None allows 13 cycles).
    * - ``random_seed``
      - ``int``
-     - Optional
+     - No
      - ``0``
      - Seed for reproducible eigensolver starting vectors.
    * - ``max_refinements``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Maximum mesh refinements after the initial solve; zero means one solve.
+     - Maximum mesh refinements after the initial solve; zero performs one fixed-mesh solve.
    * - ``adaptive_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``0.05``
      - Relative discretization-residual stopping threshold.
    * - ``max_elements``
      - ``int | None``
-     - Optional
+     - No
      - ``None``
-     - Adaptive mesh element budget.
+     - Maximum element budget for adaptive refinement.
    * - ``max_dofs``
      - ``int | None``
-     - Optional
+     - No
      - ``None``
-     - Maximum field-space size on an adaptive candidate mesh before eliminating boundary DOFs.
+     - Maximum candidate field-space DOF budget before eliminating boundary DOFs.
 
-Returns: the physics-specific result stored in ``result``.
+Returns: the typed result stored in ``result``.
 
 ``PeriodicModeSolver3D.sweep``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1641,128 +1644,123 @@ Return a frequency sweep with modes in increasing frequency order on the final m
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``frequencies``
-     - ``array-like or scalar``
-     - Required
+     - ``Sequence[float]``
+     - Yes
      - ``—``
      - Strictly increasing positive frequencies in hertz.
    * - ``max_refinements``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Maximum mesh refinements after the initial solve; zero means one solve.
+     - Maximum mesh refinements after the initial solve; zero performs one fixed-mesh solve.
    * - ``adaptive_tolerance``
-     - ``float``
-     - Optional
+     - ``float | None``
+     - No
      - ``0.05``
      - Relative discretization-residual stopping threshold.
    * - ``adaptation_frequencies``
-     - ``array-like or scalar``
-     - Optional
+     - ``Sequence[float] | None``
+     - No
      - ``None``
-     - Optional frequencies from the sweep at which to adapt before the highest frequency. The default also samples the band centre when the budget permits.
+     - Optional sweep frequencies at which to adapt before the highest frequency.
    * - ``solve_options``
-     - ``array-like or scalar``
-     - Optional
+     - ``**kwargs``
+     - No
      - ``—``
-     - Additional keyword arguments accepted by this solver's solve method.
+     - Additional keyword arguments forwarded to solve().
 
-Returns: a frequency-ordered sweep with indexing, save(), show(), and plot_dispersion().
+Returns: a frequency-ordered sweep result.
 
 ``PeriodicModeSolver3D.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSolver3D.show(*, block: 'bool' = True)
+    PeriodicModeSolver3D.show(*, block=True)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
 Returns: the interactive viewer window.
 
 Returned results
 ----------------
 
-Result objects are returned by solving or loading. Their constructors are
-implementation details. Inspect ``mesh_data``, ``metadata``, ``solve_info``, and
-``frequency`` where applicable. Modal sets support iteration, indexing, ``neff``
-and ``beta``; each mode provides sampled fields and residual diagnostics.
-
 ``PeriodicModeSet.plot``
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSet.plot(*, component: 'str | None' = None, quantity: 'str' = 'real', mode: 'int' = 0)
+    PeriodicModeSet.plot(*, component=None, quantity='real', mode=0)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``component``
      - ``str | None``
-     - Optional
+     - No
      - ``None``
-     - Field component to display, such as Ey; electrostatics also accepts potential or mesh.
+     - Field component to plot (e.g. 'Ey', 'E vector', 'H vector', 'potential').
    * - ``quantity``
      - ``str``
-     - Optional
+     - No
      - ``'real'``
-     - Displayed field quantity: real, imag, magnitude/abs, or phase; static fields support real or magnitude.
+     - Displayed field quantity: 'real', 'imag', 'magnitude'/'abs', or 'phase' (static fields: 'real' or 'magnitude').
    * - ``mode``
      - ``int``
-     - Optional
+     - No
      - ``0``
      - Zero-based mode index.
 
-Returns: a PyVista plotter for full E/H vector views or a Matplotlib Figure for other views.
+Returns: a PyVista plotter for ``'E vector'``/``'H vector'`` views or a Matplotlib Figure for scalar views.
 
 ``PeriodicModeSet.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSet.show(*, block: 'bool' = True)
+    PeriodicModeSet.show(*, block=True)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
 Returns: the interactive viewer window.
 
@@ -1775,40 +1773,40 @@ Returns: the interactive viewer window.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``path``
      - ``str | PathLike``
-     - Required
+     - Yes
      - ``—``
-     - Destination/source HDF5 path. Saving is atomic; loading does not run a solver.
+     - HDF5 archive path. Saving is atomic; loading does not run a solver.
 
-Returns: the written Path.
+Returns: the written HDF5 ``Path``.
 
 ``PeriodicModeSet.mode``
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    PeriodicModeSet.mode(number: 'int') -> 'PeriodicMode'
+    PeriodicModeSet.mode(number)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``number``
      - ``int``
-     - Required
+     - Yes
      - ``—``
      - Zero-based mode index.
 
@@ -1819,24 +1817,24 @@ Returns: the selected mode.
 
 .. code-block:: python
 
-    PeriodicModeSet.by_polarization(polarization: 'str') -> 'tuple[PeriodicMode, ...]'
+    PeriodicModeSet.by_polarization(polarization)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``polarization``
      - ``str``
-     - Required
+     - Yes
      - ``—``
-     - TE, TM, or both for the 2D periodic solver; result filtering selects the named polarization.
+     - 2D polarization: 'TE', 'TM', or 'both' (for result filtering, 'TE' or 'TM').
 
-Returns: the selected data or diagnostic report.
+Returns: a filtered mode collection.
 
 ``PeriodicSweepResult.from_results``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1849,20 +1847,20 @@ Combine solved periodic mode sets into a frequency or parameter sweep.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``results``
      - ``Sequence[PeriodicModeSet]``
-     - Required
+     - Yes
      - ``—``
-     - Nonempty sequence of completed periodic mode sets, in sweep order.
+     - Nonempty sequence of completed periodic mode sets in sweep order.
 
-Returns: the selected data or diagnostic report.
+Returns: a ``PeriodicSweepResult``.
 
 ``PeriodicSweepResult.plot_dispersion``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1873,25 +1871,25 @@ Returns: the selected data or diagnostic report.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``show``
      - ``bool``
-     - Optional
+     - No
      - ``False``
      - Open the plot window when true.
    * - ``connect``
      - ``bool``
-     - Optional
+     - No
      - ``False``
      - Connect adjacent frequency samples when true; preserve mode ordering before connecting.
 
-Returns: the selected data or diagnostic report.
+Returns: a Matplotlib Figure.
 
 ``PeriodicSweepResult.plot``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1902,35 +1900,35 @@ Returns: the selected data or diagnostic report.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``case``
      - ``int``
-     - Optional
+     - No
      - ``0``
      - Zero-based sweep case index.
    * - ``component``
      - ``str | None``
-     - Optional
+     - No
      - ``'Ey'``
-     - Field component to display, such as Ey; electrostatics also accepts potential or mesh.
+     - Field component to plot (e.g. 'Ey', 'E vector', 'H vector', 'potential').
    * - ``quantity``
-     - ``str``
-     - Optional
+     - ``str | None``
+     - No
      - ``'real'``
-     - Displayed field quantity: real, imag, magnitude/abs, or phase; static fields support real or magnitude.
+     - Displayed field quantity: 'real', 'imag', 'magnitude'/'abs', or 'phase' (static fields: 'real' or 'magnitude').
    * - ``mode``
      - ``int``
-     - Optional
+     - No
      - ``0``
      - Zero-based mode index.
 
-Returns: a PyVista plotter for full E/H vector views or a Matplotlib Figure for other views.
+Returns: a PyVista plotter for ``'E vector'``/``'H vector'`` views or a Matplotlib Figure for scalar views.
 
 ``PeriodicSweepResult.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1941,18 +1939,18 @@ Returns: a PyVista plotter for full E/H vector views or a Matplotlib Figure for 
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
 Returns: the interactive viewer window.
 
@@ -1965,97 +1963,78 @@ Returns: the interactive viewer window.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``path``
      - ``str | PathLike``
-     - Required
+     - Yes
      - ``—``
-     - Destination/source HDF5 path. Saving is atomic; loading does not run a solver.
+     - HDF5 archive path. Saving is atomic; loading does not run a solver.
 
-Returns: the written Path.
+Returns: the written HDF5 ``Path``.
 
-Vector field views
-------------------
+Result attributes and diagnostics
+---------------------------------
 
-Choose ``E`` or ``H`` to inspect the full vector field in VTK.
-The field controls select the mode, phasor quantity, and animation phase. Mesh and material overlays show the geometry.
+.. list-table:: Key result properties
+   :header-rows: 1
+   :widths: 28 22 50
 
-Result data and diagnostics
----------------------------
+   * - Attribute
+     - Type / units
+     - Meaning
+   * - ``modes[i]`` / ``modes.neff`` / ``modes.beta``
+     - PeriodicMode / complex arrays
+     - Zero-based Bloch mode access, complex effective index, and propagation constant (rad/m).
+   * - ``mode.alpha`` / ``mode.pml_fraction`` / ``mode.residual``
+     - float
+     - Attenuation ``-Im(beta)`` (Np/m), PML energy fraction, and QEP residual.
+   * - ``mode.fields``
+     - PeriodicSampledFields
+     - Sampled periodic field envelopes (Bloch phase ``exp(-i*beta*z)`` is stored separately).
+   * - ``mode.period`` / ``mode.bloch_multiplier``
+     - float / complex
+     - Unit-cell period (m) and Floquet multiplier ``exp(-i*beta*L)``.
+   * - ``sweep.frequencies`` / ``sweep.neff``
+     - float array / tuple of complex arrays
+     - Ascending frequencies (Hz) and one effective-index array per case. HDF5 sweeps load cases lazily.
+   * - ``mesh_data`` / ``solve_info``
+     - MeshSnapshot / Mapping
+     - Read-only mesh view, PML convergence flags, and adaptive refinement history.
 
-``mesh_data.coordinates`` stores physical nodes in metres; ``elements`` stores
-zero-based connectivity. ``axes`` identifies physical coordinate order.
-``mesh_data.metadata['context']`` records material and boundary configuration.
-The result is an inspection snapshot; editing it cannot restart a solver.
-
-Each selected mode exposes ``neff`` (dimensionless), ``beta`` (rad/m),
-``fields`` (sampled E/H in V/m and A/m), ``coefficients`` (FEM expansion),
-and ``residual`` (algebraic eigenproblem residual). Field component names
-include Ex, Ey, Ez, Hx, Hy, and Hz. Coordinate and cell ownership arrays
-preserve field locations; they must not be interpreted as interchangeable
-nodal or cell values. ``solve_info`` records adaptive history separately.
-
-Periodic fields are Bloch envelopes. ``period`` is in m; each mode also
-provides ``gamma``, ``bloch_multiplier``, folded propagation quantities,
-and Gauss-law/PML filtering diagnostics. Combine solved cases with
-``PeriodicSweepResult.from_results(results)`` and call ``save(path)``.
-Loaded multi-case archives index cases lazily.
-
-Geometry and material values
-----------------------------
-
-Define reusable materials and shapes with ``fem.common`` before assigning them.
-Use ``Material(name=..., epsilon=..., mu=...)`` for bulk media,
-``materials.PEC`` or ``materials.PMC`` for ideal boundaries, and the
-documented ``materials.copper``-style presets where SIBC is supported.
-Continuous primitives and Boolean/transformed shapes live in
-``fem.common.shapes``. Solver packages also re-export Material, materials, and shapes.
+Persistence, errors, and backends
+---------------------------------
 
 ``fem.load``
 ~~~~~~~~~~~~
 
 .. code-block:: python
 
-    fem.load(path: 'str | os.PathLike[str]')
+    fem.load(path)
 
 Load any FEM result archive; the archive records which solver wrote it.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``path``
      - ``str | os.PathLike[str]``
-     - Required
+     - Yes
      - ``—``
-     - Destination/source HDF5 path. Saving is atomic; loading does not run a solver.
+     - HDF5 archive path. Saving is atomic; loading does not run a solver.
 
-Returns: a typed result; multi-case archives provide lazy case access.
+Returns: a typed result. Waveguide and periodic sweep cases load on demand.
 
-Errors
-------
-
-Invalid inputs raise ``ConfigurationError`` or ``GeometryError`` where available.
-Mesh and numerical failures raise the corresponding ``MeshError`` or
-``SolverError``. ``NoResultError`` requires a successful solve first.
-``PersistenceError`` identifies an incompatible or unreadable archive.
-Viewer errors include the executable path or installation setting needed to
-correct a launch failure. Saving and loading do not require an active GUI.
-
-Backend selection
------------------
-
-``backend="auto"`` tries hybrid GPU Arnoldi/CPU Ritz, then warns before SciPy CPU fallback.
-``hybrid`` explicitly selects that path; ``gpu`` explicitly requires resident CUDA Ritz.
-Both accelerated choices use cuDSS for direct scattering solves.
+- **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
+- **Backends:** ``backend='auto'`` probes CUDA/cuDSS (preferring hybrid GPU Arnoldi / CPU Ritz for modal solvers and cuDSS for direct solves) and falls back to SciPy CPU with a warning if unavailable. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

@@ -1,5 +1,5 @@
 """Adaptive API contracts and coarse-start integration for every FEM backend."""
-from fem.common import SurfaceImpedance, materials, shapes
+from fem.common import materials, shapes
 
 from dataclasses import dataclass
 from types import SimpleNamespace

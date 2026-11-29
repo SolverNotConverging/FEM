@@ -1,5 +1,5 @@
 """Result envelopes and lazy sweep behavior across FEM families."""
-from fem.common import Material, SurfaceImpedance, materials, shapes
+from fem.common import materials
 import h5py
 import numpy as np
 import pytest
@@ -7,14 +7,13 @@ import pytest
 from fem.common import PersistenceError
 
 
-@pytest.mark.parametrize('package', ['fem.waveguide', 'fem.periodic', 'fem.scattering', 'fem.electrostatics'])
-def test_old_archive_is_rejected(package, tmp_path):
-    from importlib import import_module
+def test_old_archive_is_rejected(tmp_path):
+    import fem
     path = tmp_path/'old.h5'
     with h5py.File(path,'w') as archive:
         archive.attrs['format'] = 'old-result'
     with pytest.raises(PersistenceError, match='[Ii]ncompatible'):
-        import_module('fem').load(path)
+        fem.load(path)
 
 
 def test_periodic_sweep_lazy_roundtrip_and_context(tmp_path, monkeypatch):

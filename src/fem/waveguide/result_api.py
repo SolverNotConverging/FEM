@@ -63,7 +63,8 @@ class WaveguideSweepResult(Sequence):
         return plot_modal_sweep(self.frequencies, self.neff, connect=connect, show=show)
 
     def show(self, *, block=True):
-        return show_result(self, block=block)
+        from fem.common.viewer import show
+        return show(self, block=block)
 
 
 def save_result(result, path):
@@ -115,8 +116,3 @@ def plot_result(result, *, component=None, quantity="real", mode=0):
     figure = Figure()
     visualize(selected, component=component or "Ey", quantity=quantity, show=False, axes=figure.subplots())
     return figure
-
-
-def show_result(result, *, block=True):
-    from fem.common.viewer import show
-    return show(result, block=block)

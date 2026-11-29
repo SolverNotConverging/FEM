@@ -40,19 +40,15 @@ from fem.common.constants import C_0, EPSILON_0, MU_0
 from .exceptions import (
     BackendCapabilityError,
     ConfigurationError,
-    GeometryError,
     NotDiscretizedError,
     SolverError,
     StaleDiscretizationError,
 )
 from .geometry import (
-    BoundaryRegion,
     GeometryModel1D,
     Interval,
-    PMLSpec,
-    Region,
 )
-from fem.common.diagonal import DiagonalMaterial, MaterialInput
+from fem.common.diagonal import DiagonalMaterial
 from .meshing import FEMMesh1D, discretize_1d
 from .results import Mode, ModeSet, SampledFields
 
@@ -151,115 +147,6 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
     def _geometry_changed(self) -> None:
         self.mesh_data = None
         self._clear_result_views()
-
-    def _add_layer_impl(self, *, epsilon: MaterialInput, mu: MaterialInput, x_range: Sequence[float], name: str | None=None) -> Region:
-        """Place a material interval and return its geometry handle.
-
-        Later regions take precedence in overlap areas.  Material interfaces
-        are inserted into the mesh exactly during :meth:`mesh`.
-        """
-
-        material = DiagonalMaterial(epsilon, mu)
-        _passive_material(material, "layer material")
-        handle = self.geometry.add_region(Interval(tuple(x_range)), material, name=name)
-        self._geometry_changed()
-        return handle
-
-    @staticmethod
-    def _validate_components(components: object | None) -> None:
-        if components is None:
-            return
-        if isinstance(components, str):
-            selected = {components.lower()}
-        else:
-            try:
-                selected = {str(item).lower() for item in components}  # type: ignore[union-attr]
-            except TypeError as exc:
-                raise ConfigurationError("components must be a component sequence.") from exc
-        if selected != {"xx", "yy", "zz"}:
-            raise BackendCapabilityError(
-                "Component-selective PEC/PMC regions are not part of the scalar 1D FEM formulation."
-            )
-
-    def _add_boundary(
-        self,
-        kind: Literal["pec", "pmc"],
-        x_range: Sequence[float] | None,
-        *,
-        components: object | None,
-        name: str | None,
-    ) -> BoundaryRegion | None:
-        self._validate_components(components)
-        if x_range is None:
-            self.geometry.set_outer_boundary(kind)
-            self._geometry_changed()
-            return None
-        interval = Interval(tuple(x_range))
-        if interval.x[0] < self.x_span[0] or interval.x[1] > self.x_span[1]:
-            raise GeometryError("Boundary region lies outside the solver domain.")
-        handle = self.geometry.add_boundary(interval, kind, name=name)
-        self._geometry_changed()
-        return handle
-
-    def _add_pec_impl(self, *, x_range: Sequence[float] | None=None, components: object | None=None, name: str | None=None) -> BoundaryRegion | None:
-        """Add an opaque PEC interval, or set both outer walls to PEC."""
-
-        return self._add_boundary("pec", x_range, components=components, name=name)
-
-    def _add_pmc_impl(self, *, x_range: Sequence[float] | None=None, components: object | None=None, name: str | None=None) -> BoundaryRegion | None:
-        """Add an opaque PMC interval, or set both outer walls to PMC."""
-
-        return self._add_boundary("pmc", x_range, components=components, name=name)
-
-    def _add_impedance_surface_impl(self, *, Zs: complex | None=None, preset: str | None=None, x_range: Sequence[float], name: str | None=None) -> BoundaryRegion:
-        """Record a scalar impedance object.
-
-        Geometry and meshing support the object now; assembly intentionally
-        raises a capability error until the orientation-dependent 1D Robin
-        form is validated for both polarizations.
-        """
-
-        if preset is not None:
-            raise BackendCapabilityError(
-                "Named surface-impedance presets are not yet available in fem.waveguide."
-            )
-        if Zs is None:
-            raise ConfigurationError("Supply Zs when preset is not specified.")
-        impedance = complex(Zs)
-        if not np.isfinite((impedance.real, impedance.imag)).all() or impedance.real < 0.0:
-            raise ConfigurationError("Zs must be finite with nonnegative real part.")
-        interval = Interval(tuple(x_range))
-        if interval.x[0] < self.x_span[0] or interval.x[1] > self.x_span[1]:
-            raise GeometryError("Impedance region lies outside the solver domain.")
-        handle = self.geometry.add_boundary(
-            interval,
-            "impedance",
-            impedance=impedance,
-            name=name,
-        )
-        self._geometry_changed()
-        return handle
-
-
-
-    def _set_outer_boundary_impl(self, *, kind: str) -> None:
-        """Set both transverse truncation walls to ``'pec'`` or ``'pmc'``."""
-
-        self.geometry.set_outer_boundary(kind)
-        self._geometry_changed()
-
-    def _remove_impl(self, handle: Region | BoundaryRegion | PMLSpec) -> None:
-        """Remove a previously returned geometry handle."""
-
-        if isinstance(handle, PMLSpec):
-            try:
-                self.geometry.pmls.remove(handle)
-            except ValueError as exc:
-                raise GeometryError("The PML handle does not belong to this solver.") from exc
-            self.geometry._changed()
-        else:
-            self.geometry.remove(handle)
-        self._geometry_changed()
 
     @property
     def discretized(self) -> bool:

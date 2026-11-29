@@ -12,7 +12,6 @@ from .errors import (
     NoResultError,
     PersistenceError,
     SolverError,
-    ViewerError,
 )
 from .materials import GoodConductor, Material, SurfaceImpedance
 
@@ -34,7 +33,6 @@ __all__ = [
     "PersistenceError",
     "SolverError",
     "SurfaceImpedance",
-    "ViewerError",
     "materials",
     "shapes",
 ]

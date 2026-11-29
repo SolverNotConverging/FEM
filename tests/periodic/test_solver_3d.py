@@ -1,15 +1,13 @@
 from __future__ import annotations
-from fem.common import SurfaceImpedance, materials, shapes
+from fem.common import materials, shapes
 
 from dataclasses import replace
-from pathlib import Path
 
 import numpy as np
 import pytest
 import h5py
 
 from fem.periodic import PeriodicModeSolver2D, PeriodicModeSolver3D
-from fem.common.shapes import Box, Cylinder, Sphere
 from fem.common.errors import SolverError
 from fem.periodic.exceptions import NotDiscretizedError
 from fem.periodic.geometry import GeometryModel3D
@@ -318,8 +316,8 @@ def test_diagonal_anisotropic_rectangular_guide_te10(
     assert system.divergence_residual(mode, values[0]) < 1.0e-6
 
 
-def test_3d_viewer_draws_e_and_h_arrows_with_mesh_and_material(guide, guide_modes) -> None:
-    pv = pytest.importorskip("pyvista")
+def test_3d_viewer_draws_e_and_h_arrows_with_mesh_and_material(guide_modes) -> None:
+    import pyvista as pv
     from fem.common.viewer import populate_3d
 
     for component in ("E", "H", "Et", "Ht", "Ex"):

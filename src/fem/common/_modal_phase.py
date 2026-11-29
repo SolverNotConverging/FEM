@@ -2,7 +2,7 @@
 
 import numpy as np
 
-from ._vector_plot import cell_vector_samples, draw_vectors, phase_glyphs
+from ._vector_plot import cell_vector_samples, phase_glyphs
 
 
 def sample_points(fields):
@@ -38,33 +38,6 @@ def _scalar_frames(phasors, quantity):
         return shown[:, 0] if scalar else np.linalg.norm(shown, axis=1)
 
     return frame, (-peak if scalar else 0., peak)
-
-
-def line_phase(mode, component, quantity, phase_deg):
-    from matplotlib.figure import Figure
-
-    fields = mode.fields
-    figure = Figure()
-    ax = figure.subplots()
-    transverse = component in ("Et", "Ht")
-    field_axes = "xy" if transverse else "xyz" if component in ("E", "H") else ""
-    points, values = _samples(mode, component, field_axes)
-    domain = fields.mesh_points if fields.mesh_points is not None else points
-    ax.set_title(f"Mode {mode.index}  ·  {quantity}({component})")
-    if transverse:
-        points, values = cell_vector_samples(fields, points, values.T)
-        unit = "V/m" if component == "Et" else "A/m"
-        update = draw_vectors(ax, points, values, domain, quantity=quantity, vertical_axis="y",
-                              label=f"|{component}| ({unit})", phase_deg=phase_deg)
-        return figure, update
-
-    frame, (lo, hi) = _scalar_frames(values, quantity)
-    data = frame(phase_deg)
-    ax.set_xlabel("x (m)")
-    line, = ax.plot(points[:, 0], data)
-    ax.set(ylabel=component, ylim=(lo - .05*hi, 1.05*hi))
-    ax.axhline(0., color="0.5", linewidth=.6)
-    return figure, lambda angle: line.set_ydata(frame(angle))
 
 
 def spatial_phase(plotter, mode, component, quantity, phase_deg, axes):

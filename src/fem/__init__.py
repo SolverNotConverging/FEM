@@ -38,7 +38,6 @@ from .common.errors import (
     NoResultError,
     PersistenceError,
     SolverError,
-    ViewerError,
 )
 from .common.materials import GoodConductor, Material, SurfaceImpedance
 from .common.persistence import load
@@ -88,7 +87,6 @@ __all__ = [
     "ScatteringSolver3D",
     "SolverError",
     "SurfaceImpedance",
-    "ViewerError",
     "__version__",
     "load",
     "materials",

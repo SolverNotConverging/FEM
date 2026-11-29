@@ -1,15 +1,43 @@
-fem.antenna user API
-====================
+fem.antenna API reference
+=========================
 
-Version 2.2.0. This reference covers the deliberately supported user API.
-Implementation helpers are documented in their source modules.
+.. contents:: On this page
+   :local:
+   :depth: 2
 
-Waveguide-fed antennas
-----------------------
+Version 2.2.0. For guided walkthroughs and complete examples, see the `antenna solver guide <../solvers/antenna.rst>`_. Shared materials, shapes, constants, and errors are documented in the `common API <common.rst>`_, and adaptive refinement options in the `adaptivity API <adaptivity.rst>`_.
 
-See the `solver guide <../solvers/antenna.rst>`_ for field conventions and examples.
+Overview and conventions
+------------------------
 
-``AntennaSolver3D``, ``AntennaResult``, ``AntennaSweep``, ``RadiationPattern``.
+Driven 3D antennas and multiport RF structures fed by numerical waveguide ports and discrete gap feeds. Supports passive isotropic bulk materials, PEC, constant surface impedance, and good-conductor SIBC.
+
+- **Units and keywords:** Lengths are in metres, frequencies in hertz, and constitutive values are relative. Solver configuration uses keyword arguments.
+- **Lifecycle:** Call ``mesh()`` to discretize (or let ``solve()`` build the mesh automatically), ``solve()`` or ``sweep()`` to compute results, and ``show()``, ``plot()``, or ``save(path)`` explicitly. Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates ``result``.
+- **Adaptive defaults:** ``max_refinements=8``, ``adaptive_tolerance=None`` (uses a residual tolerance of 0.02 by default). Use ``configure_s_parameter_convergence`` to check complex S-parameter changes.
+- **Plotting and display:** ``plot()`` returns a Matplotlib Figure for S-parameters or a PyVista plotter for 3D fields, currents, and patterns without opening a window. ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
+- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``1.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
+
+Supported exports
+-----------------
+
+.. list-table:: Exports from fem.antenna
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Symbol
+     - Role
+   * - ``AntennaSolver3D``
+     - 3D driven antenna and multiport solver with waveguide and discrete ports.
+   * - ``AntennaResult``
+     - Single-frequency 3D driven result with S-parameters, fields, currents, and far-field evaluation.
+   * - ``AntennaSweep``
+     - Frequency-ordered collection of ``AntennaResult`` cases sharing an adapted mesh.
+   * - ``RadiationPattern``
+     - Far-field electric amplitude (V), intensity (W/sr), directivity, gain, and realized gain.
+
+Solver construction and operations
+----------------------------------
 
 ``AntennaSolver3D``
 ~~~~~~~~~~~~~~~~~~~
@@ -22,45 +50,45 @@ Driven antenna in a physical vacuum box surrounded by a Cartesian PML.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``frequency``
-     - ``array-like or scalar``
-     - Required
+     - ``float``
+     - Yes
      - ``—``
      - Operating frequency in hertz; finite and positive.
    * - ``x_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical x extent or increasing bounds, in metres.
    * - ``y_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical y extent or increasing bounds, in metres.
    * - ``z_range``
-     - ``array-like or scalar``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical z extent or increasing bounds, in metres.
    * - ``pml_thickness``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Exterior PML thickness per side in metres. Defaults to one third of the free-space wavelength at the constructor frequency.
+     - Exterior PML thickness per side in metres; None uses one third free-space wavelength.
    * - ``pml_layers``
      - ``int``
-     - Optional
+     - No
      - ``5``
      - Number of mesh layers normal to each face of the physical box.
 
-Returns: the configured solver.
+Returns: a configured ``AntennaSolver3D``.
 
 ``AntennaSolver3D.add_geometry``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -73,23 +101,23 @@ Add an isotropic bulk, PEC, or impedance target inside the radiation box.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``shape``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - Isotropic bulk material, PEC, surface impedance or good conductor.
+     - Passive isotropic bulk Material, PEC, SurfaceImpedance, or GoodConductor.
 
 Returns: None.
 
@@ -104,21 +132,21 @@ Set a local size in a rectangle, box, circle or sphere in physical coordinates.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``shape``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
    * - ``max_element_size``
-     - ``array-like or scalar``
-     - Required
+     - ``float | None``
+     - Yes
      - ``—``
      - Maximum initial element edge length in metres.
 
@@ -129,41 +157,41 @@ Returns: None.
 
 .. code-block:: python
 
-    AntennaSolver3D.add_pml(*, thickness: "float | Literal['auto']" = 'auto', order: 'int' = 3, sigma_max: 'float' = 5.0, direction: 'str' = 'all') -> 'PMLSpec'
+    AntennaSolver3D.add_pml(*, thickness='auto', order=3, sigma_max=5.0, direction='all')
 
 Add a polynomial PML on selected exterior sides. Auto thickness is one third wavelength.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``thickness``
      - ``float | Literal['auto']``
-     - Optional
+     - No
      - ``'auto'``
-     - Thickness in metres inside each selected outer face. Auto uses one third of the free-space wavelength.
+     - PML thickness in metres inside each selected outer face, or 'auto' (one third free-space wavelength).
    * - ``order``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Polynomial order of the PML profile.
+     - Polynomial order of the PML stretch profile.
    * - ``sigma_max``
      - ``float``
-     - Optional
+     - No
      - ``5.0``
-     - Backend PML-strength magnitude; the outgoing stretch has negative imaginary sign.
+     - PML stretch magnitude; outgoing stretch uses negative imaginary sign.
    * - ``direction``
      - ``str``
-     - Optional
+     - No
      - ``'all'``
-     - One face, an axis pair, or all exterior faces.
+     - One exterior face, an axis pair, or 'all' exterior faces.
 
-Returns: the PML profile.
+Returns: the ``PMLSpec`` profile.
 
 ``AntennaSolver3D.add_nf2ff``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -176,31 +204,31 @@ Place a closed vacuum NF2FF surface by its inset from the PML or by axis ranges.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``distance``
-     - ``str``
-     - Optional
+     - ``float | Literal['auto']``
+     - No
      - ``'auto'``
-     - Inset in metres from each PML interface, or 'auto' for a wavelength-based vacuum clearance.
+     - Inset in metres from each PML interface, or 'auto' for wavelength-based vacuum clearance.
    * - ``x_range``
-     - ``float | tuple[float, float] / m``
-     - Optional
+     - ``float | tuple[float, float]``
+     - No
      - ``None``
      - Physical x extent or increasing bounds, in metres.
    * - ``y_range``
-     - ``float | tuple[float, float] / m``
-     - Optional
+     - ``float | tuple[float, float]``
+     - No
      - ``None``
      - Physical y extent or increasing bounds, in metres.
    * - ``z_range``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | tuple[float, float]``
+     - No
      - ``None``
      - Physical z extent or increasing bounds, in metres.
 
@@ -217,51 +245,51 @@ Assign a numerical wave port. Mode 1 is the highest effective-index forward mode
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``name``
-     - ``array-like or scalar``
-     - Required
+     - ``str | None``
+     - Yes
      - ``—``
      - Unique port name.
    * - ``axis``
-     - ``array-like or scalar``
-     - Required
+     - ``Literal['x', 'y', 'z']``
+     - Yes
      - ``—``
-     - Waveguide axis (x, y or z).
+     - Waveguide or feed axis ('x', 'y', or 'z').
    * - ``position``
-     - ``array-like or scalar``
-     - Required
+     - ``float``
+     - Yes
      - ``—``
      - Reference plane coordinate in metres along the guide axis.
    * - ``cross_section``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - 2D shape selecting the conforming aperture.
+     - 2D ``fem.shapes`` object selecting the conforming port aperture.
    * - ``mode``
      - ``int``
-     - Optional
+     - No
      - ``1``
      - One-based effective-index rank of the launched mode.
    * - ``num_modes``
-     - ``array-like or scalar``
-     - Optional
+     - ``int | None``
+     - No
      - ``None``
-     - Retained mode count. Defaults to the selected mode rank.
+     - Retained termination mode count; None defaults to the selected mode rank.
    * - ``amplitude``
      - ``float``
-     - Optional
+     - No
      - ``1.0``
      - Incident power-wave magnitude in square roots of watts.
    * - ``phase_deg``
      - ``float``
-     - Optional
+     - No
      - ``0.0``
      - Phase in degrees for the drive or displayed vector phasor.
 
@@ -278,41 +306,41 @@ Assign a box or cylindrical feed gap between conductors with a real reference im
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``name``
-     - ``array-like or scalar``
-     - Required
+     - ``str | None``
+     - Yes
      - ``—``
      - Unique port name.
    * - ``axis``
-     - ``array-like or scalar``
-     - Required
+     - ``Literal['x', 'y', 'z']``
+     - Yes
      - ``—``
-     - Waveguide axis (x, y or z).
+     - Waveguide or feed axis ('x', 'y', or 'z').
    * - ``gap``
-     - ``array-like or scalar``
-     - Required
+     - ``Box | Cylinder``
+     - Yes
      - ``—``
-     - Box or cylinder spanning the two feed terminals along the port axis.
+     - ``Box`` or ``Cylinder`` spanning the two feed conductors along the port axis.
    * - ``impedance``
      - ``float``
-     - Optional
+     - No
      - ``50.0``
      - Positive real reference impedance in ohms.
    * - ``amplitude``
      - ``float``
-     - Optional
+     - No
      - ``1.0``
      - Incident power-wave magnitude in square roots of watts.
    * - ``phase_deg``
      - ``float``
-     - Optional
+     - No
      - ``0.0``
      - Phase in degrees for the drive or displayed vector phasor.
 
@@ -329,25 +357,25 @@ Compute the selected port's 2D ModeSet for inspection before a driven solve.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``port``
-     - ``array-like or scalar``
-     - Required
+     - ``str``
+     - Yes
      - ``—``
-     - Name of the configured waveguide port.
+     - Name of a configured waveguide port.
    * - ``frequency``
-     - ``array-like or scalar``
-     - Optional
+     - ``float``
+     - No
      - ``None``
      - Operating frequency in hertz; finite and positive.
 
-Returns: a 2D waveguide ModeSet.
+Returns: a 2D waveguide ``ModeSet``.
 
 ``AntennaSolver3D.set_excitation``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -360,26 +388,26 @@ Set the incident power-wave magnitude in sqrt(W) and phase in degrees.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``port``
-     - ``array-like or scalar``
-     - Required
+     - ``str``
+     - Yes
      - ``—``
-     - Name of the configured waveguide port.
+     - Name of a configured waveguide port.
    * - ``amplitude``
-     - ``array-like or scalar``
-     - Required
+     - ``float``
+     - Yes
      - ``—``
      - Incident power-wave magnitude in square roots of watts.
    * - ``phase_deg``
      - ``float``
-     - Optional
+     - No
      - ``0.0``
      - Phase in degrees for the drive or displayed vector phasor.
 
@@ -390,55 +418,55 @@ Returns: None.
 
 .. code-block:: python
 
-    AntennaSolver3D.mesh(preset: str | None = None, *, max_element_size=None, wavelength_elements=None, cad_point_size=None, element_order=2, quadrature_order=5, geometry_tolerance=None, resolve_skin_depth=False)
+    AntennaSolver3D.mesh(preset=None, *, max_element_size=None, wavelength_elements=None, cad_point_size=None, element_order=2, quadrature_order=5, geometry_tolerance=None, resolve_skin_depth=False)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``preset``
      - ``str | None``
-     - Optional
+     - No
      - ``None``
-     - Initial RF mesh resolution, from Extremely coarse through Normal to Extremely fine. Automatic sizing uses Normal.
+     - Initial RF mesh preset, from 'Extremely coarse' through 'Normal' to 'Extremely fine'.
    * - ``max_element_size``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Maximum initial element edge length in metres.
    * - ``wavelength_elements``
-     - ``array-like or scalar``
-     - Optional
+     - ``int | None``
+     - No
      - ``None``
-     - Minimum number of initial elements per local wavelength.
+     - Minimum initial elements per local wavelength.
    * - ``cad_point_size``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Optional CAD vertex length in metres, capped by wavelength, material and feed-gap sizing.
+     - Optional CAD vertex edge length in metres, capped by wavelength, material, and feed-gap sizing.
    * - ``element_order``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Finite-element polynomial order supported by this backend.
+     - Finite-element polynomial order (1 or 2).
    * - ``quadrature_order``
      - ``int``
-     - Optional
+     - No
      - ``5``
-     - Polynomial integration degree for finite-element assembly. Defaults to five.
+     - Polynomial integration degree for finite-element assembly.
    * - ``geometry_tolerance``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Target chord sagitta on curved CAD boundaries, in metres. None uses curvature-based sizing.
+     - Target chord sagitta on curved CAD boundaries in metres; None uses curvature sizing.
    * - ``resolve_skin_depth``
      - ``bool``
-     - Optional
+     - No
      - ``False``
      - Size the exterior of bulk lossy RF domains to at most half an attenuation length.
 
@@ -455,71 +483,71 @@ Configure residual-based cell selection and the driven remeshing backend.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``minimum_quality``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Optional lower bound on candidate simplex mean-ratio quality.
    * - ``max_growth``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Optional maximum candidate-to-previous element-count ratio.
    * - ``stagnation_window``
-     - ``int``
-     - Optional
+     - ``int | None``
+     - No
      - ``3``
-     - Consecutive insufficient reductions before stopping. None disables the check.
+     - Consecutive insufficient residual reductions before stopping; None disables.
    * - ``minimum_reduction``
      - ``float``
-     - Optional
+     - No
      - ``0.01``
-     - Minimum fractional residual reduction per refinement for the stagnation check.
+     - Minimum fractional residual reduction per pass for the stagnation check.
    * - ``anisotropic``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Use a directional MMG metric based on local residual-density gradients in nonperiodic 2D and 3D.
+     - Use a directional MMG metric from local residual gradients in nonperiodic 2D and 3D.
    * - ``marking_strategy``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Cell selection rule: growth, fraction_of_worst_error, fraction_of_elements, or bulk. Defaults to growth, or bulk when only a fraction is supplied.
+     - Cell selection rule: 'growth', 'fraction_of_worst_error', 'fraction_of_elements', or 'bulk'.
    * - ``marking_fraction``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Fraction in (0, 1] for the selected error or element fraction rule. Defaults to 0.5.
+     - Fraction in (0, 1] for the error- or element-fraction marking rule.
    * - ``refinement_factor``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Divide marked element diameters by this factor to set local target lengths. Must exceed one.
+     - Divide marked element diameters by this factor (> 1) to set local target lengths.
    * - ``target_growth``
      - ``float``
-     - Optional
+     - No
      - ``1.7``
-     - Desired element-count ratio used to estimate the growth marking budget.
+     - Target element-count ratio used by growth-based marking.
    * - ``refinement_backend``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Auto uses MMG with Gmsh fallback. Select gmsh for isotropic CAD remeshing.
+     - 'auto' uses MMG with Gmsh fallback; 'gmsh' selects isotropic CAD remeshing.
    * - ``marking_weights``
-     - ``array-like or scalar``
-     - Optional
+     - ``Mapping[str, float] | None``
+     - No
      - ``None``
-     - Positive multipliers on local squared residual terms. All terms default to one.
+     - Positive multipliers on local squared residual terms (all terms default to 1).
    * - ``refinement_region``
-     - ``array-like or scalar``
-     - Optional
+     - ``Shape | None``
+     - No
      - ``None``
      - Optional physical shape restricting cell-center selection for driven refinement.
 
@@ -536,36 +564,36 @@ Stop physical refinement when each component of an observable stabilizes across 
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``observable``
-     - ``array-like or scalar``
-     - Optional
+     - ``Callable | None``
+     - No
      - ``None``
-     - Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.
+     - Callable returning a scalar or fixed-shape array from a result; None disables goal stopping.
    * - ``relative_tolerance``
-     - ``float``
-     - Optional
+     - ``float | array-like``
+     - No
      - ``0.01``
-     - Relative change allowed for each observable component across physical meshes.
+     - Allowed relative change per observable component across physical meshes.
    * - ``absolute_tolerance``
-     - ``float``
-     - Optional
+     - ``float | array-like``
+     - No
      - ``0.0``
-     - Additive change allowed in the units of each observable component, as a scalar or broadcastable array.
+     - Allowed additive change per observable component (scalar or broadcastable array).
    * - ``minimum_passes``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Minimum physical mesh solves, including the initial solve.
+     - Minimum physical mesh solves including the initial solve.
    * - ``consecutive_checks``
      - ``int``
-     - Optional
+     - No
      - ``1``
      - Required consecutive physical mesh changes below tolerance.
 
@@ -582,26 +610,26 @@ Stop physical adaptation on the maximum change in the complex port matrix.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``tolerance``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Maximum absolute complex S-matrix entry change between physical meshes. None uses residual convergence.
+     - Maximum absolute complex S-matrix entry change between physical meshes; None restores residual convergence.
    * - ``minimum_passes``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Minimum physical mesh solves, including the initial solve.
+     - Minimum physical mesh solves including the initial solve.
    * - ``consecutive_checks``
      - ``int``
-     - Optional
+     - No
      - ``1``
      - Required consecutive physical mesh changes below tolerance.
 
@@ -618,55 +646,55 @@ Adapt against all independent port excitations, then report their coherent super
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``backend``
      - ``str``
-     - Optional
+     - No
      - ``'auto'``
-     - SciPy CPU or NVIDIA cuDSS (gpu or hybrid). Auto probes cuDSS.
+     - SciPy CPU ('cpu') or NVIDIA cuDSS ('gpu' or 'hybrid'). 'auto' probes cuDSS.
    * - ``max_refinements``
      - ``int``
-     - Optional
+     - No
      - ``8``
-     - Maximum mesh refinements after the initial solve; zero means one solve.
+     - Maximum mesh refinements after the initial solve; zero performs one fixed-mesh solve.
    * - ``adaptive_tolerance``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Physical residual tolerance. None uses 0.02 or the explicitly configured port-matrix tolerance.
+     - Physical residual tolerance. With None, the default is 0.02. If S-parameter convergence is configured, its tolerance also supplies the default PML tolerance.
    * - ``max_elements``
-     - ``array-like or scalar``
-     - Optional
+     - ``int | None``
+     - No
      - ``None``
-     - Adaptive mesh element budget.
+     - Maximum element budget for adaptive refinement.
    * - ``max_dofs``
-     - ``array-like or scalar``
-     - Optional
+     - ``int | None``
+     - No
      - ``None``
-     - Maximum field-space size on an adaptive candidate mesh before eliminating boundary DOFs.
+     - Maximum candidate field-space DOF budget before eliminating boundary DOFs.
    * - ``pml_tolerance``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Relative tolerance on the observable change after doubling shell layers. Defaults to adaptive_tolerance.
+     - Relative observable tolerance when doubling PML layers; defaults to adaptive_tolerance.
    * - ``pml_observable``
-     - ``array-like or scalar``
-     - Optional
+     - ``Callable | None``
+     - No
      - ``None``
-     - Optional function returning a finite scalar or array from a result for the shell convergence check.
+     - Optional callable returning a finite scalar or array for the PML convergence check.
    * - ``max_pml_refinements``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Maximum shell doublings within the overall refinement budget.
+     - Maximum PML shell doublings within the overall refinement budget.
 
-Returns: an AntennaResult.
+Returns: an ``AntennaResult``.
 
 ``AntennaSolver3D.sweep``
 ~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -679,89 +707,92 @@ Adapt at representative frequencies and evaluate all ports on the final shared m
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``frequencies``
-     - ``array-like or scalar``
-     - Required
+     - ``Sequence[float]``
+     - Yes
      - ``—``
      - Strictly increasing positive frequencies in hertz.
    * - ``backend``
      - ``str``
-     - Optional
+     - No
      - ``'auto'``
-     - SciPy CPU or NVIDIA cuDSS (gpu or hybrid). Auto probes cuDSS.
+     - SciPy CPU ('cpu') or NVIDIA cuDSS ('gpu' or 'hybrid'). 'auto' probes cuDSS.
    * - ``max_refinements``
      - ``int``
-     - Optional
+     - No
      - ``8``
-     - Maximum mesh refinements after the initial solve; zero means one solve.
+     - Maximum mesh refinements after the initial solve; zero performs one fixed-mesh solve.
    * - ``adaptive_tolerance``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Physical residual tolerance. None uses 0.02 or the explicitly configured port-matrix tolerance.
+     - Physical residual tolerance. With None, the default is 0.02. If S-parameter convergence is configured, its tolerance also supplies the default PML tolerance.
    * - ``max_elements``
-     - ``array-like or scalar``
-     - Optional
+     - ``int | None``
+     - No
      - ``None``
-     - Adaptive mesh element budget.
+     - Maximum element budget for adaptive refinement.
    * - ``max_dofs``
-     - ``array-like or scalar``
-     - Optional
+     - ``int | None``
+     - No
      - ``None``
-     - Maximum field-space size on an adaptive candidate mesh before eliminating boundary DOFs.
+     - Maximum candidate field-space DOF budget before eliminating boundary DOFs.
    * - ``pml_tolerance``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
-     - Relative tolerance on the observable change after doubling shell layers. Defaults to adaptive_tolerance.
+     - Relative observable tolerance when doubling PML layers; defaults to adaptive_tolerance.
    * - ``pml_observable``
-     - ``array-like or scalar``
-     - Optional
+     - ``Callable | None``
+     - No
      - ``None``
-     - Optional function returning a finite scalar or array from a result for the shell convergence check.
+     - Optional callable returning a finite scalar or array for the PML convergence check.
    * - ``max_pml_refinements``
      - ``int``
-     - Optional
+     - No
      - ``3``
-     - Maximum shell doublings within the overall refinement budget.
+     - Maximum PML shell doublings within the overall refinement budget.
    * - ``adaptation_frequencies``
-     - ``array-like or scalar``
-     - Optional
+     - ``Sequence[float] | None``
+     - No
      - ``None``
-     - Optional frequencies from the sweep at which to adapt before the highest frequency. The default also samples the band centre when the budget permits.
+     - Optional sweep frequencies at which to adapt before the highest frequency.
 
-Returns: an AntennaSweep.
+Returns: an ``AntennaSweep``.
 
 ``AntennaSolver3D.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    AntennaSolver3D.show(*, block: 'bool' = True)
+    AntennaSolver3D.show(*, block=True)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
-Returns: the displayed figure or plotter.
+Returns: the interactive viewer window.
+
+Returned results
+----------------
 
 ``AntennaResult.far_field``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -774,20 +805,20 @@ Coherent far electric amplitude (V), intensity (W/sr), and linear power ratios.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``directions``
-     - ``array-like or scalar``
-     - Required
+     - ``array-like``
+     - Yes
      - ``—``
      - Cartesian observation directions, one per row.
 
-Returns: a RadiationPattern.
+Returns: a ``RadiationPattern``.
 
 ``AntennaResult.show_port_modes``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -800,23 +831,23 @@ Inspect the numerical port modes in the 2D waveguide viewer.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``port``
-     - ``array-like or scalar``
-     - Required
+     - ``str``
+     - Yes
      - ``—``
-     - Name of the configured waveguide port.
+     - Name of a configured waveguide port.
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
 Returns: the 2D waveguide mode viewer.
 
@@ -829,54 +860,54 @@ Returns: the 2D waveguide mode viewer.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``component``
      - ``str | None``
-     - Optional
+     - No
      - ``'S-parameters'``
-     - S-parameters, Total E, Total H, Surface current, Directivity, Gain or Realized gain.
+     - 'S-parameters', 'Total E', 'Total H', 'Surface current', 'Directivity', 'Gain', or 'Realized gain'.
    * - ``quantity``
-     - ``str``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Network magnitude (dB) or phase; real or imaginary vector field.
+     - Network magnitude (dB) or phase (deg); real or imaginary vector field.
    * - ``phase_deg``
      - ``float``
-     - Optional
+     - No
      - ``0.0``
      - Phase in degrees for the drive or displayed vector phasor.
 
-Returns: a Matplotlib figure or VTK plotter.
+Returns: a Matplotlib Figure for S-parameters or a PyVista plotter for 3D fields, currents, and patterns.
 
 ``AntennaResult.show``
 ~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    AntennaResult.show(*, block: 'bool' = True)
+    AntennaResult.show(*, block=True)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
-Returns: the displayed figure or plotter.
+Returns: the interactive viewer window.
 
 ``AntennaResult.save``
 ~~~~~~~~~~~~~~~~~~~~~~
@@ -887,20 +918,20 @@ Returns: the displayed figure or plotter.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``path``
      - ``str | PathLike``
-     - Required
+     - Yes
      - ``—``
-     - HDF5 result path.
+     - Destination HDF5 archive path.
 
-Returns: the HDF5 path.
+Returns: the written HDF5 ``Path``.
 
 ``AntennaSweep.plot``
 ~~~~~~~~~~~~~~~~~~~~~
@@ -911,59 +942,59 @@ Returns: the HDF5 path.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``component``
      - ``str | None``
-     - Optional
+     - No
      - ``'S-parameters'``
-     - S-parameters, Total E, Total H, Surface current, Directivity, Gain or Realized gain.
+     - 'S-parameters', 'Total E', 'Total H', 'Surface current', 'Directivity', 'Gain', or 'Realized gain'.
    * - ``case``
      - ``int``
-     - Optional
+     - No
      - ``0``
      - Zero-based sweep case index.
    * - ``quantity``
-     - ``str``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Network magnitude (dB) or phase; real or imaginary vector field.
+     - Network magnitude (dB) or phase (deg); real or imaginary vector field.
    * - ``phase_deg``
      - ``float``
-     - Optional
+     - No
      - ``0.0``
      - Phase in degrees for the drive or displayed vector phasor.
 
-Returns: a Matplotlib figure or VTK plotter.
+Returns: a Matplotlib Figure for S-parameters or a PyVista plotter for 3D fields, currents, and patterns.
 
 ``AntennaSweep.show``
 ~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    AntennaSweep.show(*, block: 'bool' = True)
+    AntennaSweep.show(*, block=True)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
-Returns: the displayed figure or plotter.
+Returns: the interactive viewer window.
 
 ``AntennaSweep.save``
 ~~~~~~~~~~~~~~~~~~~~~
@@ -974,17 +1005,84 @@ Returns: the displayed figure or plotter.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``path``
      - ``str | PathLike``
-     - Required
+     - Yes
      - ``—``
-     - HDF5 result path.
+     - Destination HDF5 archive path.
 
-Returns: the HDF5 path.
+Returns: the written HDF5 ``Path``.
+
+Result attributes and diagnostics
+---------------------------------
+
+.. list-table:: Key result properties
+   :header-rows: 1
+   :widths: 28 22 50
+
+   * - Attribute
+     - Type / units
+     - Meaning
+   * - ``s_parameters`` / ``active_s_parameters``
+     - complex arrays
+     - Multiport S-matrix (rows receive, columns launch) and active reflection ``(Sa)_i / a_i``.
+   * - ``modal_s_parameters`` / ``channels`` / ``outgoing``
+     - dict / tuple / dict
+     - Outgoing rows for all retained propagating modes, ``(port, mode)`` ordering, and coherent waves.
+   * - ``port_voltage`` / ``port_current``
+     - dict[str, complex]
+     - Peak complex terminal voltage (V) and current (A) at each discrete gap port.
+   * - ``radiated_power`` / ``accepted_power`` / ``incident_power``
+     - float (W)
+     - Integrated NF2FF radiated power, net port accepted power, and total incident power.
+   * - ``electric_field`` / ``magnetic_field`` / ``surface_current``
+     - complex arrays
+     - Cell-averaged E (V/m), H (A/m), and conductor surface currents (A/m).
+   * - ``RadiationPattern`` (from ``far_field``)
+     - dataclass
+     - ``electric`` (V), ``intensity`` (W/sr), ``directivity``, ``gain``, and ``realized_gain``.
+   * - ``sweep.frequencies`` / ``sweep.s_parameters``
+     - float / complex arrays
+     - Ascending sweep frequencies (Hz) and stacked S-parameter tensor.
+   * - ``mesh_data`` / ``solve_info``
+     - MeshSnapshot / dict
+     - Read-only mesh view (including ``nf2ff_bounds``) and physical/PML refinement history.
+
+Persistence, errors, and backends
+---------------------------------
+
+``fem.load``
+~~~~~~~~~~~~
+
+.. code-block:: python
+
+    fem.load(path)
+
+Load any FEM result archive; the archive records which solver wrote it.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 18 20 12 16 34
+
+   * - Argument
+     - Type
+     - Required
+     - Default
+     - Meaning
+   * - ``path``
+     - ``str | os.PathLike[str]``
+     - Yes
+     - ``—``
+     - HDF5 archive path. Saving is atomic; loading does not run a solver.
+
+Returns: a typed result. Waveguide and periodic sweep cases load on demand.
+
+- **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
+- **Backends:** ``backend='auto'`` probes CUDA/cuDSS (preferring hybrid GPU Arnoldi / CPU Ritz for modal solvers and cuDSS for direct solves) and falls back to SciPy CPU with a warning if unavailable. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

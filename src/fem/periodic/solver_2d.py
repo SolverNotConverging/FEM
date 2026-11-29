@@ -31,24 +31,17 @@ from .assembly_2d import (
 )
 from fem.common.constants import C_0, ETA_0
 from .exceptions import (
-    BackendCapabilityError,
     ConfigurationError,
     NotDiscretizedError,
     SolverError,
     StaleDiscretizationError,
 )
 from .geometry import (
-    BoundaryRegion,
-    Circle,
     GeometryModel2D,
     MeshRefinement,
-    PMLSpec,
-    Polygon,
-    Rectangle,
-    Region,
     Shape2D,
 )
-from fem.common.diagonal import DiagonalMaterial, MaterialInput
+from fem.common.diagonal import DiagonalMaterial
 from .meshing_2d import FEMPeriodicMesh2D, _material_scale, discretize_periodic_2d
 from .results import PeriodicMode, PeriodicModeSet, PeriodicSampledFields
 
@@ -120,76 +113,10 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
     # ------------------------------------------------------------------
     # Continuous geometry
     # ------------------------------------------------------------------
-    def _add_rectangle_impl(self, *, epsilon: MaterialInput, mu: MaterialInput, x_range: Sequence[float], z_range: Sequence[float], name: str | None=None) -> Region:
-        return self.geometry.add_region(
-            Rectangle(tuple(x_range), tuple(z_range)),
-            DiagonalMaterial(epsilon, mu),
-            name=name,
-        )
-
-    def _add_circle_impl(self, *, epsilon: MaterialInput, mu: MaterialInput, center: Sequence[float], radius: float, inner_radius: float | None=None, name: str | None=None) -> Region:
-        return self.geometry.add_region(
-            Circle(tuple(center), radius, inner_radius),  # type: ignore[arg-type]
-            DiagonalMaterial(epsilon, mu),
-            name=name,
-        )
-
-    def _add_polygon_impl(self, *, epsilon: MaterialInput, mu: MaterialInput, points: Sequence[Sequence[float]], name: str | None=None) -> Region:
-        vertices = tuple((float(point[0]), float(point[1])) for point in points)
-        return self.geometry.add_region(Polygon(vertices), DiagonalMaterial(epsilon, mu), name=name)
-
-    def _add_triangle_impl(self, *, epsilon: MaterialInput, mu: MaterialInput, p1: Sequence[float], p2: Sequence[float], p3: Sequence[float], name: str | None=None) -> Region:
-        return self._add_polygon_impl(epsilon, mu, (p1, p2, p3), name=name)
-
     def add_mesh_refinement(self, *, shape: Shape2D, max_element_size: float, name: str | None=None) -> MeshRefinement:
         return self.geometry.add_mesh_refinement(
             shape, _positive_real(max_element_size, "max_element_size"), name=name
         )
-
-    def _add_wall(
-        self,
-        kind: str,
-        x_range: Sequence[float],
-        z_range: Sequence[float],
-        *,
-        name: str | None,
-        components: Sequence[str] | str | None,
-    ) -> BoundaryRegion:
-        if components is not None:
-            raise BackendCapabilityError(
-                "Component-selective conductor masks are not defined for the scalar FEM traces."
-            )
-        return self.geometry.add_boundary(
-            Rectangle(tuple(x_range), tuple(z_range)), kind, name=name
-        )
-
-    def _add_pec_impl(self, *, x_range: Sequence[float] | None=None, z_range: Sequence[float] | None=None, components: Sequence[str] | str | None=None, name: str | None=None) -> BoundaryRegion | None:
-        if x_range is None and z_range is None:
-            if components is not None or name is not None:
-                raise ConfigurationError("components/name apply only to internal PEC objects.")
-            self._set_outer_boundary_impl(kind="pec")
-            return None
-        if x_range is None or z_range is None:
-            raise ConfigurationError("Provide both x_range and z_range for an internal PEC.")
-        return self._add_wall("pec", x_range, z_range, name=name, components=components)
-
-    def _add_pmc_impl(self, *, x_range: Sequence[float] | None=None, z_range: Sequence[float] | None=None, components: Sequence[str] | str | None=None, name: str | None=None) -> BoundaryRegion | None:
-        if x_range is None and z_range is None:
-            if components is not None or name is not None:
-                raise ConfigurationError("components/name apply only to internal PMC objects.")
-            self._set_outer_boundary_impl(kind="pmc")
-            return None
-        if x_range is None or z_range is None:
-            raise ConfigurationError("Provide both x_range and z_range for an internal PMC.")
-        return self._add_wall("pmc", x_range, z_range, name=name, components=components)
-
-
-
-    def _set_outer_boundary_impl(self, *, kind: str) -> None:
-        self.geometry.set_outer_boundary(kind)
-
-    def _remove_impl(self, handle: Region | BoundaryRegion | MeshRefinement | PMLSpec) -> None:
-        self.geometry.remove(handle)
 
     # ------------------------------------------------------------------
     # Discretization

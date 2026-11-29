@@ -33,8 +33,8 @@ solver.add_waveguide_port(
 solver.add_pml(thickness="auto")
 solver.add_nf2ff(distance="auto")
 # Start with wavelength-based sizing through the throat and flare.
-solver.mesh("Normal")
-sweep = solver.sweep(frequencies=frequencies, max_refinements=8, backend="auto")
+solver.mesh("extra coarse", element_order=1)
+sweep = solver.sweep(frequencies=frequencies, max_refinements=2, backend="auto")
 sweep.save(OUTPUT_FOLDER / "sweep.h5")
 for case in sweep:
     gain = case.far_field([[0, 0, 1]]).realized_gain[0]

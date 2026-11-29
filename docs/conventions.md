@@ -5,9 +5,10 @@
 | Family | Domain | Materials | Guide |
 |---|---|---|---|
 | Electrostatics | 1D, 2D or 3D | Positive scalar, diagonal, or symmetric positive-definite permittivity | [Electrostatics](solvers/electrostatics.rst) |
-| Waveguide modes | 1D or 2D cross-section | Scalar or diagonal permittivity/permeability | [Waveguide modes](solvers/waveguide.rst) |
-| Periodic modes | 2D or 3D periodic cell | Scalar or diagonal permittivity/permeability | [Periodic modes](solvers/periodic.rst) |
+| Waveguide modes | 1D or 2D cross-section | Scalar or diagonal permittivity/permeability, PEC and PMC, SIBC in 2D | [Waveguide modes](solvers/waveguide.rst) |
+| Periodic modes | 2D or 3D periodic cell | Scalar or diagonal permittivity/permeability, PEC and PMC | [Periodic modes](solvers/periodic.rst) |
 | Scattering | 2D xy (TE/Hz or TM/Ez), 3D vector E | Scalar permittivity/permeability, PEC and SIBC | [Scattering](solvers/scattering.rst) |
+| Antenna and multiport | 3D vector E with waveguide or discrete ports | Scalar permittivity/permeability, PEC and SIBC | [Antenna and multiport](solvers/antenna.rst) |
 
 Boundary, PML, element-order and backend support depend on the family and
 dimension; see the family guide.
@@ -16,47 +17,38 @@ dimension; see the family guide.
 
 1. Construct a solver with keyword arguments and SI quantities.
 2. Define reusable `fem.Material` and `fem.shapes` values and assign them to geometry.
-3. Configure boundary conditions and, for scattering, the plane-wave direction and polarization.
+3. Configure the boundary conditions and any sources, such as the incident plane wave or antenna port excitation.
 4. Call `mesh()` to select the initial discretization.
 5. Call `solve()` and inspect `solve_info`, including adaptive stopping status for adaptive solvers.
 6. Call `plot()`, `show()` or `save(path)`; `fem.load(path)` reopens a result.
 
 Geometry edits invalidate the mesh and result. Remeshing invalidates the result.
-Solvers retain explicit mesh settings for automatic remeshing. Frequency is fixed
-on a solver; use a supported sweep or construct another solver.
+Solvers retain explicit mesh settings for automatic remeshing. For RF solvers,
+`frequency` sets the operating frequency for a single-frequency solve.
 
-All solver families accept `element_order` and `quadrature_order` in `mesh()`.
-The integration degree defaults to 5 for every solver.
+All families default to `element_order=2` and `quadrature_order=5`.
+Pass `mesh(element_order=1)` for first-order elements. Antenna waveguide ports
+inherit the antenna field order.
 
-| Solver | Default field element order |
-| --- | --- |
-| Electrostatics, 1D, 2D and 3D | 2 |
-| Waveguide modes, 1D | 2 |
-| Waveguide modes, 2D | 2 |
-| Periodic modes, 2D and 3D | 2 |
-| Plane-wave scattering, 2D TE and TM | 2 |
-| Plane-wave scattering, 3D | 2 |
-| Antenna, 3D | 2 |
-| Antenna waveguide port modes | Inherit the antenna order, normally 2 |
+| Family | Default mesh updates after the initial solve | Default residual tolerance |
+|---|---|---|
+| Electrostatics, waveguide and periodic | 2 | 0.05 |
+| Scattering and antenna | 8, including PML updates | 0.02 |
 
-Every solver supports `mesh(element_order=1)`.
-For a 3D antenna or scatterer, this selects a six-function Nédélec tetrahedron
-in place of the 20-function second-order element.
-
-Every `solve()` starts on the current mesh. By default it allows two additional
-meshes and stops early when the relative discretization estimator reaches
-`adaptive_tolerance=0.05`. Set `max_refinements=0` for a fixed mesh.
+Set `max_refinements=0` for a fixed mesh. An antenna can also use a configured
+S-parameter convergence criterion.
 Inspect `solve_info["adaptive_history"]` for each pass and
 `solve_info["adaptive_converged"]` for the final status. The tolerance applies
 to the estimator. Accuracy of a particular observable, such as gain or RCS,
 can be checked by comparing it across refinement levels.
+See [Adaptive mesh refinement](adaptivity.rst) for stopping controls.
 
 For a waveguide or periodic dispersion sweep, call
 `solver.sweep(frequencies=frequencies, num_modes=...)` and iterate over the
-mode sets in increasing frequency order. The solver adapts at the highest
-frequency first and reassembles the operators on that final mesh for each
-lower frequency. Antenna sweeps use the same refinement policy and return
-an `AntennaSweep` with a frequency selector in the viewer.
+mode sets in increasing frequency order. With enough refinement budget, the
+solver adapts at a representative interior frequency before adapting at the
+highest frequency. All cases use the final shared mesh. Antenna sweeps use the
+same policy and return an `AntennaSweep` with a frequency selector.
 The `tqdm` bar counts completed frequencies and displays the active frequency
 in Hz. Each adaptive pass prints the element count, relative residual,
 tolerance, and decision to refine or stop.
@@ -82,10 +74,11 @@ The same names mean the same thing in every family:
 | `beta`, `alpha` | Propagation constant (rad/m) and attenuation `-Im(beta)` (1/m) |
 | `num_modes`, `neff_guess` | Number of modes requested and the shift-invert target |
 | `max_element_size`, `element_order` | Mesh size in metres and finite-element order |
-| `max_refinements`, `adaptive_tolerance` | Adaptive budget; `0` performs a fixed-mesh solve |
-| `backend` | `"auto"`, `"cpu"` or `"gpu"` |
+| `max_refinements`, `adaptive_tolerance` | Mesh update budget and relative residual stopping tolerance |
+| `backend` | `"auto"`, `"cpu"`, `"hybrid"` or `"gpu"` |
 | `solve_info`, `mesh_data` | Solver diagnostics and the mesh snapshot of a result |
 
-Python indices (modes, cases) are zero-based. Scalar controls accept Python and
+Result mode and sweep case indices are zero-based. In `add_waveguide_port()`,
+`mode` selects a one-based effective-index rank. Scalar controls accept Python and
 NumPy numbers, including integral floats for counts; booleans, numeric strings
 and arrays are rejected. Errors derive from `fem.FEMError`.

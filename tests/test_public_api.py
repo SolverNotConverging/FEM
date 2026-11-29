@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import inspect
 
-import numpy as np
 import pytest
 
 from fem.common import Material, SurfaceImpedance, materials, shapes
@@ -139,6 +138,7 @@ def test_every_solver_shares_one_workflow():
         assert mesh["element_order"].default == 2
         assert mesh["quadrature_order"].default == 5
         solve = inspect.signature(solver.solve).parameters
+        assert "backend" in solve
         driven = solver in (fem.ScatteringSolver2D, fem.ScatteringSolver3D, fem.AntennaSolver3D)
         assert solve["max_refinements"].default == (8 if driven else 2)
         if solver is fem.AntennaSolver3D:

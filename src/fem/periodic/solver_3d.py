@@ -13,14 +13,14 @@ from ._pml_decay import MAX_RMS_RATIO, face_bands, rms_ratio
 from fem.common.modal_sweep import ModalSolverMixin
 
 from dataclasses import asdict
-from typing import Any, Literal
+from typing import Literal
 
 from fem.common.discretization import DEFAULT_QUADRATURE_ORDER, field_orders
 import numpy as np
 from fem.common._mesh_sizing import refined_size_targets
 from fem.adaptivity._budget import check_candidate
 from fem.common._cell_material import CellMaterial
-from numpy.typing import ArrayLike, NDArray
+from numpy.typing import NDArray
 from scipy import linalg
 
 from .assembly_3d import (
@@ -37,13 +37,10 @@ from .exceptions import (
     StaleDiscretizationError,
 )
 from .geometry import (
-    Box,
-    Cylinder,
     GeometryModel3D,
     Shape3D,
-    Sphere,
 )
-from fem.common.diagonal import DiagonalMaterial, MaterialInput
+from fem.common.diagonal import DiagonalMaterial
 from .meshing_3d import PeriodicMesh3D, discretize_3d
 from .results import PeriodicMode, PeriodicModeSet, PeriodicSampledFields
 
@@ -151,39 +148,10 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         self._invalidate_solution()
         self._discretized_revision = None
 
-    def _add_box_impl(self, *, epsilon: MaterialInput, mu: MaterialInput, x_range: tuple[float, float], y_range: tuple[float, float], z_range: tuple[float, float], name: str | None=None) -> object:
-        return self.geometry.add_region(
-            Box(x_range, y_range, z_range), DiagonalMaterial(epsilon, mu), name=name
-        )
-
-    def _add_cylinder_impl(self, *, epsilon: MaterialInput, mu: MaterialInput, center: tuple[float, float], radius: float, z_range: tuple[float, float], name: str | None=None) -> object:
-        return self.geometry.add_region(
-            Cylinder(center, radius, z_range), DiagonalMaterial(epsilon, mu), name=name
-        )
-
-    def _add_sphere_impl(self, *, epsilon: MaterialInput, mu: MaterialInput, center: tuple[float, float, float], radius: float, name: str | None=None) -> object:
-        return self.geometry.add_region(
-            Sphere(center, radius), DiagonalMaterial(epsilon, mu), name=name
-        )
-
-    def _add_pec_impl(self, *, shape: Shape3D, name: str | None=None) -> object:
-        return self.geometry.add_boundary(shape, "pec", name=name)
-
-    def _add_pmc_impl(self, *, shape: Shape3D, name: str | None=None) -> object:
-        return self.geometry.add_boundary(shape, "pmc", name=name)
-
-
-
     def add_mesh_refinement(self, *, shape: Shape3D, max_element_size: float, name: str | None=None) -> object:
         return self.geometry.add_mesh_refinement(
             shape, max_element_size, name=name
         )
-
-    def _remove_impl(self, handle: object) -> None:
-        self.geometry.remove(handle)  # type: ignore[arg-type]
-
-    def _set_outer_boundary_impl(self, *, kind: str) -> None:
-        self.geometry.set_outer_boundary(kind)
 
     def _mesh_impl(
         self,

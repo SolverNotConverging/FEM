@@ -70,9 +70,6 @@ class PeriodicMesh3D:
         return np.asarray(self.mesh.t.T, dtype=np.int64)
 
 
-FEMPeriodicMesh3D = PeriodicMesh3D
-
-
 def _material_scale(material: object) -> float:
     epsilon = np.asarray(getattr(material, "eps_r"), dtype=np.complex128)
     mu = np.asarray(getattr(material, "mu_r"), dtype=np.complex128)
@@ -278,14 +275,12 @@ def discretize_3d(
             ]
             inputs = [*base_cells, *tools]
             if len(inputs) > 1:
-                fragments, fragment_map = occ.fragment(
+                _, fragment_map = occ.fragment(
                     [inputs[0]], inputs[1:], removeObject=True, removeTool=True
                 )
-                volumes = [item for item in fragments if item[0] == 3]
                 if len(fragment_map) != len(inputs):
                     raise MeshError("Gmsh returned an incomplete fragment provenance map.")
             else:
-                volumes = inputs
                 fragment_map = [[inputs[0]]]
             memberships = {
                 item.id: {
@@ -687,7 +682,6 @@ def discretize_3d(
 
 
 __all__ = [
-    "FEMPeriodicMesh3D",
     "MeshInfo3D",
     "PeriodicMesh3D",
     "discretize_3d",

@@ -29,8 +29,9 @@ parameter changes. The search guess ``0.22 - 0.079j`` targets a fast-wave
 branch directly inside the air light cone (``|Re(neff)| < 1``).
 It prints the mode’s complex effective index, attenuation, PML energy fraction,
 and space harmonics inside the air light cone, then saves ``results.h5`` and
-opens the viewer. The PML and mesh convergence flags show whether the leakage
-rate has stabilized against absorber strength and spatial refinement.
+opens the viewer. The automatic PML check compares absorber strengths on the
+fixed mesh. Increase ``max_refinements`` to check the effective index across
+physical mesh updates as well.
 
 Run a script from this directory, or pass its path from the repository root.
 Each single-frequency example saves ``outputs/<example>/results.h5``.

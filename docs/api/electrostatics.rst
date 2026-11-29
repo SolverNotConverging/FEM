@@ -1,42 +1,40 @@
-fem.electrostatics user API
-===========================
+fem.electrostatics API reference
+================================
 
-Version 2.2.0. This reference covers the deliberately supported user API.
-Implementation helpers are documented in their source modules.
+.. contents:: On this page
+   :local:
+   :depth: 2
 
-Workflow and units
-------------------
+Version 2.2.0. For guided walkthroughs and complete examples, see the `electrostatics solver guide <../solvers/electrostatics.rst>`_. Shared materials, shapes, constants, and errors are documented in the `common API <common.rst>`_, and adaptive refinement options in the `adaptivity API <adaptivity.rst>`_.
 
-All lengths are in metres, frequencies in hertz, and constitutive values are relative.
-Construction and configuration use keyword arguments. Call ``mesh()`` to build
-the initial mesh, ``solve()`` to obtain and store a typed result, and ``show()``
-to inspect it interactively. ``mesh_data`` and ``result`` are initially None.
-Geometry edits invalidate both; remeshing invalidates the result. Automatic
-meshing reuses the last explicit settings. Calling ``show()`` without a result
-raises ``NoResultError``.
+Overview and conventions
+------------------------
 
-Adaptive defaults are ``max_refinements=2`` and ``adaptive_tolerance=0.05``.
-Zero refinements performs one solve. ``solve_info`` distinguishes algebraic
-residuals from adaptive discretization residuals and records stopping reasons.
-Python mode and case indices are zero-based.
+Static electric potential, fields, charges, and energies in 1D, 2D, and 3D. Permittivity accepts a positive scalar, positive diagonal, or real symmetric positive-definite tensor.
 
-``solve()`` and frequency sweeps neither save nor open windows. Call
-``result.save(path)`` explicitly. ``load_result(path)`` returns inspection-ready
-results without solving. Archives use ``fem-results`` schema ``1.0``;
-old or convention-incompatible files raise ``PersistenceError``. Loaded
-results can plot, show, and save; they do not restart a solver or restore callbacks.
-``plot()`` returns a PyVista plotter in 3D or a Matplotlib Figure in 1D/2D without opening a window.
-``show(block=True)`` waits for the viewer; ``block=False`` returns immediately.
-
-Electrostatic fields are static. ``epsilon`` accepts a positive scalar, a
-positive diagonal, or a real symmetric positive-definite tensor. Potential is
-nodal; ``element_electric_field`` and ``element_displacement_field`` are cell
-fields. ``electric_field`` and ``displacement_field`` are nodal averages.
+- **Units and keywords:** Lengths are in metres, frequencies in hertz, and constitutive values are relative. Solver configuration uses keyword arguments.
+- **Lifecycle:** Call ``mesh()`` to discretize (or let ``solve()`` build the mesh automatically), ``solve()`` to compute results, and ``show()``, ``plot()``, or ``save(path)`` explicitly. Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates ``result``.
+- **Adaptive defaults:** ``max_refinements=2``, ``adaptive_tolerance=0.05``.
+- **Plotting and display:** ``plot()`` returns a PyVista plotter in 3D or a Matplotlib Figure in 1D/2D without opening a window. ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
+- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``1.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
 
 Supported exports
 -----------------
 
-``ElectrostaticResult``, ``ElectrostaticSolver``, ``ElectrostaticsError``, ``NotDiscretizedError``.
+.. list-table:: Exports from fem.electrostatics
+   :header-rows: 1
+   :widths: 28 72
+
+   * - Symbol
+     - Role
+   * - ``ElectrostaticResult``
+     - Static solution exposing potential, E/D fields, energy, and conductor charges.
+   * - ``ElectrostaticSolver``
+     - 1D, 2D, and 3D continuous-Lagrange electrostatic solver.
+   * - ``ElectrostaticsError``
+     - Package-specific base error for ``fem.electrostatics`` (subclass of ``FEMError``).
+   * - ``NotDiscretizedError``
+     - Raised when mesh-dependent properties are accessed before ``mesh()``.
 
 Solver construction and operations
 ----------------------------------
@@ -46,49 +44,49 @@ Solver construction and operations
 
 .. code-block:: python
 
-    ElectrostaticSolver(*, dim: 'int' = 2, x_range: 'float | Sequence[float]' = 1.0, y_range: 'float | Sequence[float] | None' = None, z_range: 'float | Sequence[float] | None' = None, background_material: 'materials.Material' = Material(name='vacuum', epsilon=(1+0j), mu=(1+0j)), outer_potential: 'float | None' = 0.0) -> 'None'
+    ElectrostaticSolver(*, dim=2, x_range=1.0, y_range=None, z_range=None, background_material=materials.vacuum, outer_potential=0.0)
 
 Solve ``-div(epsilon_0 epsilon_r grad(phi)) = rho`` with continuous Lagrange finite elements.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``dim``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Electrostatic mesh dimension (1, 2, or 3).
+     - Spatial dimension (1, 2, or 3).
    * - ``x_range``
      - ``float | Sequence[float]``
-     - Optional
+     - No
      - ``1.0``
      - Physical x extent or increasing bounds, in metres.
    * - ``y_range``
      - ``float | Sequence[float] | None``
-     - Optional
+     - No
      - ``None``
      - Physical y extent or increasing bounds, in metres.
    * - ``z_range``
      - ``float | Sequence[float] | None``
-     - Optional
+     - No
      - ``None``
      - Physical z extent or increasing bounds, in metres.
    * - ``background_material``
      - ``materials.Material``
-     - Optional
-     - ``Material(name='vacuum', epsilon=(1+0j), mu=(1+0j))``
-     - Predefined bulk Material assigned to unfilled space.
+     - No
+     - ``materials.vacuum``
+     - Bulk Material assigned to unfilled space.
    * - ``outer_potential``
      - ``float | None``
-     - Optional
+     - No
      - ``0.0``
-     - Exterior potential in volts; None permits natural boundaries.
+     - Exterior potential in volts; None leaves exterior faces natural (zero normal displacement).
 
 Returns: a configured ``ElectrostaticSolver``.
 
@@ -103,35 +101,35 @@ Assign a predefined material to a continuous shape in metres.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``shape``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk dielectric Material or materials.PEC with a prescribed potential.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``ElectrostaticSolver.add_layer``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -142,35 +140,35 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``x_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical x extent or increasing bounds, in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk dielectric Material or materials.PEC with a prescribed potential.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``ElectrostaticSolver.add_rectangle``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -181,40 +179,40 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``x_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical x extent or increasing bounds, in metres.
    * - ``y_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical y extent or increasing bounds, in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk dielectric Material or materials.PEC with a prescribed potential.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``ElectrostaticSolver.add_circle``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -225,40 +223,40 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``center``
-     - ``tuple[float, ...] / m``
-     - Required
+     - ``tuple[float, ...]``
+     - Yes
      - ``—``
      - Physical centre coordinates in metres.
    * - ``radius``
-     - ``array-like or scalar``
-     - Required
+     - ``float``
+     - Yes
      - ``—``
      - Positive radius in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk dielectric Material or materials.PEC with a prescribed potential.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``ElectrostaticSolver.add_polygon``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -269,35 +267,35 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``points``
-     - ``sequence[tuple[float, ...]] / m``
-     - Required
+     - ``Sequence[tuple[float, float]]``
+     - Yes
      - ``—``
      - Ordered polygon vertex coordinates in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk dielectric Material or materials.PEC with a prescribed potential.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``ElectrostaticSolver.add_box``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -310,45 +308,45 @@ Assign a material to an axis-aligned solid box.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``x_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical x extent or increasing bounds, in metres.
    * - ``y_range``
-     - ``float | tuple[float, float] / m``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical y extent or increasing bounds, in metres.
    * - ``z_range``
-     - ``array-like or scalar``
-     - Required
+     - ``float | tuple[float, float]``
+     - Yes
      - ``—``
      - Physical z extent or increasing bounds, in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk dielectric Material or materials.PEC with a prescribed potential.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``ElectrostaticSolver.add_sphere``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -361,40 +359,40 @@ Assign a material to a solid sphere.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``center``
-     - ``tuple[float, ...] / m``
-     - Required
+     - ``tuple[float, ...]``
+     - Yes
      - ``—``
      - Physical centre coordinates in metres.
    * - ``radius``
-     - ``array-like or scalar``
-     - Required
+     - ``float``
+     - Yes
      - ``—``
      - Positive radius in metres.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk dielectric Material or materials.PEC with a prescribed potential.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
    * - ``clip``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Intersect the shape with the solver domain; otherwise out-of-bounds objects raise GeometryError.
+     - Intersect out-of-bounds shapes with the solver domain when true; otherwise raise GeometryError.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``ElectrostaticSolver.set_material``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -407,25 +405,25 @@ Reassign a predefined material and invalidate mesh/result.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``geometry``
-     - ``array-like or scalar``
-     - Required
+     - ``Handle | Shape | str``
+     - Yes
      - ``—``
-     - A handle returned by add_geometry or a geometry convenience method.
+     - Handle returned by add_geometry or a geometry helper.
    * - ``material``
-     - ``array-like or scalar``
-     - Required
+     - ``MaterialAssignment``
+     - Yes
      - ``—``
-     - A predefined bulk, ideal-boundary, or supported SIBC material.
+     - Bulk dielectric Material or materials.PEC with a prescribed potential.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``ElectrostaticSolver.set_shape``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -438,25 +436,25 @@ Replace a shape in metres and invalidate mesh/result.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``geometry``
-     - ``array-like or scalar``
-     - Required
+     - ``Handle | Shape | str``
+     - Yes
      - ``—``
-     - A handle returned by add_geometry or a geometry convenience method.
+     - Handle returned by add_geometry or a geometry helper.
    * - ``shape``
-     - ``array-like or scalar``
-     - Required
+     - ``Shape``
+     - Yes
      - ``—``
-     - A predefined fem.common.shapes object in metres.
+     - Continuous fem.shapes object in metres.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured geometry handle.
 
 ``ElectrostaticSolver.set_potential``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -469,30 +467,30 @@ Prescribe volts on a conductor handle, shape, or named domain boundary.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``geometry``
-     - ``array-like or scalar``
-     - Required
+     - ``Handle | Shape | str``
+     - Yes
      - ``—``
-     - A handle returned by add_geometry or a geometry convenience method.
+     - A PEC handle, a shape, or a named outer face.
    * - ``potential``
-     - ``array-like or scalar``
-     - Required
+     - ``float``
+     - Yes
      - ``—``
      - Prescribed electric potential in volts.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for charge queries. A PEC handle uses its existing name.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the prescribed-potential assignment.
 
 ``ElectrostaticSolver.add_charge_density``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -505,30 +503,30 @@ Assign volume charge density in C/m^3 to a dielectric handle or shape.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``geometry``
-     - ``array-like or scalar``
-     - Required
+     - ``Handle | Shape | str``
+     - Yes
      - ``—``
-     - A handle returned by add_geometry or a geometry convenience method.
+     - A dielectric handle or a shape.
    * - ``density``
-     - ``array-like or scalar``
-     - Required
+     - ``float``
+     - Yes
      - ``—``
      - Volume charge density in coulombs per cubic metre.
    * - ``name``
-     - ``array-like or scalar``
-     - Optional
+     - ``str | None``
+     - No
      - ``None``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the volume charge assignment.
 
 ``ElectrostaticSolver.remove``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -541,84 +539,84 @@ Remove an object and invalidate its mesh/result.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``geometry``
-     - ``array-like or scalar``
-     - Required
+     - ``Handle | Shape | str``
+     - Yes
      - ``—``
-     - A handle returned by add_geometry or a geometry convenience method.
+     - Handle returned by add_geometry or a geometry helper.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: None.
 
 ``ElectrostaticSolver.mesh``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    ElectrostaticSolver.mesh(*, max_element_size: 'float | None' = None, element_order: 'int' = 2, quadrature_order: 'int' = 5, material_aware: 'bool' = True, interface_refinement: 'float | None' = 0.7, boundary_refinement: 'float | None' = 0.5, interface_refinement_width: 'float | None' = None, boundary_refinement_width: 'float | None' = None, geometry_tolerance: 'float | None' = None) -> 'FEMMesh'
+    ElectrostaticSolver.mesh(*, max_element_size=None, element_order=2, quadrature_order=5, material_aware=True, interface_refinement=0.7, boundary_refinement=0.5, interface_refinement_width=None, boundary_refinement_width=None, geometry_tolerance=None)
 
 Discretize after geometry; high-Dk regions and boundaries refine locally.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``max_element_size``
      - ``float | None``
-     - Optional
+     - No
      - ``None``
      - Maximum initial element edge length in metres.
    * - ``element_order``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Finite-element polynomial order supported by this backend.
+     - Finite-element polynomial order (1 or 2).
    * - ``quadrature_order``
      - ``int``
-     - Optional
+     - No
      - ``5``
-     - Polynomial integration degree for finite-element assembly. Defaults to five.
+     - Polynomial integration degree for finite-element assembly.
    * - ``material_aware``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Use material-dependent initial mesh sizing.
+     - Scale initial mesh sizing by local material contrast/wavelength.
    * - ``interface_refinement``
      - ``float | None``
-     - Optional
+     - No
      - ``0.7``
      - Material-interface mesh-size multiplier in (0, 1]; None disables interface refinement.
    * - ``boundary_refinement``
      - ``float | None``
-     - Optional
+     - No
      - ``0.5``
      - Boundary mesh-size multiplier in (0, 1]; None disables boundary refinement.
    * - ``interface_refinement_width``
      - ``float | None``
-     - Optional
+     - No
      - ``None``
-     - Width in metres over which interface refinement transitions to the bulk size; None selects the mesher default.
+     - Transition width in metres for interface refinement; None uses the mesher default.
    * - ``boundary_refinement_width``
      - ``float | None``
-     - Optional
+     - No
      - ``None``
-     - Width in metres over which boundary mesh refinement transitions to the bulk size; None selects the mesher default.
+     - Transition width in metres for boundary refinement; None uses the mesher default.
    * - ``geometry_tolerance``
      - ``float | None``
-     - Optional
+     - No
      - ``None``
-     - Target chord sagitta on curved CAD boundaries, in metres. None uses curvature-based sizing.
+     - Target chord sagitta on curved CAD boundaries in metres; None uses curvature sizing.
 
 Returns: the initial mesh stored in ``mesh_data``.
 
@@ -633,38 +631,38 @@ Set candidate simplex quality, per-pass growth and residual progress limits.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``minimum_quality``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Optional lower bound on candidate simplex mean-ratio quality.
    * - ``max_growth``
-     - ``array-like or scalar``
-     - Optional
+     - ``float | None``
+     - No
      - ``None``
      - Optional maximum candidate-to-previous element-count ratio.
    * - ``stagnation_window``
-     - ``int``
-     - Optional
+     - ``int | None``
+     - No
      - ``3``
-     - Consecutive insufficient reductions before stopping. None disables the check.
+     - Consecutive insufficient residual reductions before stopping; None disables.
    * - ``minimum_reduction``
      - ``float``
-     - Optional
+     - No
      - ``0.01``
-     - Minimum fractional residual reduction per refinement for the stagnation check.
+     - Minimum fractional residual reduction per pass for the stagnation check.
    * - ``anisotropic``
      - ``bool``
-     - Optional
+     - No
      - ``False``
-     - Use a directional MMG metric based on local residual-density gradients in nonperiodic 2D and 3D.
+     - Use a directional MMG metric from local residual gradients in nonperiodic 2D and 3D.
 
 Returns: None.
 
@@ -679,38 +677,38 @@ Stop physical refinement when each component of an observable stabilizes across 
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``observable``
-     - ``array-like or scalar``
-     - Optional
+     - ``Callable | None``
+     - No
      - ``None``
-     - Function returning one scalar or a fixed-shape array from a solved result. None disables this stopping test.
+     - Callable returning a scalar or fixed-shape array from a result; None disables goal stopping.
    * - ``relative_tolerance``
-     - ``float``
-     - Optional
+     - ``float | array-like``
+     - No
      - ``0.01``
-     - Relative change allowed for each observable component across physical meshes.
+     - Allowed relative change per observable component across physical meshes.
    * - ``absolute_tolerance``
-     - ``float``
-     - Optional
+     - ``float | array-like``
+     - No
      - ``0.0``
-     - Additive change allowed in the units of each observable component, as a scalar or broadcastable array.
+     - Allowed additive change per observable component (scalar or broadcastable array).
    * - ``minimum_passes``
      - ``int``
-     - Optional
+     - No
      - ``2``
      - Minimum physical mesh solves including the initial solve.
    * - ``consecutive_checks``
      - ``int``
-     - Optional
+     - No
      - ``1``
-     - Number of consecutive passing physical mesh comparisons.
+     - Required consecutive passing physical mesh comparisons.
 
 Returns: None.
 
@@ -719,112 +717,107 @@ Returns: None.
 
 .. code-block:: python
 
-    ElectrostaticSolver.solve(*, linear_solver_tolerance: 'float' = 1e-10, max_refinements: 'int' = 2, adaptive_tolerance: 'float' = 0.05, marking_fraction: 'float' = 0.5, max_elements: 'int' = 200000, backend: 'str' = 'auto') -> 'ElectrostaticResult'
+    ElectrostaticSolver.solve(*, linear_solver_tolerance=1e-10, max_refinements=2, adaptive_tolerance=0.05, marking_fraction=0.5, max_elements=200000, backend='auto')
 
 Solve with bounded, solution-driven local refinement by default.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``linear_solver_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``1e-10``
      - Algebraic linear-system residual tolerance.
    * - ``max_refinements``
      - ``int``
-     - Optional
+     - No
      - ``2``
-     - Maximum mesh refinements after the initial solve; zero means one solve.
+     - Maximum mesh refinements after the initial solve; zero performs one fixed-mesh solve.
    * - ``adaptive_tolerance``
      - ``float``
-     - Optional
+     - No
      - ``0.05``
      - Relative discretization-residual stopping threshold.
    * - ``marking_fraction``
      - ``float``
-     - Optional
+     - No
      - ``0.5``
      - Fraction of squared error indicators marked for refinement.
    * - ``max_elements``
      - ``int``
-     - Optional
+     - No
      - ``200000``
-     - Adaptive mesh element budget.
+     - Maximum element budget for adaptive refinement.
    * - ``backend``
      - ``str``
-     - Optional
+     - No
      - ``'auto'``
-     - Execution backend: auto (default) selects hybrid GPU Arnoldi/CPU Ritz when available, otherwise warns and selects SciPy CPU; hybrid, gpu (resident CUDA Ritz), and cpu explicitly select a backend.
+     - SciPy CPU ('cpu') or NVIDIA cuDSS ('gpu' or 'hybrid'). 'auto' probes cuDSS.
 
-Returns: the physics-specific result stored in ``result``.
+Returns: the typed result stored in ``result``.
 
 ``ElectrostaticSolver.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    ElectrostaticSolver.show(*, block: 'bool' = True)
+    ElectrostaticSolver.show(*, block=True)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
 Returns: the interactive viewer window.
 
 Returned results
 ----------------
 
-Result objects are returned by solving or loading. Their constructors are
-implementation details. Inspect ``mesh_data``, ``metadata``, ``solve_info``, and
-``frequency`` where applicable. Modal sets support iteration, indexing, ``neff``
-and ``beta``; each mode provides sampled fields and residual diagnostics.
-
 ``ElectrostaticResult.plot``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    ElectrostaticResult.plot(*, component: 'str | None' = None, quantity: 'str' = 'real')
+    ElectrostaticResult.plot(*, component=None, quantity='real')
 
 Return a Matplotlib figure in 1D or 2D, or a PyVista plotter in 3D.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``component``
      - ``str | None``
-     - Optional
+     - No
      - ``None``
-     - Field component to display, such as Ey; electrostatics also accepts potential or mesh.
+     - Field component to plot (e.g. 'Ey', 'E vector', 'H vector', 'potential').
    * - ``quantity``
      - ``str``
-     - Optional
+     - No
      - ``'real'``
-     - Displayed field quantity: real, imag, magnitude/abs, or phase; static fields support real or magnitude.
+     - Displayed field quantity: 'real', 'imag', 'magnitude'/'abs', or 'phase' (static fields: 'real' or 'magnitude').
 
 Returns: a PyVista plotter in 3D or a Matplotlib Figure in 1D/2D.
 
@@ -833,22 +826,22 @@ Returns: a PyVista plotter in 3D or a Matplotlib Figure in 1D/2D.
 
 .. code-block:: python
 
-    ElectrostaticResult.show(*, block: 'bool' = True)
+    ElectrostaticResult.show(*, block=True)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``block``
      - ``bool``
-     - Optional
+     - No
      - ``True``
-     - Wait for the interactive viewer to close when true.
+     - Wait for the interactive viewer window to close when true.
 
 Returns: the interactive viewer window.
 
@@ -861,110 +854,102 @@ Returns: the interactive viewer window.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``path``
      - ``str | PathLike``
-     - Required
+     - Yes
      - ``—``
-     - Destination/source HDF5 path. Saving is atomic; loading does not run a solver.
+     - HDF5 archive path. Saving is atomic; loading does not run a solver.
 
-Returns: the written Path.
+Returns: the written HDF5 ``Path``.
 
 ``ElectrostaticResult.conductor_charge``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. code-block:: python
 
-    ElectrostaticResult.conductor_charge(name: 'str') -> 'float'
+    ElectrostaticResult.conductor_charge(name)
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``name``
      - ``str``
-     - Required
+     - Yes
      - ``—``
-     - Optional name used for later identification and diagnostics.
+     - Optional label for identification, charges, and diagnostics.
 
-Returns: conductor charge in coulombs (per metre for a 2D cross-section).
+Returns: induced conductor charge (C/m² in 1D, C/m in 2D, C in 3D).
 
-Result data and diagnostics
----------------------------
+Result attributes and diagnostics
+---------------------------------
 
-``mesh_data.coordinates`` stores physical nodes in metres; ``elements`` stores
-zero-based connectivity. ``axes`` identifies physical coordinate order.
-``mesh_data.metadata['context']`` records material and boundary configuration.
-The result is an inspection snapshot; editing it cannot restart a solver.
+.. list-table:: Key result properties
+   :header-rows: 1
+   :widths: 28 22 50
 
-``potential`` is nodal potential in V. ``electric_field`` and
-``displacement_field`` are recovered nodal arrays (V/m and C/m²);
-``element_electric_field`` and ``element_displacement_field`` retain cell fields.
-``conductor_charges`` maps configured conductor names to charge, and
-``energy`` records electrostatic energy (per unit transverse area in 1D,
-per unit length in 2D and total joules in 3D). ``residual_norm`` is the algebraic residual;
-``adaptive_history`` records mesh sizes, error indicators, and stopping status.
+   * - Attribute
+     - Type / units
+     - Meaning
+   * - ``potential``
+     - 1D float array (V)
+     - Nodal electric potential; ``potential_coefficients`` holds the full FE vector.
+   * - ``electric_field`` / ``displacement_field``
+     - float array (V/m, C/m²)
+     - Recovered nodal E and D field arrays.
+   * - ``element_electric_field`` / ``element_displacement_field``
+     - float array (V/m, C/m²)
+     - Cell-centre E and D field arrays.
+   * - ``conductor_charges``
+     - Mapping[str, float]
+     - Mapping from named electrodes to induced charge (C/m² in 1D, C/m in 2D, C in 3D).
+   * - ``energy``
+     - float
+     - Stored electrostatic energy (J/m² in 1D, J/m in 2D, J in 3D).
+   * - ``mesh_data`` / ``solve_info``
+     - MeshSnapshot / Mapping
+     - Read-only mesh view, algebraic residual (``residual_norm``), and adaptive history.
 
-Geometry and material values
-----------------------------
-
-Define reusable materials and shapes with ``fem.common`` before assigning them.
-Use ``Material(name=..., epsilon=..., mu=...)`` for bulk media,
-``materials.PEC`` or ``materials.PMC`` for ideal boundaries, and the
-documented ``materials.copper``-style presets where SIBC is supported.
-Continuous primitives and Boolean/transformed shapes live in
-``fem.common.shapes``. Solver packages also re-export Material, materials, and shapes.
+Persistence, errors, and backends
+---------------------------------
 
 ``fem.load``
 ~~~~~~~~~~~~
 
 .. code-block:: python
 
-    fem.load(path: 'str | os.PathLike[str]')
+    fem.load(path)
 
 Load any FEM result archive; the archive records which solver wrote it.
 
 .. list-table:: Arguments
    :header-rows: 1
-   :widths: 16 20 12 16 36
+   :widths: 18 20 12 16 34
 
    * - Argument
-     - Type / units
-     - Required / optional
+     - Type
+     - Required
      - Default
      - Meaning
    * - ``path``
      - ``str | os.PathLike[str]``
-     - Required
+     - Yes
      - ``—``
-     - Destination/source HDF5 path. Saving is atomic; loading does not run a solver.
+     - HDF5 archive path. Saving is atomic; loading does not run a solver.
 
-Returns: a typed result; multi-case archives provide lazy case access.
+Returns: a typed result. Waveguide and periodic sweep cases load on demand.
 
-Errors
-------
-
-Invalid inputs raise ``ConfigurationError`` or ``GeometryError`` where available.
-Mesh and numerical failures raise the corresponding ``MeshError`` or
-``SolverError``. ``NoResultError`` requires a successful solve first.
-``PersistenceError`` identifies an incompatible or unreadable archive.
-Viewer errors include the executable path or installation setting needed to
-correct a launch failure. Saving and loading do not require an active GUI.
-
-Backend selection
------------------
-
-``backend="auto"`` tries hybrid GPU Arnoldi/CPU Ritz, then warns before SciPy CPU fallback.
-``hybrid`` explicitly selects that path; ``gpu`` explicitly requires resident CUDA Ritz.
-Both accelerated choices use cuDSS for direct scattering solves.
+- **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
+- **Backends:** ``backend='auto'`` probes CUDA/cuDSS (preferring hybrid GPU Arnoldi / CPU Ritz for modal solvers and cuDSS for direct solves) and falls back to SciPy CPU with a warning if unavailable. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

@@ -16,7 +16,7 @@ These 26 November timings were measured on the shared RTX 4070 Laptop. The Octob
 
 All five configurations returned paired measurements. Each reported median aggregates three samples per backend. The small configurations in this table cover a limited DOF range; the raw samples show timing dispersion.
 
-[Paired data](data/cuda_vs_scipy/results.json) · [Summary](data/cuda_vs_scipy/summary.csv) · [Environment](data/cuda_vs_scipy/environment.json) · [October timings](cuda_vs_scipy_archive.md)
+[Paired data](data/cuda_vs_scipy/results.json) · [Summary](data/cuda_vs_scipy/summary.csv) · [Environment](data/cuda_vs_scipy/environment.json)
 
 ## Reproduce
 

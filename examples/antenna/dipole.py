@@ -10,7 +10,7 @@ OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
 
 frequencies = fem.C_0 * np.linspace(0.9, 1.1, 5)
 solver = fem.AntennaSolver3D(
-    frequency=fem.C_0, x_range=(-0.75, 0.75), y_range=(-0.75, 0.75), z_range=(-0.75, 0.75),
+    frequency=frequencies[-1], x_range=(-0.75, 0.75), y_range=(-0.75, 0.75), z_range=(-0.75, 0.75),
 )
 radius = 0.003
 for arm in ((-0.235, -0.002), (0.002, 0.235)):
@@ -25,9 +25,9 @@ solver.add_discrete_port(
 
 solver.add_pml(thickness="auto")
 solver.add_nf2ff(distance="auto")
-# The feed already enforces a local size across the 4 mm gap.
-solver.mesh("Normal")
-sweep = solver.sweep(frequencies=frequencies, max_refinements=8, backend="auto")
+# The feed enforces a local size across the 4 mm gap on the coarse background mesh.
+solver.mesh("Extremely coarse", element_order=1)
+sweep = solver.sweep(frequencies=frequencies, max_refinements=0, backend="auto")
 sweep.save(OUTPUT_FOLDER / "sweep.h5")
 for case in sweep:
     print(f"{case.frequency / 1e6:.1f} MHz   S11={case.s_parameters[0, 0]:.4f}"

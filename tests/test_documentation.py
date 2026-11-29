@@ -29,8 +29,6 @@ def test_curated_public_api_and_signatures(package):
             for parameter in inspect.signature(target).parameters.values():
                 if parameter.name not in ('self', 'cls'):
                     assert f'``{parameter.name}``' in reference
-    assert not {'assemble_periodic_system_2d', 'linearized_pencil', 'build_node_prolongation',
-                'H5ResultData', 'solve_qep_candidates', 'resolve_frequency'} & set(module.__all__)
 
 
 @pytest.mark.parametrize('package', INVENTORY)

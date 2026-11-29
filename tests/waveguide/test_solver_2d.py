@@ -8,7 +8,6 @@ import pytest
 
 from fem.common.constants import C_0
 from fem.waveguide.exceptions import NotDiscretizedError
-from fem.common.errors import ConfigurationError
 from fem.waveguide.geometry import Rectangle
 from fem.common.diagonal import DiagonalMaterial
 from fem.waveguide.results import ModeSet

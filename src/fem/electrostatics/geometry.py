@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from math import isfinite
-from typing import Protocol, TypeAlias
+from typing import TypeAlias
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -27,13 +27,6 @@ def _span(value: Sequence[float], name: str) -> tuple[float, float]:
     if not np.isfinite((lower, upper)).all() or upper <= lower:
         raise GeometryError(f"{name} must be finite and satisfy maximum > minimum.")
     return lower, upper
-
-
-class Shape2D(Protocol):
-    @property
-    def bounds(self) -> tuple[float, float, float, float]: ...
-
-    def contains(self, x: ArrayLike, y: ArrayLike) -> NDArray[np.bool_]: ...
 
 
 @dataclass(frozen=True, slots=True)

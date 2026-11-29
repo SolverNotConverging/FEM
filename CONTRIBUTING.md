@@ -6,7 +6,7 @@ development dependencies and FEM in editable mode. See [getting started](docs/ge
 ## Layout and ownership
 
 Code lives in one package, `src/fem/`, with one subpackage per solver family
-(`electrostatics`, `waveguide`, `periodic`, `scattering`). `fem.common` owns materials, shapes, input
+(`electrostatics`, `waveguide`, `periodic`, `scattering`, `antenna`). `fem.common` owns materials, shapes, input
 validation, geometry handles, result contracts, and archive envelopes.
 `fem.adaptivity` owns the solve/estimate/refine policy. Numerical assembly,
 physics-specific diagnostics, and field recovery stay in each solver.
@@ -31,9 +31,10 @@ Use the interpreter from `.venv`. On Windows it is `.venv/Scripts/python.exe`.
 See [test selection](tests/README.rst) for faster checks and runtime prerequisites.
 Run analytical benchmarks when changing assembly or convergence behavior.
 
-Version and dependencies are maintained in `pyproject.toml`. Regenerate metadata
-with `scripts/sync_metadata.py`; update `uv.lock` with `uv lock` when dependencies
-change. Regenerate API references after changing public signatures. The generator
+Version is maintained in `src/fem/_version.py` and dependencies in
+`pyproject.toml`; update `uv.lock` with `uv lock` when dependencies
+change. Regenerate API references with `python scripts/generate_api_reference.py`
+after changing public signatures. The generator
 requires an explicit description for every documented parameter.
 
 ## Vocabulary

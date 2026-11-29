@@ -1,6 +1,6 @@
 # FEM benchmark results
 
-Measured on 26 November 2026 using FEM [6ada998](https://github.com/SolverNotConverging/FEM/commit/6ada998737b0b08db4daf48a7c1de73a10671f92). Each report includes the model, numerical reference or comparison method, results, a plot and reproduction commands. The October reference measurements are listed separately below.
+Measured on 26 November 2026 using FEM [6ada998](https://github.com/SolverNotConverging/Electromagnetics-FEM/commit/6ada998737b0b08db4daf48a7c1de73a10671f92). Each report includes the model, numerical reference or comparison method, results, a plot and reproduction commands.
 
 ![Change in analytical observable error across seven problems after two refinement levels](plots/overview.png)
 
@@ -40,23 +40,13 @@ The figure compares each method with its own problem’s initial mesh. A value o
 | [Four periodic 3D cells](four_cells.md) | Coarse-mesh CPU, hybrid CUDA and resident CUDA eigenvalue timings for all four historical geometries |
 | [Viewer framing and redraw time](viewer_camera.md) | Pixel drift during field switches, overlay toggles and explicit reset in Matplotlib and VTK |
 
-## Published reference measurements
-
-| Report | Provenance |
-| --- | --- |
-| [Four checked analytical references, side by side](reference_comparison.md) | 5 October snapshots and fresh November runs at matched nominal settings |
-| [Element-order accuracy](element_order_archive.md) · [Automatic scattering and transmission examples](automatic_examples_archive.md) | Numerical results previously published in the repository benchmark guide |
-| [Laptop CUDA versus SciPy](cuda_vs_scipy_archive.md) | 16 October 2026, published RTX 4070 Laptop timings |
-| [Four resident periodic cells](titan_resident.md) | 16 October 2026, 19 configurations on TITAN RTX hardware |
-| [Historical antenna pencil](historical_antenna.md) · [Historical stencil pencil](historical_stencil.md) | 13 October 2026, original full-pencil eigensolver artifacts |
-
 ## Measurement conditions
 
 The November runs used Windows 11, an Intel Core i9-13900H with 63.6 GiB usable memory, and an RTX 4070 Laptop GPU with 8 GB VRAM. The AMR comparisons used CPU solves. An independent antenna simulation used the GPU during part of the session. The timing suites report warm medians over three paired repeats. AMR times and peak process memory are single measurements. Absolute times are sensitive to concurrent load. [Environment and dependency versions](data/environment.json)
 
 The seven AMR studies contain 51 independent mesh-and-solve observations. All start from the same initial geometry within a case. A uniform level rebuilds at h/1.5 or h/2.25. A local level permits one or two estimator-driven passes from the original h. The Gmsh-only control uses the same marking, constraints and solver code while directly selecting the Gmsh candidate. Directional MMG enables the tensor metric. Each row records the actual backend history and any fallback reason. Field DOFs include constrained unknowns unless a report explicitly lists reduced DOFs.
 
-Run the commands in each report from the repository root. For comparable CPU settings, set `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS` and `MKL_NUM_THREADS` to `1` before launching Python. The CPU studies use the standard project environment. The GPU and paired FEM/FDFD runners also require the documented CUDA dependencies and, for the paired measurements, the sibling checkout. [Runner guide](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/README.md)
+Run the commands in each report from the repository root. For comparable CPU settings, set `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS` and `MKL_NUM_THREADS` to `1` before launching Python. The CPU studies use the standard project environment. The GPU and paired FEM/FDFD runners also require the documented CUDA dependencies and, for the paired measurements, the sibling checkout. [Runner guide](https://github.com/SolverNotConverging/Electromagnetics-FEM/blob/main/benchmarks/README.md)
 
 ```{toctree}
 :hidden:

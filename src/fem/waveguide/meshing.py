@@ -497,14 +497,12 @@ def discretize_2d(
             ]
             inputs = [*base_cells, *curved]
             if len(inputs) > 1:
-                fragments, fragment_map = occ.fragment(
+                _, fragment_map = occ.fragment(
                     [inputs[0]], inputs[1:], removeObject=True, removeTool=True
                 )
-                surfaces = [item for item in fragments if item[0] == 2]
                 if len(fragment_map) != len(inputs):
                     raise MeshError("Gmsh returned an incomplete OCC fragment provenance map.")
             else:
-                surfaces = inputs
                 fragment_map = [[inputs[0]]]
             domain_surfaces = {
                 int(entity)

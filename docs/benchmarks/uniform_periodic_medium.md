@@ -15,7 +15,7 @@ A PEC-bounded TM cell is 4 mm wide with a 5 mm period and a 1 mm mesh target. Th
 
 ![Uniform periodic TEM medium](data/uniform_periodic_medium/comparison.png)
 
-[Current data](data/uniform_periodic_medium/comparison.csv) · [October reference](../../benchmarks/reference_results/uniform_periodic_medium/comparison.csv)
+[Current data](data/uniform_periodic_medium/comparison.csv)
 
 ## Reproduce
 

@@ -4,13 +4,14 @@ Antenna examples
 Run a script from the repository root. Each sweeps five frequencies and opens
 the shared result viewer. Select a frequency to inspect the fields and radiation
 pattern on the final shared mesh.
-The microstrip patch example allows two refinements after the initial solve.
-The other examples set the refinement budget to eight. Each sweep saves its
-fields and network data to ``outputs/<example>/sweep.h5``.
-The patch starts with ``Fine`` for the inset feed. The other examples start
-with ``Normal``. At the adaptation frequencies the patch monitors the change in
-reflection magnitude with an absolute tolerance of 0.01. The other examples
-use a normalized field-residual tolerance of 0.02.
+Each sweep saves its fields and network data to ``outputs/<example>/sweep.h5``.
+The dipole uses a fixed first-order mesh with the ``Extremely coarse`` preset.
+The feed still sets a local size across the 4 mm gap. The microstrip patch starts
+with the same preset, allows one mesh update, and monitors reflection magnitude
+at the highest frequency with an absolute tolerance of 0.01. The through guide
+starts with ``Normal`` and allows eight updates. The horn starts with
+``Extra coarse`` first-order elements and allows two updates. Both use a
+normalized field-residual tolerance of 0.02.
 The solver also checks convergence of the absorbing layer within the same budget.
 Lower frequencies reuse the resulting mesh. All four examples surround the
 physical box with a five-layer PML.

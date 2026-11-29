@@ -14,7 +14,7 @@ The November run completed all **164 analytical measurements** with zero toleran
 
 Each row below uses the benchmark’s original error metric and tolerance. Relative error is the Euclidean error norm divided by the reference norm. The gate also tests whether the finest CPU level improves on the coarsest for eligible cases. The plots show analytical error divided by the applicable tolerance; the vertical line is the acceptance threshold.
 
-[All 164 rows](data/cross_solver/measurements.csv) · [247 checks](data/cross_solver/checks.json) · [Raw complex samples and references, gzip](data/cross_solver/results.json.gz) · [Numerical definitions](../../benchmarks/analytical/cross_solver_validation.py)
+[All 164 rows](data/cross_solver/measurements.csv) · [247 checks](data/cross_solver/checks.json) · [Numerical definitions](../../benchmarks/analytical/cross_solver_validation.py)
 
 ## Failed convergence checks
 

@@ -7,21 +7,6 @@ The iris, SIW, perforated waveguide and PEC-patched dielectric rod reproduce the
 physical definitions and four mesh targets from the 2026-10-13 benchmark.
 Actual reduced FEM DOFs are recorded rather than inferred from mesh targets.
 
-Recorded results
-----------------
-
-``results/2026-10-16/REPORT.rst`` contains the validated TITAN RTX comparison:
-19 mesh configurations, 171 timed solves, and 57 excluded warmups. The
-perforated waveguide extends to 108,261 reduced FEM DOFs. This directory
-includes plots, CSV summaries, raw per-case eigenvalues/residuals, the audit,
-and original execution logs. ``sweeps/`` retains each of the three runs'
-metadata and completion records. Absolute paths in metadata describe the
-original machine; the copied result files are self-contained.
-
-The preliminary pilot is excluded because its hybrid readiness-check timing
-differed from the final method. CUDA caches and local environments are not
-part of the recorded results.
-
 Method
 ------
 

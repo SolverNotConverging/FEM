@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from .results import PeriodicMode, PeriodicModeSet
+from .results import PeriodicMode
 
 
 def visualize(

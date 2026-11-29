@@ -1,202 +1,392 @@
-Waveguide-fed antennas
-======================
+Antenna and Multiport 3D Solver
+===============================
 
-``fem.AntennaSolver3D`` solves the driven curl-curl Maxwell system with
-tetrahedral edge elements. Enclose the complete antenna and its feeds in
-a vacuum box. A Cartesian perfectly matched layer (PML) surrounds all six
-faces. Bulk regions accept passive isotropic epsilon and mu. PEC and
-surface-impedance bodies use boundary conditions on the conductor surface.
+.. contents:: On this page
+   :local:
+   :depth: 2
 
-The x, y and z ranges include the PML. Its inner faces bound the physical
-domain and its outer wall is PEC. The polynomial
-coordinate stretch acts along each exterior axis, including both axes at
-an edge and all three at a corner. The ports and the closed NF2FF surface
-stay inside the physical box. Saved electric fields, magnetic fields and surface currents
-cover the physical domain.
+Overview
+--------
 
-By default, each side has five mesh layers spanning one third of the
-free-space wavelength at the constructor frequency. Use ``add_pml(thickness="auto")``
-for this setting. Supply a thickness in metres, polynomial ``order`` (default 3),
-peak ``sigma_max`` (default 5), and ``direction`` to customize a profile.
-The first explicit call selects the PML sides, with PEC on the others.
-Subsequent calls can assign separate profiles to disjoint sides.
-Set ``pml_layers`` at construction to change the mesh resolution of the absorber.
-A sweep keeps the mesh and stretch profile fixed. Actual reflections depend on incidence angle and mesh
-resolution. For wide sweeps, check thickness at the lowest frequency and
-layer resolution at the highest. Increase both thickness and layer count
-and compare S-parameters and far fields to check convergence.
+``fem.AntennaSolver3D`` solves the driven 3D time-harmonic curl-curl Maxwell
+system for radiating antennas and multiport RF structures fed by numerical
+waveguide ports, discrete lumped-gap ports, or both. It computes full multiport
+S-parameters, active S-parameters under coherent multi-port excitation, terminal
+voltages and currents, volume :math:`\mathbf{E}` and :math:`\mathbf{H}` fields,
+conductor surface currents, and 3D far-field directivity, gain, and realized
+gain.
 
-For finer physical elements near a feed or aperture, call
-``add_mesh_refinement(shape=region, max_element_size=h)`` before ``mesh()``.
-A box or sphere specifies the refined region in metres. The wave port
-eigensolver uses the refined face triangles wherever the region intersects
-its reference plane.
+All lengths are in metres, frequencies in hertz, impedances in ohms, drive
+amplitudes in :math:`\sqrt{\text{W}}`, phases in degrees, and constitutive
+parameters are relative. Phasors use :math:`\exp(+i\omega t)`.
 
-Numerical waveguide ports
--------------------------
+First example
+-------------
 
-Define each port on a flat, mesh-conforming conductor end face of a uniform
-guide. The normal axis can be x, y or z. The other two coordinates in
-increasing Cartesian order define the aperture in metres. Select it with
-a 2D shape such as a polygon, rectangle, circle or annulus. Its edges,
-internal conductor holes and dielectric interfaces come from the 3D CAD.
+This two-port example excites the fundamental :math:`\text{TE}_{10}` mode of a
+straight dielectric-filled (:math:`\varepsilon_r = 2.25`) rectangular PEC
+waveguide across five frequencies from 7 to 9 GHz and prints :math:`S_{11}` and
+:math:`S_{21}`:
 
-The full-vector 2D waveguide eigensolver uses the face triangles and the
-adjacent material tags. The port edges inherit the PEC or surface-impedance condition of the
-adjoining guide walls. Tangential electric and magnetic eigenfields define the multimode
-Dirichlet-to-Neumann condition. Increase the retained basis to check
-convergence near discontinuities. For a configured through-guide::
+.. code-block:: python
 
-    aperture = fem.shapes.Rectangle(bounds=((-0.010, 0.010), (-0.004, 0.004)))
-    solver.add_waveguide_port(name="input", axis="z", position=-0.015,
-                              cross_section=aperture, num_modes=3, mode=1)
-    modes = solver.solve_port_modes(port="input")
-    print(modes.neff)
-    modes.show()
+    import numpy as np
+    import fem
 
-Port ranks start at 1. Passing only ``mode=2`` retains two modes and drives
-the second. Supply ``num_modes`` to retain additional modes in the termination.
-Propagating modes are ordered by decreasing real
-effective index, followed by evanescent modes in order of increasing
-attenuation. The selected mode must propagate throughout a sweep. Ranks
-are recomputed at each frequency. At crossings and degeneracies, inspect
-the fields to identify the polarization. ModeSet sequence indexing in
-Python starts at zero.
+    frequencies = np.linspace(7e9, 9e9, 5)
+    solver = fem.AntennaSolver3D(
+        frequency=8e9,
+        x_range=(-0.036, 0.036), y_range=(-0.030, 0.030), z_range=(-0.040, 0.040),
+    )
+    u, v, ends = (-0.010, 0.010), (-0.004, 0.004), (-0.015, 0.015)
+    bore = fem.shapes.Box(bounds=(u, v, ends))
+    housing = fem.shapes.Box(bounds=((-0.012, 0.012), (-0.006, 0.006), (-0.017, 0.017)))
+    solver.add_geometry(
+        shape=fem.shapes.Difference(shape=housing, tool=bore),
+        material=fem.materials.PEC,
+    )
+    solver.add_geometry(
+        shape=bore,
+        material=fem.Material(name="Dielectric", epsilon=2.25),
+    )
+    for name, z, drive in (("input", ends[0], 1.0), ("output", ends[1], 0.0)):
+        solver.add_waveguide_port(
+            name=name, axis="z", position=z,
+            cross_section=fem.shapes.Rectangle(bounds=(u, v)),
+            num_modes=3, mode=1, amplitude=drive,
+        )
 
-Choose a port and **View port modes** in the result viewer, or call
-``case.show_port_modes(port="input")`` for the same 2D waveguide viewer.
-
-Discrete gap feeds
-------------------
-
-Specify a box or cylinder of vacuum or bulk material. Both end faces
-normal to the port axis must contact conductors across their entire area.
-For a 50-ohm round-wire feed with a 3 mm radius and a 4 mm gap::
-
-    gap = fem.shapes.Cylinder(center=(0, 0), radius=0.003, z_range=(-0.002, 0.002))
-    solver.add_discrete_port(name="feed", axis="z", gap=gap, impedance=50.)
-
-Rotate the cylinder to align its length with an x- or y-directed feed.
-Voltage is the area-average of electric-field line integrals along the
-positive axis. The reciprocal current distribution is uniform across the
-gap. Use a gap small compared with the local wavelength. ``case.port_voltage``
-and ``case.port_current`` contain peak terminal phasors in V and A. Accepted
-terminal power is Re(V I*)/2. Discrete and waveguide ports share a drive
-vector and may be combined in the same frequency sweep.
-
-Network and coherent drive
---------------------------
-
-Amplitudes are incident power waves in square roots of watts and phases
-are in degrees, with the exp(+iωt) convention. For example,
-``solver.set_excitation(port="feed", amplitude=.5, phase_deg=90.)`` sets
-a 0.25 W incident wave with phase +90°. Zero amplitude supplies a passive
-terminated port. Each waveguide port has one selected launch mode.
-
-Each solve factors the system once and solves a unit-drive column for each
-selected port mode. ``result.channels`` gives the order of (port, mode) pairs
-in ``result.s_parameters``. Rows receive and columns launch.
-``result.modal_s_parameters[(port, mode)]`` gives the outgoing row for any
-retained propagating mode. The columns are independent of drive amplitude
-and phase. The combined fields use the complex incident vector a.
-``result.active_s_parameters`` gives (Sa)ᵢ/aᵢ at each selected port mode.
-It is undefined (NaN) at an undriven port. Its outgoing wave remains available
-in ``result.outgoing``.
-
-Radiation patterns and frequency sweeps
----------------------------------------
-
-The solver meshes a closed Huygens box in vacuum between the geometry and
-outer boundary. It samples both equivalent currents, n × H and −n × E,
-from the solved fields. Call ``add_nf2ff(distance="auto")`` for a target inset
-of 0.3 free-space wavelengths from each PML interface, capped at half the
-vacuum clearance to the nearest source or material on that side. Automatic
-PML and NF2FF settings apply when the methods are omitted. To place the
-surface explicitly, pass a positive distance in metres or call
-``add_nf2ff(x_range=..., y_range=..., z_range=...)`` before meshing.
-It must enclose all sources and non-vacuum materials with vacuum on both sides.
-The mesh stores its resolved coordinates in ``mesh_data.info["nf2ff_bounds"]``.
-Refine the mesh, move the Huygens
-surface, and expand the radiation box separately to check convergence.
-
-``result.far_field(directions)`` returns the complex Cartesian coefficient
-of exp(−ikr)/r in volts, intensity U in W/sr, and three linear ratios.
-Directivity is 4πU divided by integrated radiated power. Gain uses accepted
-power, computed from net modal flux at wave ports and terminal power at
-discrete ports. Realized gain uses total incident power. The three
-powers are available in watts on the result. Angular integration uses
-Gauss–Legendre quadrature in cos(θ) and a periodic azimuthal grid. For a
-lossless radiating antenna, compare integrated radiated power with accepted
-power as an independent numerical check.
-
-Use the case selector for frequency and the component selector for S-parameters,
-frequency response, total E, total H, surface current, directivity, gain or realized gain. Network plots
-offer magnitude in dB and phase in degrees. Radiation surfaces have a linear
-radius and dBi colour scale. Total H shows the magnetic field recovered from
-the curl of E and the material permeability in each tetrahedron, in A/m.
-Surface-current arrows show n × H on PEC and impedance walls in A/m, with n pointing out of the conductor. For each
-vector field, set **Phase** in degrees or select **Animate phase** to cycle
-through one RF period. Arrow direction, length and colour follow the field
-at the displayed phase. The length and colour scales stay fixed during playback.
-For example::
-
+    solver.add_pml(thickness="auto")
+    solver.add_nf2ff(distance="auto")
     solver.mesh("Normal")
-    sweep = solver.sweep(frequencies=[9.5e9, 10e9, 10.5e9], max_refinements=8, backend="cpu")
-    print(sweep.s_parameters[:, 0, 0])
-    print(sweep[1].far_field([[0,0,1]]).realized_gain)
-    sweep.save("antenna.h5")
-    fem.load("antenna.h5").show()
+    sweep = solver.sweep(frequencies=frequencies, max_refinements=8, backend="auto")
 
-The sweep sizes the mesh for its highest frequency. With enough samples and updates,
-it also adapts near the band centre. All frequencies use the final mesh. Port modes and surface impedances are recomputed at
-each frequency. The drive weights apply throughout. Both ``solve()`` and
-``sweep()`` allow eight updates after the initial solve. Physical convergence
-uses the normalized Maxwell residual with a default tolerance of 0.02.
-Use ``configure_s_parameter_convergence()`` with a tolerance to select a
-port-matrix stopping test. Local residuals across all independent excitations
-select cells for refinement. For an excited PML, a second check compares the
-complex S-matrix while doubling shell layers on the same physical mesh. Set
-``pml_tolerance`` or pass ``pml_observable`` to monitor a radiation observable.
-The highest-frequency case records the refinement
-history. Each case records ``mesh_adaptation_frequency`` in ``solve_info``.
-The volume defaults to second-order Nédélec tetrahedra with two degrees of
-freedom per edge and two per face. The port solves its modes with the same
-order on the triangular cross-section. Set ``mesh(element_order=1)`` to use
-first order for both. The quadratic tetrahedron has 20 local functions
-in the `first-kind Nédélec space <https://defelement.org/elements/nedelec1.html>`_.
-Integration defaults to degree five. The viewer
-uses cell-averaged E and H. For second order, ``surface_current_vertices``
-holds three one-sided current vectors per conducting triangle in A/m.
-The viewer samples their linear interpolant when displaying or animating
-surface current. ``surface_current`` gives the face mean at either order.
-The sweep progress bar shows the frequency being solved. Adaptive diagnostics
-include the pass number, physical element count, residual, tolerance and
-stopping reason.
-Use ``mesh("Fine")`` to choose an initial mesh preset. The default
-``Normal`` targets five quadratic elements per local wavelength.
-For a sweep the highest frequency sets the initial sizes.
-See the `mesh presets and refinement controls <../adaptivity.rst>`_.
-Use ``mesh(wavelength_elements=8)`` to change the wavelength target while
-retaining material-based sizing. An optional ``cad_point_size`` sets a length
-in metres at CAD vertices. A shorter adjacent material wavelength or discrete
-port gap can tighten that target. For a port-driven convergence study::
+    for case in sweep:
+        print(
+            f"{case.frequency / 1e9:g} GHz   "
+            f"S11={case.s_parameters[0, 0]:.4f}   S21={case.s_parameters[1, 0]:.4f}"
+        )
+
+    sweep.save("through_guide.h5")
+    sweep.show()
+
+Step-by-step walkthrough
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+1. **Create the solver:** ``AntennaSolver3D(frequency=8e9, x_range=..., y_range=..., z_range=...)``
+   allocates the radiation box (which includes the six-sided exterior PML) and
+   sets the reference frequency used for default PML sizing.
+2. **Build the structure:** A Boolean ``Difference`` creates a hollow PEC
+   waveguide shell around ``bore``, and the second ``add_geometry`` fills the
+   bore with :math:`\varepsilon_r = 2.25` dielectric.
+3. **Assign ports:** ``add_waveguide_port`` places conforming 2D modal ports on
+   both flat ends of the bore (``axis="z"``), retaining three termination modes
+   (``num_modes=3``) and launching mode rank 1 (``mode=1``, fundamental
+   :math:`\text{TE}_{10}`) with 1 W incident at ``input`` and a passive matched
+   load (``amplitude=0.0``) at ``output``.
+4. **Configure PML, NF2FF, and mesh:** ``add_pml(thickness="auto")`` and
+   ``add_nf2ff(distance="auto")`` configure the absorbing shell and Huygens
+   box (these defaults also apply if omitted). ``mesh("Normal")`` builds
+   second-order Nédélec tetrahedra.
+5. **Sweep, inspect, save, and display:** ``sweep(frequencies=..., max_refinements=8, backend="auto")``
+   adapts the mesh near the band centre and at the highest frequency, then
+   solves all five frequencies on the shared mesh. It prints complex :math:`S_{11}` and
+   :math:`S_{21}`, saves to HDF5, and opens the interactive viewer.
+
+Workflow
+--------
+
+Every antenna or multiport simulation follows five stages:
+
+1. **Construct** ``fem.AntennaSolver3D`` with reference frequency and total box
+   bounds (including PML).
+2. **Build the geometry and feeds** with ``add_geometry``, ``add_waveguide_port``,
+   ``add_discrete_port``, optional ``set_excitation``, ``add_mesh_refinement``,
+   ``add_pml``, and ``add_nf2ff``. Optionally call ``solve_port_modes(port=...)``
+   to inspect port modes before running the full 3D solve.
+3. **Discretize** with ``mesh("Normal")`` (or another preset / explicit sizing),
+   or let ``solve()`` / ``sweep()`` build the mesh automatically.
+4. **Solve or sweep** with ``solve(...)`` at one frequency or
+   ``sweep(frequencies=...)`` across a band (optionally after
+   ``configure_s_parameter_convergence``, ``configure_goal_convergence``, or
+   ``configure_adaptivity``).
+5. **Post-process** via ``s_parameters``, ``active_s_parameters``,
+   ``far_field(directions)``, ``show_port_modes(...)``, ``plot(...)``,
+   ``save(...)``, and ``show()``.
+
+Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates
+``result``. ``solve()`` and ``sweep()`` never save files or open windows
+automatically.
+
+Key API
+-------
+
+.. list-table:: Important solver and result API
+   :header-rows: 1
+   :widths: 24 38 38
+
+   * - Function / Method
+     - Arguments and defaults
+     - Usage
+   * - ``AntennaSolver3D``
+     - ``frequency``, ``x_range``, ``y_range``, ``z_range``,
+       ``pml_thickness=None``, ``pml_layers=5``
+     - Create a 3D driven antenna/multiport solver. Box ranges include the
+       exterior PML (default :math:`\lambda_0 / 3` per side, 5 layers).
+   * - ``add_geometry``
+     - ``shape``, ``material``
+     - Add an isotropic bulk ``Material``, ``PEC``, ``SurfaceImpedance``, or
+       ``GoodConductor`` (e.g. ``materials.copper``) inside the physical box.
+   * - ``add_waveguide_port``
+     - ``name``, ``axis``, ``position``, ``cross_section``, ``mode=1``,
+       ``num_modes=None``, ``amplitude=1.0``, ``phase_deg=0.0``
+     - Assign a conforming 2D numerical modal port on a flat conductor end face.
+       ``mode`` is 1-based effective-index rank; ``num_modes`` sets retained
+       termination modes.
+   * - ``add_discrete_port``
+     - ``name``, ``axis``, ``gap``, ``impedance=50.0``, ``amplitude=1.0``,
+       ``phase_deg=0.0``
+     - Assign a lumped-gap feed (box or cylinder spanning two conductors along
+       ``axis``) with real reference impedance in ohms.
+   * - ``solve_port_modes`` / ``set_excitation``
+     - ``port``, ``frequency=None`` / ``port``, ``amplitude``, ``phase_deg=0.0``
+     - Inspect a waveguide port's 2D ``ModeSet`` before solving, or update a
+       port's coherent incident wave (:math:`\sqrt{\text{W}}`, degrees).
+   * - ``add_pml`` / ``add_nf2ff`` / ``add_mesh_refinement``
+     - ``thickness='auto'``, ``order=3``, ``sigma_max=5.0``, ``direction='all'``
+       / ``distance='auto'``, ``x_range=None``, ... / ``shape``,
+       ``max_element_size``
+     - Customize the exterior PML, the closed vacuum Huygens box, or local mesh
+       refinement (box/sphere) near feeds and apertures.
+   * - ``mesh``
+     - ``preset=None``, ``max_element_size=None``, ``wavelength_elements=None``,
+       ``cad_point_size=None``, ``element_order=2``, ``quadrature_order=5``,
+       ``geometry_tolerance=None``, ``resolve_skin_depth=False``
+     - Generate the tetrahedral mesh. ``Normal`` targets 5 quadratic elements
+       per local wavelength; port faces inherit the refined triangles.
+   * - ``configure_s_parameter_convergence``
+     - ``tolerance=None``, ``minimum_passes=3``, ``consecutive_checks=1``
+     - Stop physical adaptation when the largest absolute change in any complex
+       S-matrix entry drops below ``tolerance`` (pass ``None`` to use residual
+       convergence).
+   * - ``solve`` / ``sweep``
+     - ``backend='auto'``, ``max_refinements=8``, ``adaptive_tolerance=None``,
+       ``max_elements=None``, ``max_dofs=None``, ``pml_tolerance=None``,
+       ``pml_observable=None``, ``max_pml_refinements=3`` (``sweep`` adds
+       ``frequencies``, ``adaptation_frequencies=None``)
+     - Factor once per frequency, solve all independent port excitations, and
+       return ``AntennaResult`` or ``AntennaSweep``.
+   * - ``result.far_field`` / ``result.show_port_modes``
+     - ``directions`` / ``port``, ``block=True``
+     - Evaluate complex far-field amplitude (V), radiation intensity (W/sr),
+       directivity, gain, and realized gain; or open a port's 2D mode viewer.
+   * - ``result.plot`` / ``result.save`` / ``result.show``
+     - ``component='S-parameters'``, ``quantity=None``, ``phase_deg=0.0`` /
+       ``path`` / ``block=True``
+     - Plot S-parameters, fields, surface current, or 3D patterns; save to HDF5
+       (reloadable with ``fem.load``); or open the interactive viewer.
+
+For complete signatures, ``configure_adaptivity``, ``configure_goal_convergence``,
+and ``RadiationPattern`` fields, see the
+`antenna API reference <../api/antenna.rst>`_ and
+`materials and shapes <../materials_and_shapes.rst>`_.
+
+Execution, formulation, and outputs
+-----------------------------------
+
+Mathematical formulation, ports, and far fields
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``AntennaSolver3D`` solves the driven vector Helmholtz equation on 20-function
+second-order Nédélec tetrahedra (two tangential DOFs per edge and two per face,
+degree-5 quadrature; pass ``element_order=1`` to ``mesh()`` for first order):
+
+.. math::
+
+   \nabla \times \left(\mu_r^{-1} \nabla \times \mathbf{E}\right)
+   - k_0^2 \varepsilon_r \mathbf{E} = -i \omega \mu_0 \mathbf{J}_{\text{port}} .
+
+- **Numerical waveguide ports:** Each wave port runs the 2D full-vector
+  waveguide eigensolver on its conforming triangular aperture face (inheriting
+  adjoining dielectric tags and PEC/SIBC wall conditions) and enforces a
+  multimode Dirichlet-to-Neumann port boundary condition. Port ranks start at 1
+  (propagating modes ordered by decreasing :math:`\operatorname{Re}(n_{\text{eff}})`,
+  followed by evanescent modes by increasing attenuation); Python ``ModeSet``
+  indexing starts at 0. Increase ``num_modes`` to capture evanescent higher-order
+  modes near discontinuities.
+- **Discrete gap feeds:** A box or cylinder of vacuum or bulk material whose
+  two end faces normal to ``axis`` fully contact conductors. Terminal voltage is
+  the area-averaged line integral of :math:`\mathbf{E}` along the positive axis
+  with a uniform reciprocal current distribution; accepted power is
+  :math:`\tfrac{1}{2}\operatorname{Re}(V I^*)`. Keep the gap small compared to
+  the local wavelength. Waveguide and discrete ports may be combined freely in
+  the same model.
+- **S-parameters and coherent drive:** Each solve factors the matrix once and
+  computes one unit-drive column per port. ``result.channels`` lists the
+  ``(port, mode)`` order of ``result.s_parameters`` (rows receive, columns
+  launch), while ``result.modal_s_parameters[(port, mode)]`` exposes outgoing
+  rows for every retained propagating mode. Combined fields use the complex
+  incident vector :math:`\mathbf{a}`; ``result.active_s_parameters`` gives
+  :math:`(S\mathbf{a})_i / a_i` (NaN at undriven ports, whose outgoing wave
+  remains in ``result.outgoing``).
+- **PML and NF2FF far fields:** A six-sided polynomial Cartesian PML (default
+  :math:`\lambda_0 / 3`, 5 layers, PEC outer wall) absorbs outgoing radiation.
+  A closed vacuum Huygens box (default :math:`0.3\lambda_0` inside each PML
+  face, capped at half the clearance to the structure; coordinates recorded in
+  ``mesh_data.info["nf2ff_bounds"]``) samples :math:`\hat{\mathbf{n}} \times \mathbf{H}`
+  and :math:`-\hat{\mathbf{n}} \times \mathbf{E}`. ``result.far_field(directions)``
+  returns the complex coefficient of :math:`\exp(-ik_0 r)/r` (V), intensity
+  :math:`U` (W/sr), directivity (:math:`4\pi U / P_{\text{rad}}`), gain
+  (:math:`4\pi U / P_{\text{acc}}`), and realized gain
+  (:math:`4\pi U / P_{\text{inc}}`). Comparing integrated radiated power against
+  accepted power gives an independent energy-conservation check on lossless
+  antennas.
+
+Execution, adaptivity, sweeps, and acceleration
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- **Adaptive refinement:** ``solve()`` and ``sweep()`` allow up to
+  ``max_refinements=8`` updates. By default, physical convergence uses the
+  normalized Maxwell residual across all independent port excitations with a
+  tolerance of 0.02. Call ``configure_s_parameter_convergence(tolerance=...)``
+  to stop on the maximum complex S-matrix change between passes instead. For an
+  excited PML, a second stage doubles shell layers on the converged physical
+  mesh and checks S-matrix (or ``pml_observable``) stability.
+- **Frequency sweeps:** ``sweep(frequencies=...)`` sizes the mesh for the
+  highest frequency, adapts near the band centre when the budget allows, then
+  adapts at the highest frequency. It evaluates every frequency on the final shared mesh while
+  recomputing port modes and frequency-dependent surface impedances at each
+  frequency. For wide sweeps, verify PML thickness at the lowest frequency and
+  layer count at the highest.
+- **CPU and GPU backends:** ``backend="cpu"`` uses SciPy; ``backend="gpu"`` and
+  ``backend="hybrid"`` both use NVIDIA cuDSS for the 3D sparse direct solve
+  while computing 2D port modes on CPU. ``backend="auto"`` probes cuDSS and
+  falls back to SciPy with a warning if unavailable. See
+  `CPU and GPU acceleration <../acceleration.md>`_.
+
+Outputs, visualization, and persistence
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+``AntennaResult`` exposes ``s_parameters``, ``active_s_parameters``,
+``modal_s_parameters``, ``channels``, ``outgoing``, ``port_voltage``,
+``port_current``, ``radiated_power``, ``accepted_power``, ``incident_power``,
+cell-averaged ``electric_field`` / ``magnetic_field``, ``surface_current``
+(face mean) and ``surface_current_vertices`` (three one-sided corner vectors per
+conducting triangle at second order), and ``solve_info``. ``AntennaSweep``
+provides indexing (``sweep[i]``), ``sweep.frequencies``, and stacked
+``sweep.s_parameters``.
+
+**Interactive viewer (``show()``):** Select frequency (for sweeps) and switch
+between **S-parameters** (magnitude in dB or phase in degrees), **Frequency
+response**, **Total E**, **Total H**, **Surface current**, **Directivity**,
+**Gain**, and **Realized gain** (3D surfaces with linear radius and dBi colour
+scale). Click **View port modes** (or call ``case.show_port_modes(port=...)``)
+to inspect any waveguide port in the 2D mode viewer. For all vector views, set
+**Phase** in degrees or click **Animate phase** to cycle through one RF period
+with fixed arrow and colour scales.
+
+**Persistence:** ``result.save(path)`` and ``sweep.save(path)`` write atomic
+``fem-results`` HDF5 archives (schema ``1.0``). Reopen them with
+``fem.load(path)`` or ``fem view path.h5``.
+
+More examples
+-------------
+
+Round-wire PEC dipole with a 50-ohm discrete gap port
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+This model builds a half-wave cylindrical PEC dipole centred at 300 MHz
+(:math:`\lambda_0 = 1` m) fed across a 4 mm cylindrical gap port, sweeps five
+frequencies around resonance, and reports :math:`S_{11}`, terminal voltage,
+terminal current, and broadside realized gain:
+
+.. code-block:: python
+
+    import numpy as np
+    import fem
+
+    frequencies = fem.C_0 * np.linspace(0.9, 1.1, 5)
+    solver = fem.AntennaSolver3D(
+        frequency=frequencies[-1],
+        x_range=(-0.75, 0.75), y_range=(-0.75, 0.75), z_range=(-0.75, 0.75),
+    )
+    radius = 0.003
+    for arm in ((-0.235, -0.002), (0.002, 0.235)):
+        solver.add_geometry(
+            shape=fem.shapes.Cylinder(center=(0, 0), radius=radius, z_range=arm),
+            material=fem.materials.PEC,
+        )
+    solver.add_discrete_port(
+        name="feed", axis="z",
+        gap=fem.shapes.Cylinder(center=(0, 0), radius=radius, z_range=(-0.002, 0.002)),
+        impedance=50.0,
+    )
+
+    solver.add_pml(thickness="auto")
+    solver.add_nf2ff(distance="auto")
+    solver.mesh("Extremely coarse", element_order=1)
+    sweep = solver.sweep(frequencies=frequencies, max_refinements=0, backend="auto")
+
+    for case in sweep:
+        gain = case.far_field([[1, 0, 0]]).realized_gain[0]
+        print(
+            f"{case.frequency / 1e6:.1f} MHz   S11={case.s_parameters[0, 0]:.4f}   "
+            f"V={case.port_voltage['feed']:.4g} V   I={case.port_current['feed']:.4g} A   "
+            f"broadside realized gain={gain:.3f}"
+        )
+
+    sweep.save("dipole_sweep.h5")
+    sweep.show()
+
+The sweep uses a fixed first-order mesh sized at its highest frequency.
+The port still supplies local mesh sizing across the feed gap.
+
+To align a cylindrical gap port along :math:`x` or :math:`y`, rotate the
+``Cylinder`` shape with ``.rotated(...)`` so its end faces touch the conductor
+terminals perpendicular to ``axis``.
+
+Inspecting port modes and S-parameter convergence control
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Before running a large 3D solve, verify a waveguide port's modal ranking and
+field polarization directly with ``solve_port_modes``; then configure
+anisotropic refinement and an S-parameter stopping threshold:
+
+.. code-block:: python
+
+    import fem
+
+    solver = fem.AntennaSolver3D(
+        frequency=10e9,
+        x_range=(-0.035, 0.035), y_range=(-0.030, 0.030), z_range=(-0.040, 0.040),
+    )
+    u, v, ends = (-0.01143, 0.01143), (-0.00508, 0.00508), (-0.015, 0.015)
+    bore = fem.shapes.Box(bounds=(u, v, ends))
+    housing = fem.shapes.Box(bounds=((-0.013, 0.013), (-0.007, 0.007), (-0.017, 0.017)))
+    solver.add_geometry(shape=fem.shapes.Difference(shape=housing, tool=bore), material=fem.materials.PEC)
+    solver.add_waveguide_port(
+        name="input", axis="z", position=ends[0],
+        cross_section=fem.shapes.Rectangle(bounds=(u, v)),
+        num_modes=3, mode=1, amplitude=1.0,
+    )
+    solver.add_waveguide_port(
+        name="output", axis="z", position=ends[1],
+        cross_section=fem.shapes.Rectangle(bounds=(u, v)),
+        num_modes=3, mode=1, amplitude=0.0,
+    )
 
     solver.mesh(wavelength_elements=4, element_order=2)
+    port_modes = solver.solve_port_modes(port="input")
+    print("Port neff:", port_modes.neff)
+
     solver.configure_adaptivity(anisotropic=True)
-    solver.configure_s_parameter_convergence(tolerance=0.02, minimum_passes=3,
-                                            consecutive_checks=1)
-    result = solver.solve(max_refinements=7, backend="cpu")
+    solver.configure_s_parameter_convergence(tolerance=0.02, minimum_passes=3, consecutive_checks=1)
+    result = solver.solve(max_refinements=7, backend="auto")
+    print("S21:", result.s_parameters[1, 0])
+    print("Stop reason:", result.solve_info["adaptive_history"][-1]["status"])
 
-This compares the largest absolute change of any complex S-matrix entry at the
-adaptation frequency between successive physical meshes. The initial solution
-counts as pass one. A change at or above the threshold resets the consecutive
-check count. The local field residual still selects cells for refinement.
-For an excited absorber, shell-only checks follow physical convergence and use
-the remaining refinement budget. Pass ``tolerance=None`` to restore the
-residual stopping rule.
-
-SciPy and NVIDIA cuDSS are available through ``backend="cpu"``
-and ``backend="gpu"``. ``auto`` probes cuDSS and can fall back to CPU.
-
-The `antenna examples <../../examples/antenna/README.rst>`_ cover a through-guide,
-inset-fed microstrip patch, sectoral horn and gap-fed dipole.
+More complete 3D antenna scripts (including an inset-fed microstrip patch and
+sectoral horn) live in the
+`antenna example index <../../examples/antenna/README.rst>`_, and analytical
+short-dipole and two-port mesh benchmarks are documented in the
+`benchmark guide <../../benchmarks/README.md>`_.

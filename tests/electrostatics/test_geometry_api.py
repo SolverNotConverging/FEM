@@ -1,17 +1,16 @@
 from __future__ import annotations
-from fem.common import Material, SurfaceImpedance, materials, shapes
+from fem.common import materials, shapes
 
 import numpy as np
 import pytest
 
 from fem.electrostatics import ElectrostaticSolver
-from fem.common.shapes import Rectangle
 from fem.common.errors import GeometryError, BackendCapabilityError
 from fem.electrostatics.exceptions import NotDiscretizedError
 
 
 def test_constructor_and_objects_do_not_discretize() -> None:
-    solver = ElectrostaticSolver(dim=2, x_range=((0.0, 2.0), (-1.0, 1.0))[0], y_range=((0.0, 2.0), (-1.0, 1.0))[1])
+    solver = ElectrostaticSolver(dim=2, x_range=(0.0, 2.0), y_range=(-1.0, 1.0))
     solver.add_geometry(name='high_dk', material=materials.Material(epsilon=((9.0, 0.0), (0.0, 1.0)), mu=1.0), shape=shapes.Rectangle(bounds=((0.5, 1.5), (-0.4, 0.4))))
     solver.set_potential(potential=2.0, name='left_electrode', geometry='left')
 

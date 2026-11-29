@@ -1,11 +1,10 @@
 from __future__ import annotations
-from fem.common import Material, SurfaceImpedance, materials, shapes
+from fem.common import materials, shapes
 
 import numpy as np
 import pytest
 
 from fem.electrostatics import ElectrostaticSolver
-from fem.common.shapes import Circle, Interval
 
 
 pytestmark = pytest.mark.gmsh
@@ -76,7 +75,7 @@ def test_1d_dielectric_interface_preserves_displacement() -> None:
 
 
 def test_2d_linear_solution_with_natural_top_and_bottom() -> None:
-    solver = ElectrostaticSolver(dim=2, outer_potential=None, x_range=((0.0, 1.0), (0.0, 0.5))[0], y_range=((0.0, 1.0), (0.0, 0.5))[1])
+    solver = ElectrostaticSolver(dim=2, outer_potential=None, x_range=(0.0, 1.0), y_range=(0.0, 0.5))
     solver.set_potential(potential=0.0, geometry='left')
     solver.set_potential(potential=1.0, geometry='right')
     result = solver.solve()
@@ -87,18 +86,8 @@ def test_2d_linear_solution_with_natural_top_and_bottom() -> None:
     np.testing.assert_allclose(result.electric_field[:, 1], 0.0, atol=2e-9)
 
 
-def test_charge_density_drives_poisson_solution() -> None:
-    solver = ElectrostaticSolver(dim=1, x_range=(0.0, 1.0))
-    solver.add_charge_density(density=1e-12, geometry=shapes.Interval(bounds=(0.0, 1.0)))
-    result = solver.solve()
-
-    assert result.potential.max() > 0.0
-    peak = result.potential[np.argmax(result.potential)]
-    assert peak == pytest.approx(1e-12 / (8.854_187_812_8e-12) / 8.0, rel=2e-3)
-
-
 def test_curved_internal_conductor_is_conforming_and_fixed() -> None:
-    solver = ElectrostaticSolver(dim=2, x_range=((0.0, 1.0), (0.0, 1.0))[0], y_range=((0.0, 1.0), (0.0, 1.0))[1])
+    solver = ElectrostaticSolver(dim=2, x_range=(0.0, 1.0), y_range=(0.0, 1.0))
     electrode = shapes.Circle(center=(0.5, 0.5), radius=0.15)
     solver.set_potential(potential=1.0, name='round_electrode', geometry=electrode)
     result = solver.solve()

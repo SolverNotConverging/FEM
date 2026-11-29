@@ -12,7 +12,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from .boundaries import validate_surface_impedance
 from .exceptions import GeometryError
-from fem.common.diagonal import DiagonalMaterial, MaterialInput
+from fem.common.diagonal import DiagonalMaterial
 from fem.common.pml import PMLSpec
 
 
@@ -512,12 +512,6 @@ class GeometryModel2D(_GeometryBase):
         return tuple(sorted(xs)), tuple(sorted(ys))
 
 
-def material(epsilon: MaterialInput, mu: MaterialInput) -> DiagonalMaterial:
-    """Small convenience used by the public placement methods."""
-
-    return DiagonalMaterial(epsilon, mu)
-
-
 __all__ = [
     "BoundaryRegion",
     "Circle",
@@ -529,6 +523,5 @@ __all__ = [
     "Polygon",
     "Rectangle",
     "Region",
-    "material",
     "physical_span",
 ]

@@ -283,20 +283,6 @@ class Transformed(Shape):
         return self.shape.contains(*(q[..., i] for i in range(self.dimension)))
 
 
-@dataclass(frozen=True, kw_only=True)
-class Segment(Shape):
-    start: tuple
-    end: tuple
-    def __post_init__(self):
-        object.__setattr__(self, 'start', _point(self.start, 2))
-        object.__setattr__(self, 'end', _point(self.end, 2))
-        if self.start == self.end:
-            raise GeometryError('A segment must have nonzero length.')
-    @property
-    def bounds(self):
-        return tuple(v for a, b in zip(self.start, self.end) for v in (min(a, b), max(a, b)))
-
-
 __all__ = ['Interval', 'Rectangle', 'Circle', 'Annulus', 'Ellipse', 'Polygon',
            'RoundedRectangle', 'Box', 'Sphere', 'Cylinder', 'Ellipsoid', 'Extrusion',
-           'Union', 'Difference', 'Intersection', 'Transformed', 'Segment']
+           'Union', 'Difference', 'Intersection', 'Transformed']

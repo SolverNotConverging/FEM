@@ -23,6 +23,3 @@ class NoResultError(SolverError):
 
 class PersistenceError(FEMError, ValueError):
     """An archive is invalid, incompatible, or cannot be written."""
-
-class ViewerError(FEMError):
-    """An interactive viewer could not be opened."""

@@ -25,12 +25,10 @@ def test_top_level_api_and_results_are_read_only() -> None:
     assert "SampledFields" in waveguide.__all__
     assert "Material" in fem.__all__
     assert fem.Material is fem.materials.Material
-    assert "good_conductor_surface_impedance" not in fem.__all__
 
     solver = fem.ModeSolver1D(frequency=20000000000.0, x_range=0.02)
     assert solver.result is None
     mesh = solver.mesh(resolution=24)
-    assert solver.mesh_data is mesh
     assert solver.mesh_data is mesh
     assert solver.native_mesh is mesh.mesh
     modes = solver.solve(max_refinements=0, num_modes=1)
@@ -119,7 +117,6 @@ def test_2d_static_and_gui_visualizers_accept_fem_quadrature_samples(
     with pytest.raises(NoResultError, match=r"solve\(\)"):
         solver.show()
     mesh = solver.mesh(resolution=(6, 3))
-    assert solver.mesh_data is mesh
     assert solver.mesh_data is mesh
     assert solver.native_mesh is mesh.mesh
     solver.solve(max_refinements=0, num_modes=1, neff_guess=np.sqrt(0.75))

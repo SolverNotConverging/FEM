@@ -12,7 +12,7 @@ At 10 GHz, the vacuum guide is 22.86 × 10.16 mm. The TE₁₀ solution has β =
 
 ![Rectangular PEC waveguide](data/rectangular_waveguide_modes/convergence.png)
 
-[Current data](data/rectangular_waveguide_modes/comparison.csv) · [October reference](../../benchmarks/reference_results/rectangular_waveguide_modes/comparison.csv)
+[Current data](data/rectangular_waveguide_modes/comparison.csv)
 
 ## Reproduce
 

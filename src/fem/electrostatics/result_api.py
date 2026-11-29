@@ -231,8 +231,3 @@ def plot_result(result, *, component=None, quantity="real"):
     _draw(ax, result, component or "potential", quantity)
     figure.tight_layout()
     return figure
-
-
-def show_result(result, *, block=True):
-    from fem.common.viewer import show
-    return show(result, block=block)

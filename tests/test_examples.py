@@ -52,6 +52,7 @@ def test_example_meshes_solves_and_saves_before_display(path):
     solver_calls = [n for n in calls if n.func.value.id == "solver"]
     mesh, = [n for n in solver_calls if n.func.attr == "mesh"]
     solve, = [n for n in solver_calls if n.func.attr in ("solve", "sweep")]
+    assert any(k.arg == "backend" for k in solve.keywords), path.name
     budget, = [k.value for k in solve.keywords if k.arg == "max_refinements"]
     assert isinstance(ast.literal_eval(budget), int) and ast.literal_eval(budget) >= 0
     assignment, = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and n.value is solve]

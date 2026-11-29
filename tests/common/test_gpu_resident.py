@@ -8,8 +8,8 @@ from scipy.sparse import diags, eye
 
 @pytest.fixture(scope='module')
 def cuda():
-    if not os.environ.get('CUDSS_LIBRARY'):
-        pytest.skip('Set CUDSS_LIBRARY to execute real CUDA checks')
+    if os.environ.get('FEM_TEST_CUDA') != '1':
+        pytest.skip('Set FEM_TEST_CUDA=1 to execute real CUDA checks')
     cp = pytest.importorskip('cupy')
     from cupyx.cusolver import check_availability
     if cp.cuda.runtime.getDeviceCount() == 0 or not check_availability('geev'):

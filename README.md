@@ -70,12 +70,11 @@ explicit `hybrid` or `gpu` requests raise an error; `backend="cpu"` uses SciPy.
 For scattering and antenna direct solves, both `gpu` and `hybrid` use cuDSS.
 The antenna solver computes its 2D port modes on the CPU.
 
-In our own [hybrid versus resident GPU benchmark](https://github.com/SolverNotConverging/Electromagnetics-FEM/blob/main/benchmarks/resident_comparison/results/2026-10-16/REPORT.rst), the two paths achieved
-very similar eigenvalue-stage times for the tested small Ritz systems (`ncv=80`).
+In our own [hybrid versus resident GPU benchmark](docs/benchmarks/resident_periodic_3d.md), the two paths achieved
+very similar eigenvalue-stage times for the tested small Ritz systems.
 The dense Ritz matrix is quick to solve on CPU, so moving that step to GPU gives
 little benefit; hybrid was often faster. This is why `auto` prefers hybrid.
-The comparison used FEM periodic cells on Titan RTX; results depend on the
-problem, subspace size and hardware.
+Results depend on the problem, subspace size and hardware.
 
 For a source checkout, use `python -m pip install -e .` or
 `python -m pip install -e ".[cuda12]"` (alternatively `cuda13`). Supported Python
@@ -96,7 +95,7 @@ and material controls. Use `fem view result.h5` to open a saved result.
 
 - [Getting started](docs/getting_started.md) and [conventions](docs/conventions.md)
 - [Materials and shapes](docs/materials_and_shapes.rst), [adaptivity](docs/adaptivity.rst), [CPU/GPU acceleration](docs/acceleration.md)
-- [CUDA versus SciPy benchmarks: RTX 4070 Laptop / i9](docs/benchmarks/cuda_vs_scipy.rst)
+- [CUDA versus SciPy benchmarks: RTX 4070 Laptop / i9](docs/benchmarks/cuda_vs_scipy_november.md)
 - API reference in [docs/api](docs/api/), [changelog](CHANGELOG.md)
 - [Contributing](CONTRIBUTING.md), [tests](tests/README.rst), [benchmark results and plots](docs/benchmarks/README.md)
 

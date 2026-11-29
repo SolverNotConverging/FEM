@@ -6,7 +6,6 @@ from fem.common.contracts import ResultMixin
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
-from pathlib import Path
 from types import MappingProxyType
 from typing import Any, overload
 
@@ -335,12 +334,6 @@ class PeriodicModeSet(ResultMixin, Sequence[PeriodicMode]):
 
 
 
-# Concise aliases are useful to applications while preserving explicit names.
-Mode = PeriodicMode
-ModeSet = PeriodicModeSet
-SampledFields = PeriodicSampledFields
-
 __all__ = [
-    "Mode", "ModeSet", "PeriodicMode", "PeriodicModeSet",
-    "PeriodicSampledFields", "SampledFields",
+    "PeriodicMode", "PeriodicModeSet", "PeriodicSampledFields",
 ]

@@ -12,19 +12,17 @@ from fem.common.contracts import bounds
 
 from collections.abc import Sequence
 from dataclasses import replace
-from typing import TypeAlias
 
 import numpy as np
 from numpy.typing import NDArray
 
 from .exceptions import GeometryError, NotDiscretizedError, SolverError
-from .geometry import ChargeRegion, Circle, GeometryModel, Interval, MaterialRegion, Permittivity, Polygon, PotentialRegion, Rectangle
+from .geometry import GeometryModel, Permittivity
 from .meshing import FEMMesh, discretize_1d, discretize_simplices
 from .results import ElectrostaticResult
 
 
 EPSILON_0 = 8.854_187_812_8e-12
-RegionInput: TypeAlias = Interval | Rectangle | Circle | Polygon | str
 
 
 def _dimension(value: int) -> int:
@@ -107,54 +105,6 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
         if self.mesh_data is None:
             raise NotDiscretizedError("call mesh() before requesting mesh elements.")
         return self.mesh_data.elements
-
-
-
-    def _shape(self, region):
-        if isinstance(region, str):
-            return region.lower()
-        if isinstance(region, (Interval, Rectangle, Circle, Polygon)):
-            return region
-        raise GeometryError("region must be a geometry primitive or boundary name.")
-
-
-    def _set_potential_impl(self, *, region: RegionInput, potential: float, name: str | None = None) -> PotentialRegion:
-        return self.geometry.add_potential(self._shape(region), potential, name=name)
-
-    def _add_object_impl(self, *, region: RegionInput, epsilon=1.0, name: str | None = None) -> MaterialRegion:
-        shape = self._shape(region)
-        if isinstance(shape, str):
-            raise GeometryError("A material needs a physical region, not a boundary name.")
-        return self.geometry.add_material(shape, Permittivity.from_input(epsilon, self.dim), name=name)
-
-    def _add_layer_impl(self, *, x_range, epsilon=1.0, name: str | None = None):
-        shape = Interval(bounds(x_range)) if self.dim == 1 else Rectangle(bounds(x_range), self.y_range)
-        return self._add_object_impl(region=shape, epsilon=epsilon, name=name)
-
-    def _add_rectangle_impl(self, *, x_range, y_range, epsilon=1.0, name: str | None = None):
-        if self.dim != 2:
-            raise GeometryError("Rectangles require dim=2.")
-        return self._add_object_impl(region=Rectangle(bounds(x_range), bounds(y_range)), epsilon=epsilon, name=name)
-
-    def _add_circle_impl(self, *, center, radius: float, epsilon=1.0, name: str | None = None):
-        if self.dim != 2:
-            raise GeometryError("Circles require dim=2.")
-        return self._add_object_impl(region=Circle(center, radius), epsilon=epsilon, name=name)
-
-    def _add_polygon_impl(self, *, points, epsilon=1.0, name: str | None = None):
-        if self.dim != 2:
-            raise GeometryError("Polygons require dim=2.")
-        return self._add_object_impl(region=Polygon(points), epsilon=epsilon, name=name)
-
-
-    def _add_charge_density_impl(self, *, region: RegionInput, density: float, name: str | None = None) -> ChargeRegion:
-        shape = self._shape(region)
-        if isinstance(shape, str):
-            raise GeometryError("volume charge requires an area/interval, not a boundary name.")
-        return self.geometry.add_charge(shape, density, name=name)
-
-    def _remove_impl(self, item: MaterialRegion | PotentialRegion | ChargeRegion) -> None:
-        self.geometry.remove(item)
 
     def _default_maximum_size(self) -> float:
         width = self.x_range[1] - self.x_range[0]

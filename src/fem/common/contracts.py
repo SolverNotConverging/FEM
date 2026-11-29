@@ -234,7 +234,8 @@ class ResultMixin:
     def show(self, *, block: bool = True):
         if not isinstance(block, bool):
             raise ConfigurationError("block must be a boolean.")
-        return self._result_api().show_result(self, block=block)
+        from .viewer import show
+        return show(self, block=block)
 
     def plot(self, *, component: str | None = None, quantity: str = "real", mode: int = 0):
         return self._result_api().plot_result(self, component=component, quantity=quantity, mode=mode)
