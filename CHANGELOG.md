@@ -1,5 +1,19 @@
 # Changelog
 
+## 2.2.0 — 2026-11-29
+
+- Replace the CST-calibrated RF mesh defaults with nine COMSOL-style size
+  presets for scattering, antenna, waveguide, and periodic solvers.
+  `mesh()` selects Normal. Each solver example specifies its initial mesh.
+- Refine conductor edges, port apertures, feed gaps, and curved surfaces in
+  driven RF meshes. Bulk lossy materials support optional skin-depth sizing.
+- Preserve accepted local mesh resolution across frequency sweeps. With
+  sufficient samples and updates, sweeps adapt near the band centre and at
+  the highest frequency. Users can also select resonance frequencies.
+- Use measured element-count growth to adjust adaptive refinement. Add
+  mode weights, driven refinement regions, and observable-based stopping
+  with per-component tolerances and consecutive physical mesh checks.
+
 ## 2.1.1 — 2026-11-27
 
 - Set `backend="auto"` explicitly in all four antenna example sweeps, following
