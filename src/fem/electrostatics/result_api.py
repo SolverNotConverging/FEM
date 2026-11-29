@@ -5,7 +5,6 @@ import h5py
 import numpy as np
 
 from fem.common import MeshSnapshot
-from fem.common.contracts import mesh_snapshot
 from fem.common.errors import PersistenceError, ConfigurationError
 from fem.common.persistence import atomic_h5, write_envelope, validate_envelope, write_value, read_value
 from .results import ElectrostaticResult
@@ -33,6 +32,84 @@ def load_result(path):
         raise PersistenceError(f"Cannot load electrostatic result from {path}: {exc}") from exc
 
 
+def viewer_components(result):
+    fields = (("E", result.element_electric_field), ("D", result.element_displacement_field))
+    return [name for name, values in fields if values is not None] + ["potential"]
+
+
+def _voltage_labels(mesh):
+    context = mesh.metadata.get("context", {})
+    labels = {}
+    if context.get("outer_potential") is not None:
+        labels["outer"] = f"Outer boundary (default) = {context['outer_potential']:g} V"
+    for region in context.get("potentials", ()):
+        name, shape = region["name"], region["shape"]
+        location = f"{name} ({shape})" if isinstance(shape, str) and shape != name else name
+        key = shape if isinstance(shape, str) else region["id"]
+        labels[key] = f"{location} = {region['value']:g} V"
+    return "\n".join(labels.values())
+
+
+def draw_field_vectors(ax, result, component, quantity="real", *, colorbar_axes=None):
+    from fem.common._vector_plot import draw_vectors
+
+    field, unit = ((result.element_electric_field, "V/m") if component.startswith("E") else
+                   (result.element_displacement_field, "C/m²"))
+    if field is None:
+        raise ConfigurationError(f"The result has no cell {component} field.")
+    if quantity not in ("real", "magnitude", "abs"):
+        raise ConfigurationError("Static vector fields support real or magnitude.")
+    points = result.coordinates
+    vectors = field.T if field.shape[1] == 2 else np.vstack((field[:, 0], np.zeros(len(field))))
+    draw_vectors(ax, points[result.elements].mean(axis=1), vectors, points, vertical_axis="y",
+                 quantity=quantity, label=f"|{component}| ({unit})", colorbar_axes=colorbar_axes)
+    if points.shape[1] == 2:
+        ax.set_xlim(points[:, 0].min(), points[:, 0].max())
+        ax.set_ylim(points[:, 1].min(), points[:, 1].max())
+    ax.set_title(component)
+
+
+def draw_planar_view(ax, result, component, *, mesh_overlay=False, material=False, colorbar_axes=None):
+    from fem.common.viewer import _planar_overlays
+
+    if component == "potential":
+        _draw(ax, result, component, "real", colorbar_axes=colorbar_axes)
+    else:
+        draw_field_vectors(ax, result, component, colorbar_axes=colorbar_axes)
+    mesh = result.mesh_data
+    message = _planar_overlays(ax, mesh, mesh_overlay, material, outline_regions=component == "potential")
+    if material and mesh is not None:
+        edges = mesh.metadata.get("boundary_facets", {}).get("pec")
+        if edges is not None and len(edges):
+            from matplotlib.collections import LineCollection
+            ax.add_collection(LineCollection(mesh.coordinates[edges], colors="#333333", linewidths=1.8, zorder=4))
+        elif edges is None and len(mesh.axes) == 2:
+            # Earlier archives kept the electrode geometry without its mesh edges.
+            from matplotlib.patches import Circle, Polygon, Rectangle
+            for region in mesh.metadata.get("context", {}).get("potentials", ()):
+                shape = region["shape"]
+                if not isinstance(shape, dict):
+                    continue
+                if shape["type"] == "Circle":
+                    patch = Circle(shape["center"], shape["radius"])
+                elif shape["type"] == "Rectangle" and "x" in shape and "y" in shape:
+                    x, y = shape["x"], shape["y"]
+                    patch = Rectangle((x[0], y[0]), x[1]-x[0], y[1]-y[0])
+                elif shape["type"] == "Polygon":
+                    patch = Polygon(shape["points"])
+                else:
+                    continue
+                patch.set(fill=False, edgecolor="#333333", linewidth=1.8, zorder=4)
+                ax.add_patch(patch)
+        voltages = _voltage_labels(mesh)
+        if voltages:
+            if ax.get_legend() is not None:
+                ax.get_legend().set_title(voltages, prop={"size": "small"})
+            else:
+                ax.text(.02, .98, voltages, va="top", transform=ax.transAxes)
+    return message
+
+
 def _draw(ax, result, component, quantity, *, colorbar_axes=None):
     import matplotlib.tri as mtri
     points, cells = result.coordinates, result.elements
@@ -58,7 +135,10 @@ def _draw(ax, result, component, quantity, *, colorbar_axes=None):
             ax.triplot(points[:, 0], points[:, 1], cells, color="black", linewidth=.5)
         ax.set_title("FEM mesh")
         return
-    elif component in ("Ex", "Ey", "E", "Et", "Dx", "Dy", "D", "Dt"):
+    elif component in ("Et", "Dt"):
+        draw_field_vectors(ax, result, component, quantity, colorbar_axes=colorbar_axes)
+        return
+    elif component in ("Ex", "Ey", "E", "Dx", "Dy", "D"):
         field = result.element_electric_field if component.startswith("E") else result.element_displacement_field
         if field is None:
             raise ConfigurationError("The result has no cell fields.")
@@ -66,18 +146,6 @@ def _draw(ax, result, component, quantity, *, colorbar_axes=None):
         if index is not None and index >= points.shape[1]:
             raise ConfigurationError(f"{component} is not defined in one dimension.")
         unit, location = ("V/m" if component.startswith("E") else "C/m²"), "cell"
-        if component in ("Et", "Dt"):
-            from fem.common._vector_plot import draw_vectors
-            if quantity not in ("real", "magnitude", "abs"):
-                raise ConfigurationError("Static vector fields support real or magnitude.")
-            vectors = field.T if field.shape[1] == 2 else np.vstack((field[:, 0], np.zeros(len(field))))
-            draw_vectors(ax, points[cells].mean(axis=1), vectors, points, vertical_axis="y",
-                         quantity=quantity, label=f"|{component}| ({unit})", colorbar_axes=colorbar_axes)
-            if points.shape[1] == 2:
-                ax.set_xlim(points[:, 0].min(), points[:, 0].max())
-                ax.set_ylim(points[:, 1].min(), points[:, 1].max())
-            ax.set_title(component)
-            return
         value = np.linalg.norm(field, axis=1) if index is None else field[:, index]
     else:
         raise ConfigurationError("component must be potential, mesh, E, Ex, Ey, Et, D, Dx, Dy, or Dt.")
@@ -142,6 +210,8 @@ def draw_3d(plotter, result, component, quantity, *, mesh_overlay=False, materia
         slices = grid.slice_orthogonal()
         plotter.add_mesh(slices.combine(), scalars=label, cmap="viridis")
     plotter.add_mesh(grid.outline(), color="grey")
+    if material and (voltages := _voltage_labels(mesh)):
+        plotter.add_text(voltages, position="lower_left", font_size=10, name="electrode_voltages")
     return add_3d_overlays(plotter, mesh, mesh_overlay=mesh_overlay, material=material)
 
 
@@ -164,28 +234,5 @@ def plot_result(result, *, component=None, quantity="real"):
 
 
 def show_result(result, *, block=True):
-    if result.coordinates.shape[1] == 3:
-        from fem.common.viewer import show
-        return show(result, block=block)
-    import matplotlib.pyplot as plt
-    from matplotlib.widgets import RadioButtons
-    figure = plt.figure(figsize=(9, 6))
-    selector_axes = figure.add_axes((.02, .25, .15, .5))
-    choices = ("potential", "Ex", *(("Ey",) if result.coordinates.shape[1] == 2 else ()),
-               "E", "D", "mesh", "Et", "Dt")
-    buttons = RadioButtons(selector_axes, choices)
-    def redraw(component):
-        for axis in list(figure.axes):
-            if axis is not selector_axes:
-                figure.delaxes(axis)
-        is_2d = result.coordinates.shape[1] == 2
-        axis = figure.add_axes((.25, .15, .57 if is_2d else .65, .75))
-        colorbar_axes = (figure.add_axes((.85, .15, .025, .75))
-                         if is_2d and component != "mesh" else None)
-        _draw(axis, result, component, "real", colorbar_axes=colorbar_axes)
-        figure.canvas.draw_idle()
-    buttons.on_clicked(redraw)
-    figure._fem_selector = buttons
-    redraw("potential")
-    plt.show(block=block)
-    return figure
+    from fem.common.viewer import show
+    return show(result, block=block)

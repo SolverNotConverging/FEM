@@ -137,6 +137,57 @@ for MMG with the Gmsh fallback. Directional metrics require ``"auto"``.
 An antenna can also use successive complex port matrices for physical
 convergence through ``configure_s_parameter_convergence()``.
 
+Automatic PML for effective-index solves
+----------------------------------------
+
+Waveguide and periodic solvers accept the following configuration after
+the materials and boundaries have been placed::
+
+    solver.add_pml(thickness="auto", sigma_max="auto", direction="x+")
+    modes = solver.solve(direction="forward", num_modes=1)
+    print(modes.solve_info["pml_converged"], modes.solve_info["pml_profiles"])
+
+The PML direction selects exterior faces. The solve direction selects the
+propagation branch along z. Automatic width uses up to one third of the
+background wavelength, one quarter of the transverse span, and half the
+clearance to an interior feature. The mesh includes at least six intervals
+through each automatic layer. The default cubic stretch is initialized for
+a normal-incidence round-trip **field amplitude** of
+``target_reflection=1e-4``. For order :math:`p`, width :math:`d` and reference
+wavenumber :math:`k`, its peak strength is
+:math:`-(p+1)\log(R)/(2kd)`. Sweeps keep the physical width and recalculate
+strength at each frequency.
+
+On each mesh, the solver increases automatic strengths by a factor of 1.5
+and compares modes by field overlap outside the layers. Each real and imaginary
+index component must independently satisfy
+:math:`|a-b|\leq a_{\rm tol}+r_{\rm tol}\max(|a|,|b|)`.
+The defaults are ``neff_absolute_tolerance=1e-5``,
+``neff_relative_tolerance=0.01`` and ``max_pml_checks=3``. Reduce the
+absolute tolerance when the leakage of interest is below that scale.
+``pml_history`` records the strengths, matched indices, overlaps and changes.
+A failed or unmatched comparison yields ``pml_converged=False``.
+``adaptive_converged`` also requires the spatial stopping criterion.
+To check the same two index components across physical mesh refinements,
+set the spatial observable before calling ``solve()``::
+
+    solver.configure_goal_convergence(lambda modes: (modes.neff.real, modes.neff.imag),
+                                      relative_tolerance=0.01, absolute_tolerance=1e-5)
+
+Finite strength comparisons measure sensitivity to the absorber. Accuracy
+near grazing incidence or cutoff can also depend on air clearance, layer
+width and mesh resolution. The dependence on incidence angle and
+discretization follows the coordinate-stretch construction in
+`Johnson's notes on PML <https://arxiv.org/abs/2108.05348>`_.
+
+For periodic modes, each absorbing face with quadrature samples in both
+measurement bands is screened for outward field growth. The outer fifth
+must have at most 1.1 times the RMS amplitude of
+the inner fifth on each excited face. The 2D check uses the scalar primary
+field. The 3D check uses tangential electric and magnetic fields and excludes
+corners. Each accepted mode records the maximum ratio as ``pml_rms_ratio``
+in its metadata. A fixed numerical strength retains manual PML control.
+
 Study-specific refinement controls
 ----------------------------------
 

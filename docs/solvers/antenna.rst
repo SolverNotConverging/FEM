@@ -140,7 +140,8 @@ through one RF period. Arrow direction, length and colour follow the field
 at the displayed phase. The length and colour scales stay fixed during playback.
 For example::
 
-    sweep = solver.sweep(frequencies=[9.5e9, 10e9, 10.5e9], backend="cpu")
+    solver.mesh("Normal")
+    sweep = solver.sweep(frequencies=[9.5e9, 10e9, 10.5e9], max_refinements=8, backend="cpu")
     print(sweep.s_parameters[:, 0, 0])
     print(sweep[1].far_field([[0,0,1]]).realized_gain)
     sweep.save("antenna.h5")

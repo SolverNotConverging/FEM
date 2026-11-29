@@ -52,7 +52,7 @@ from .periodic import (
     PeriodicSweepResult,
 )
 from .scattering import ScatteringResult, ScatteringSolver2D, ScatteringSolver3D
-from .waveguide import Mode, ModeSet, ModeSolver1D, ModeSolver2D
+from .waveguide import Mode, ModeSet, ModeSolver1D, ModeSolver2D, WaveguideSweepResult
 
 __all__ = [
     "AntennaResult",
@@ -73,6 +73,7 @@ __all__ = [
     "MeshError",
     "Mode",
     "ModeSet",
+    "WaveguideSweepResult",
     "ModeSolver1D",
     "ModeSolver2D",
     "NoResultError",

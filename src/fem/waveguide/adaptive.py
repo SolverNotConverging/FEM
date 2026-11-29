@@ -8,6 +8,7 @@ from fem.adaptivity._volume import domain_residuals, material_from_volume
 from fem.adaptivity.policy import maxwell_residual
 from fem.adaptivity import mixed_mode_fields, run_adaptive, validate_controls
 from fem.common._cell_material import CellMaterial
+from fem.common._modal_pml import material_geometry
 from fem.common.constants import ETA_0
 from fem.common._mesh_sizing import nodal_size_targets
 from fem.adaptivity._budget import check_candidate
@@ -25,9 +26,9 @@ def estimate_1d(solver, result):
     dx = widths[:, None] * points / 2
     x = centers[:, None] + dx / solver.k0
     step = np.diff(nodes)[:, None] * 1e-5
+    geometry = material_geometry(solver)
     tags = solver.mesh_data.element_tags
-    material = (solver.geometry.transformed_material_at if tags is None
-                else CellMaterial(solver.geometry, tags).on_cells)
+    material = geometry.transformed_material_at if tags is None else CellMaterial(geometry, tags).on_cells
     _, pec, pmc = solver._boundary_masks(nodes)
     (pec if solver.geometry.outer_boundary == "pec" else pmc)[[0, -1]] = True
 
@@ -108,7 +109,7 @@ def solve_1d(solver, args, options, max_refinements, adaptive_tolerance, max_ele
         }
         solver._clear_result_views()
 
-    return run_adaptive(solver, lambda: solver._solve_once(*args, **options),
+    return run_adaptive(solver, lambda: solver._solve_modal_mesh(*args, **options),
                         lambda result: estimate_1d(solver, result), refine,
                         max_refinements=max_refinements, adaptive_tolerance=adaptive_tolerance,
                         max_elements=max_elements, max_dofs=max_dofs,
@@ -166,7 +167,7 @@ def solve_2d(solver, args, options, max_refinements, adaptive_tolerance, max_ele
                                    mesh.info.requested_maximum_edge, refinement_factor=solver._refinement_factor)
         return solver._discretize(**solver._discretization_settings, adaptive_sizes=sizes)
 
-    return run_adaptive(solver, lambda: solver._solve_once(*args, **options), estimate,
+    return run_adaptive(solver, lambda: solver._solve_modal_mesh(*args, **options), estimate,
                         refine,
                         max_refinements=max_refinements, adaptive_tolerance=adaptive_tolerance,
                         max_elements=max_elements, max_dofs=max_dofs,

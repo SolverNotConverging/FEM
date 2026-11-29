@@ -250,15 +250,9 @@ def discretize_3d(
             xcuts = {xmin, xmax}
             ycuts = {ymin, ymax}
             for pml in geometry.pmls:
-                sides = pml.sides("xy")
-                if "x-" in sides:
-                    xcuts.add(xmin + pml.thickness)
-                if "x+" in sides:
-                    xcuts.add(xmax - pml.thickness)
-                if "y-" in sides:
-                    ycuts.add(ymin + pml.thickness)
-                if "y+" in sides:
-                    ycuts.add(ymax - pml.thickness)
+                for side in pml.sides("xy"):
+                    cuts, span = (xcuts, (xmin, xmax)) if side[0] == "x" else (ycuts, (ymin, ymax))
+                    cuts.update(pml.mesh_cuts(span, side))
             xs = sorted(xcuts)
             ys = sorted(ycuts)
             base_cells: list[tuple[int, int]] = []

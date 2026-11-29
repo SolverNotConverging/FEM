@@ -6,8 +6,8 @@ The `user guide <../../docs/solvers/periodic.rst>`_ and
 `API reference <../../docs/api/periodic.rst>`_ explain supported controls.
 
 ``show()`` opens the interactive viewer and needs a display.
-These examples use the ``mesh / solve / show`` workflow. Geometry and material
-configuration precede meshing; the typed result is returned by ``solve()``.
+Configure the periodic cell and call ``mesh()``. Call ``solve()`` at one frequency
+or ``sweep()`` across a band, then save and open the result.
 
 Recommended order
 -----------------
@@ -18,31 +18,29 @@ substantially longer. 3D cases also require more memory.
 
 1. `2d_uniform_cell.py <2d_uniform_cell.py>`_ — TEM effective index in a uniform 2D cell. Single solve.
 2. `3d_uniform_cell.py <3d_uniform_cell.py>`_ — TE10 effective index in a uniform 3D cell. Single solve.
-3. `2d_leaky_wave_antenna.py <2d_leaky_wave_antenna.py>`_ — A leaky-wave cell with an outgoing PML. Single solve.
+3. `2d_leaky_wave_antenna.py <2d_leaky_wave_antenna.py>`_ — The forward, nearly broadside leaky branch of a grounded slab. The example checks the complex index against mesh refinement and automatic PML on its open x+ face.
 4. `3d_iris_loaded_waveguide_filter.py <3d_iris_loaded_waveguide_filter.py>`_ — An iris-loaded rectangular waveguide cell. Single solve.
 5. `3d_leaky_wave_antenna.py <3d_leaky_wave_antenna.py>`_ — A dielectric rod with one PEC patch per z period, surrounded by air and transverse PML. Full-vector single solve.
 
 The 3D antenna example uses a 6 mm by 4 mm dielectric rod (relative
 permittivity 6), a 10 mm period, and a 4 mm by 3 mm metal patch on the
 rod's upper face at 20 GHz. Edit the dimensions at the top of the script for
-parameter changes. The search guess ``0.5 - 0.02j`` targets a fast-wave
+parameter changes. The search guess ``0.22 - 0.079j`` targets a fast-wave
 branch directly inside the air light cone (``|Re(neff)| < 1``).
-It prints complex effective indices, attenuation, PML
-energy fractions, and space harmonics inside the air light cone, then saves
-``results.h5`` and opens the viewer. This is an exploratory unit-cell model;
-check mesh, air-buffer, and PML convergence before interpreting leakage rates.
+It prints the mode’s complex effective index, attenuation, PML energy fraction,
+and space harmonics inside the air light cone, then saves ``results.h5`` and
+opens the viewer. The PML and mesh convergence flags show whether the leakage
+rate has stabilized against absorber strength and spatial refinement.
 
 Run a script from this directory, or pass its path from the repository root.
-Scripts that save results use
-``outputs/<example>/`` next to the scripts.
+Each single-frequency example saves ``outputs/<example>/results.h5``.
 
 Dispersion sweeps
 -----------------
 
-Each script below runs from top to bottom, uses ``tqdm`` to report completed
-frequencies, saves each case and ``dispersion.csv`` in its own outputs folder,
-and opens real/imaginary ``neff`` scatter plots when the sweep finishes.
-Modes use the returned order at each frequency; samples are not connected.
+Each example runs one frequency sweep and saves all mode fields and complex
+effective indices to ``sweep.h5``. Select a frequency, mode, and **E** or **H** in the VTK viewer.
+Use ``sweep.plot_dispersion()`` for the effective-index plot.
 
 * `2d_uniform_cell_dispersion.py <2d_uniform_cell_dispersion.py>`_
 * `3d_uniform_cell_dispersion.py <3d_uniform_cell_dispersion.py>`_
@@ -52,26 +50,18 @@ Modes use the returned order at each frequency; samples are not connected.
 Post-processing saved dispersion
 --------------------------------
 
-Run these scripts after a dispersion sweep to plot its saved ``dispersion.csv``
-without solving again. Each reads the matching example output by default and
-writes ``dispersion.png`` beside the CSV. Supply another CSV path to plot
-any sweep from the same solver family. Both real and imaginary ``neff`` are
-included; mode labels are zero-based.
+Set ``RESULT_FOLDER`` at the top of a script to the saved sweep folder.
+It writes ``dispersion.png`` and opens the interactive viewer.
 
 * `2d_plot_dispersion.py <post_processing/2d_plot_dispersion.py>`_
 * `3d_plot_dispersion.py <post_processing/3d_plot_dispersion.py>`_
 
-From the repository folder:
-
-.. code-block:: sh
-
-    python examples/periodic/post_processing/2d_plot_dispersion.py
-    python examples/periodic/post_processing/2d_plot_dispersion.py path/to/dispersion.csv
-
-Periodic dispersion uses scatter markers because modes can exchange places.
-
 Backend selection
 -----------------
 
-Solver calls use ``backend="auto"``. FEM selects GPU when CuPy, the CUDA device,
-and cuDSS are available, otherwise it uses SciPy CPU.
+The examples use automatic backend selection. FEM uses a GPU when CuPy, CUDA,
+and cuDSS are available for the selected backend.
+
+To view a saved run, open `view_result.py <post_processing/view_result.py>`_,
+set ``RESULT_FOLDER`` to its output folder, and run the file in your editor.
+Use ``RESULT_FILE`` to select the HDF5 result within that folder.

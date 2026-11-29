@@ -21,6 +21,7 @@
       "NotDiscretizedError",
       "SampledFields",
       "StaleDiscretizationError",
+      "WaveguideSweepResult",
       "WaveguideModesError"
     ],
     "solvers": {
@@ -65,6 +66,7 @@
       ]
     },
     "results": {
+      "WaveguideSweepResult": ["plot", "plot_dispersion", "show", "save"],
       "ModeSet": [
         "plot",
         "show",
@@ -142,6 +144,7 @@
       ],
       "PeriodicSweepResult": [
         "from_results",
+        "plot_dispersion",
         "plot",
         "show",
         "save"

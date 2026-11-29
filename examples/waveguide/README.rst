@@ -5,26 +5,26 @@ Install FEM first (``pip install -e .``; see `getting started <../../docs/gettin
 The `user guide <../../docs/solvers/waveguide.rst>`_ and
 `API reference <../../docs/api/waveguide.rst>`_ explain supported controls.
 
-These examples use the ``mesh / solve / show`` workflow. Geometry and material
-configuration precede meshing; the typed result is returned by ``solve()``.
+Configure the geometry and materials, then call ``mesh()``. Use ``solve()`` for
+one frequency or ``sweep()`` for a frequency band. Both return a result you
+can save and open in the viewer.
 
 Recommended order
 -----------------
 
-Runtime depends on hardware and mesh size. Single solves are the starting point;
-dispersion and band-structure scripts perform many eigenproblems and can take
-substantially longer. 3D cases also require more memory.
+Start with a single frequency to inspect the modes. The dispersion examples
+repeat the calculation across a frequency band.
 
 1. `1d_parallel_plate_waveguide.py <1d_parallel_plate_waveguide.py>`_ — 1D modes and analytic cutoff checks. Single solve.
 2. `2d_rectangular_waveguide.py <2d_rectangular_waveguide.py>`_ — Second-order vector elements and the TE10 cutoff. Single solve.
 3. `1d_dielectric_slab.py <1d_dielectric_slab.py>`_ — Guided modes in a dielectric slab. Single solve.
-4. `2d_ridge_waveguide.py <2d_ridge_waveguide.py>`_ — A ridge waveguide cross section. Single solve.
-5. `2d_microstrip_surface_impedance.py <2d_microstrip_surface_impedance.py>`_ — A copper microstrip with a surface-impedance boundary. Single solve.
-6. `2d_circular_optical_fibre.py <2d_circular_optical_fibre.py>`_ — A circular step-index glass fibre at a vacuum wavelength of 1.55 µm. The two polarizations of its fundamental mode have nearly equal effective indices between the cladding and core indices. Select ``Et`` in the viewer to compare their transverse electric fields.
+4. `2d_leaky_slab.py <2d_leaky_slab.py>`_ — A rectangular core leaks through a finite silica buffer into a high-index substrate terminated by a PML. Single solve.
+5. `2d_copper_microstrip.py <2d_copper_microstrip.py>`_ — A copper microstrip with a surface-impedance boundary. Single solve.
+6. `2d_circular_optical_fibre.py <2d_circular_optical_fibre.py>`_ — A circular step-index glass fibre at a vacuum wavelength of 1 µm. The two polarizations of its fundamental mode have nearly equal effective indices between the cladding and core indices. Select ``Ex`` and ``Ey`` in the viewer to compare their transverse electric components.
 
 Run a script from this directory, or pass its path from the repository root.
-Scripts that save results use
-``outputs/<example>/`` next to the scripts.
+Each single-frequency example saves ``outputs/<example>/results.h5``.
+Set the output folder in `view_result.py <post_processing/view_result.py>`_ to reopen the saved fields.
 
 Higher-order modes and symmetry
 --------------------------------
@@ -55,38 +55,32 @@ tracking, or omit ``show()`` for a headless run.
 Dispersion sweeps
 -----------------
 
-Each script below runs from top to bottom, uses ``tqdm`` to report completed
-frequencies, saves each case and ``dispersion.csv`` in its own outputs folder,
-and opens real/imaginary ``neff`` curves when the sweep finishes. Each trace
-uses the mode order returned by the solver.
+Each example runs one frequency sweep and saves all mode fields and complex
+effective indices to ``sweep.h5``. Waveguide results open on **E** with **Mesh** and **Material** enabled.
+Select a frequency and field component to inspect an individual mode.
 
 * `1d_parallel_plate_waveguide_dispersion.py <1d_parallel_plate_waveguide_dispersion.py>`_
 * `1d_dielectric_slab_dispersion.py <1d_dielectric_slab_dispersion.py>`_
 * `2d_rectangular_waveguide_dispersion.py <2d_rectangular_waveguide_dispersion.py>`_
-* `2d_ridge_waveguide_dispersion.py <2d_ridge_waveguide_dispersion.py>`_
-* `2d_microstrip_surface_impedance_dispersion.py <2d_microstrip_surface_impedance_dispersion.py>`_
+* `2d_leaky_slab_dispersion.py <2d_leaky_slab_dispersion.py>`_
+* `2d_copper_microstrip_dispersion.py <2d_copper_microstrip_dispersion.py>`_
 
 Post-processing saved dispersion
 --------------------------------
 
-Run these scripts after a dispersion sweep to plot its saved ``dispersion.csv``
-without solving again. Each reads the matching example output by default and
-writes ``dispersion.png`` beside the CSV. Supply another CSV path to plot
-any sweep from the same solver family. Both real and imaginary ``neff`` are
-included; mode labels are zero-based.
+Set ``RESULT_FOLDER`` at the top of a script to the saved sweep folder.
+It writes ``dispersion.png`` and opens the interactive viewer.
 
 * `1d_plot_dispersion.py <post_processing/1d_plot_dispersion.py>`_
 * `2d_plot_dispersion.py <post_processing/2d_plot_dispersion.py>`_
 
-From the repository folder:
-
-.. code-block:: sh
-
-    python examples/waveguide/post_processing/1d_plot_dispersion.py
-    python examples/waveguide/post_processing/1d_plot_dispersion.py path/to/dispersion.csv
-
 Backend selection
 -----------------
 
-Solver calls use ``backend="auto"``. FEM selects GPU when CuPy, the CUDA device,
-and cuDSS are available, otherwise it uses SciPy CPU.
+The square and cylindrical waveguide examples request the CPU backend. Other
+examples use automatic backend selection. FEM uses a GPU when CuPy, CUDA,
+and cuDSS are available for the selected backend.
+
+To view a saved run, open `view_result.py <post_processing/view_result.py>`_,
+set ``RESULT_FOLDER`` to its output folder, and run the file in your editor.
+Use ``RESULT_FILE`` to select the HDF5 result within that folder.

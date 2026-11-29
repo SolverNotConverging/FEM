@@ -252,7 +252,7 @@ def test_dielectric_sphere_rayleigh_rcs_and_vtk(tmp_path):
 
 
 @pytest.mark.parametrize(("dim", "polarization"), [(2, "TE"), (2, "TM"), (3, None)])
-def test_shared_viewer_switches_fields_and_rcs(dim, polarization, tmp_path):
+def test_shared_viewer_switches_fields_and_rcs(dim, polarization, tmp_path, drag_to_rotate):
     outer = (-1/3, 1 + 1/3)
     options = dict(frequency=fem.C_0, x_range=outer, y_range=outer)
     if dim == 3:
@@ -266,9 +266,33 @@ def test_shared_viewer_switches_fields_and_rcs(dim, polarization, tmp_path):
     result = solver.solve(backend="cpu", max_refinements=0)
     viewer = fem.show(result.save(tmp_path/"case.h5"), block=False)
     try:
-        symbols = ("E", "H") if dim == 3 else (("Et", "Hz") if polarization == "TE" else ("Ez", "Ht"))
+        symbols = ("E", "H")
         assert viewer._component.currentText() == f"Total {symbols[0]}"
-        viewer._material.setChecked(True)
+        assert viewer._material.isChecked() and viewer._mesh.isChecked()
+        if dim == 2:
+            np.testing.assert_allclose(viewer._plotter.camera.direction, (0., 0., -1.))
+            np.testing.assert_allclose(viewer._plotter.camera.up, (0., 1., 0.))
+            rotated = drag_to_rotate(viewer)
+            conductor = viewer._plotter.actors["boundary_sibc"]
+            viewer._component.setCurrentText("Scattered H")
+            np.testing.assert_allclose(viewer._plotter.camera.direction, rotated)
+            assert viewer._plotter.actors["boundary_sibc"] is conductor
+            viewer._material.setChecked(False)
+            assert "boundary_sibc" not in viewer._plotter.actors
+            viewer._material.setChecked(True)
+        rotated = drag_to_rotate(viewer)
+        camera = viewer._plotter.renderer.camera
+        camera.Dolly(1.4)
+        camera.Zoom(1.3)
+        pose = (camera.position, camera.focal_point, camera.up)
+        lens = (camera.view_angle, camera.parallel_scale, *camera.clipping_range)
+        viewer._component.setCurrentText("Incident H")
+        viewer._play.click()
+        viewer._advance_phase()
+        viewer._play.click()
+        np.testing.assert_allclose(camera.direction, rotated)
+        np.testing.assert_allclose((camera.position, camera.focal_point, camera.up), pose)
+        np.testing.assert_allclose((camera.view_angle, camera.parallel_scale, *camera.clipping_range), lens)
         fields = [f"{name} {symbol}" for name in ("Incident", "Total", "Scattered")
                   for symbol in symbols] + ["RCS"]
         if dim == 3:
@@ -283,10 +307,6 @@ def test_shared_viewer_switches_fields_and_rcs(dim, polarization, tmp_path):
             skin = datasets["surface_current"]
             np.testing.assert_allclose(skin["Js_real"] + 1j * skin["Js_imag"],
                                        result.surface_current_vertices.reshape(-1, 3))
-        if dim == 2:
-            vectors = [f"{name} {symbol[0]} vector" for name in ("Incident", "Total", "Scattered")
-                       for symbol in symbols]
-            fields = fields[:-1] + vectors + ["RCS"]
         assert fields == [viewer._component.itemText(i) for i in range(viewer._component.count())]
         for component in fields:
             viewer._component.setCurrentText(component)
@@ -309,14 +329,47 @@ def test_shared_viewer_switches_fields_and_rcs(dim, polarization, tmp_path):
                     assert any(label in data.point_data for data in datasets), (
                         component, label, [data.array_names for data in datasets]
                     )
-            elif component.endswith(" vector"):
-                label = "|H| (A/m)" if " H " in component else "|E| (V/m)"
-                assert label in viewer._plotter.scalar_bars
+            elif component == "RCS":
+                assert viewer._canvas.figure.axes[0].name == "polar"
             else:
-                from matplotlib.quiver import Quiver
-                ax = viewer._canvas.figure.axes[0]
-                assert (ax.name == "polar") == (component == "RCS")
-                assert any(isinstance(c, Quiver) for c in ax.collections) == component.endswith("t")
+                assert viewer._canvas is None and viewer._plotter is not None
+                label = "|H| (A/m)" if component.endswith(" H") else "|E| (V/m)"
+                assert label in viewer._plotter.scalar_bars
+                assert "boundary_sibc" in viewer._plotter.actors
+
+        if dim == 2:
+            longitudinal = "H" if polarization == "TE" else "E"
+            viewer._component.setCurrentText(f"Total {longitudinal}")
+            viewer._quantity.setCurrentText("real")
+            viewer._play.click()
+            assert viewer._timer.isActive()
+            viewer._phase.setValue(90)
+            import pyvista as pv
+            source = viewer._plotter.actors["scattering_vectors"].mapper.GetInputConnection(0, 0).GetProducer()
+            while not source.IsA("vtkGlyph3D"):
+                source = source.GetInputConnection(0, 0).GetProducer()
+            vectors = pv.wrap(source.GetInput())["vectors"]
+            stride = max(1, int(np.ceil(len(result.total)/600)))
+            np.testing.assert_allclose(vectors[:, 2], -result.total[::stride].imag, atol=1e-12)
+            np.testing.assert_array_equal(vectors[:, :2], 0.)
+            vector_views = ["Scattered E", "Scattered H"]
+        else:
+            vector_views = ["Incident E", "Total H", "Surface current"]
+        for component in vector_views:
+            import pyvista as pv
+
+            viewer._component.setCurrentText(component)
+            viewer._quantity.setCurrentText("real")
+            viewer._phase.setValue(10)
+            actor = viewer._plotter.actors["scattering_vectors"]
+            first = pv.wrap(actor.mapper.GetInput()).points.copy()
+            viewer._phase.setValue(190)
+            assert viewer._plotter.actors["scattering_vectors"] is actor
+            assert not np.allclose(pv.wrap(actor.mapper.GetInput()).points, first)
+            assert not viewer._status.currentMessage()
+        viewer._play.setChecked(True)
+        viewer._component.setCurrentText("RCS")
+        assert not viewer._timer.isActive() and not viewer._phase.isEnabled()
     finally:
         viewer._clear_body()
         viewer._window.close()

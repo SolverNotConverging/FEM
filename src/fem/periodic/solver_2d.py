@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from fem.common.progress import report_system
 from fem.common.validation import positive_real as _positive_real
 from fem.common.validation import positive_integer as _positive_integer
 from fem.common.validation import finite_complex as _finite_complex
 from fem.common import materials
 from .scene import PeriodicScene2D
+from ._pml_decay import MAX_RMS_RATIO, face_bands, rms_ratio
 
 from fem.common.modal_sweep import ModalSolverMixin
 
@@ -271,6 +273,7 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
         self._invalidate_solution()
         self._mesh_data = mesh_data
         self._systems = systems
+        self._pml_strength_step = 0
         self._discretized_revision = self.geometry.revision
         self._discretization_settings = {
             "max_element_size": maximum,
@@ -282,9 +285,10 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
         return mesh_data
 
     def _reassemble_frequency(self):
-        self._systems = self._assemble_mesh(self.mesh_data, self._discretization_settings["quadrature_order"])
+        self._systems = self._assemble_mesh(self.mesh_data, self._discretization_settings["quadrature_order"],
+                                            self._pml_strength_step)
 
-    def _assemble_mesh(self, mesh_data, quadrature):
+    def _assemble_mesh(self, mesh_data, quadrature, strength_step=0):
         polarizations = ("TE", "TM") if self.polarization == "both" else (self.polarization.upper(),)
         return {
             selected: assemble_periodic_system_2d(
@@ -292,7 +296,7 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
                 polarization=selected,  # type: ignore[arg-type]
                 frequency=self.frequency,
                 k0=self.k0,
-                material_at=CellMaterial(self.geometry, mesh_data.element_tags),
+                material_at=CellMaterial(self._material_geometry(strength_step), mesh_data.element_tags),
                 quadrature_order=quadrature,
             )
             for selected in polarizations
@@ -450,6 +454,7 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
         method: str,
         index: int,
         propagation_ratio_tolerance: float,
+        pml_bands=(),
     ) -> tuple[PeriodicMode, ComplexArray]:
         full = system.expand(reduced)
         data = self._field_data(system, full, neff)
@@ -519,7 +524,9 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
             normalization=normalization,
             residual=residual,
             pml_fraction=float(data["pml_fraction"]),
-            metadata={"eigensolver": method},
+            metadata={"eigensolver": method, **({"pml_rms_ratio": float(rms_ratio(
+                pml_bands, primary=data["fields"][..., 1 if system.polarization == "TE" else 4]))}
+                if pml_bands else {})},
         )
         return mode, full
 
@@ -587,6 +594,9 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
         candidate_count = max(4 * requested, requested + 12)
         candidates: list[tuple[float, complex, ComplexArray, float, str, PeriodicFEMSystem2D]] = []
         for system in systems.values():
+            report_system(self, system.basis.mesh, system.quadrature_order, system.full_size, system.ndofs,
+                          backend, frequency=self.frequency, polarization=system.polarization,
+                          direction=direction, requested_modes=requested)
             values, vectors, _, used_method = solve_qep_candidates(
                 system,
                 target=target,
@@ -599,6 +609,7 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
             for value, vector in zip(values, vectors.T, strict=True):
                 candidates.append((abs(value - target), complex(value), np.asarray(vector), np.nan, used_method, system))
         candidates.sort(key=lambda item: item[0])
+        pml_bands = face_bands(self, next(iter(systems.values())).basis)
 
         accepted: list[PeriodicMode] = []
         coefficients: list[ComplexArray] = []
@@ -636,11 +647,15 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
                     used_method,
                     len(accepted) + 1,
                     float(propagation_ratio_tolerance),
+                    pml_bands,
                 )
             except SolverError:
                 rejected_energy += 1
                 continue
             if pml_limit is not None and mode.pml_fraction > pml_limit:
+                rejected_pml += 1
+                continue
+            if mode.metadata.get("pml_rms_ratio", 0.) > MAX_RMS_RATIO:
                 rejected_pml += 1
                 continue
             if not self._direction_matches(mode.direction, direction):
@@ -668,6 +683,7 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
             metadata={
                 "eigensolver": method,
                 "backend": backend,
+                "requested_direction": direction,
                 "geometry_revision": self.geometry.revision,
                 "element_order": self.mesh_data.info.element_order,
                 "mesh_element_tags": self.mesh_data.element_tags,

@@ -164,6 +164,8 @@ class SolverMixin:
             context["boundary"] = _context_value(self._boundary_kind)
         if hasattr(self, '_scene_context'):
             context.update(self._scene_context())
+        if "pml_profiles" in getattr(result, "metadata", {}):
+            context["pmls"] = [{"type": "PMLSpec", **p} for p in result.metadata["pml_profiles"]]
         snapshot = MeshSnapshot(snapshot.coordinates, snapshot.elements, snapshot.axes,
             snapshot.info, {**snapshot.metadata, "context": context})
         object.__setattr__(result, "_mesh_snapshot", snapshot)
@@ -178,14 +180,18 @@ class ElectromagneticSolverMixin(SolverMixin):
     ) -> PMLSpec:
         """Add a polynomial PML on selected exterior sides. Auto thickness is one third wavelength."""
         width = self.wavelength / 3 if isinstance(thickness, str) and thickness == "auto" else thickness
+        direction = self._pml_direction(direction)
+        spec = PMLSpec(width, order, sigma_max, direction)
+        spec.sides(self._pml_axes)
+        return self._add_pml_spec(spec)
+
+    def _pml_direction(self, direction):
         direction = str(direction).strip().lower()
         if direction == "both":
             direction = "all"
         if self._pml_axes == "x":
             direction = {"all": "x", "left": "x-", "right": "x+"}.get(direction, direction)
-        spec = PMLSpec(width, order, sigma_max, direction)
-        spec.sides(self._pml_axes)
-        return self._add_pml_spec(spec)
+        return direction
 
     def _add_pml_spec(self, spec):
         return self.geometry.add_pml(spec)
@@ -205,6 +211,7 @@ class ResultMixin:
         "max_refinements", "adaptive_tolerance", "mesh_adaptation_frequency", "mesh_adaptation_frequencies", "backend", "eigensolver",
         "method", "methods", "candidate_count", "neff_guess",
         "requested_direction", "residual_tolerance", "divergence_tolerance",
+        "pml_converged", "pml_history", "pml_profiles", "pml_tolerances",
     })
 
     @property

@@ -4,7 +4,8 @@ from pathlib import Path
 
 import fem
 
-OUTPUT_DIR = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
 
 substrate = fem.Material(
     name="anisotropic substrate",
@@ -17,12 +18,11 @@ solver = fem.ElectrostaticSolver(
     y_range=(0.0, 0.01),
 )
 # The off-diagonal entries couple the x and y dielectric responses.
-solver.add_geometry(name='high_dk_substrate', material=substrate, shape=fem.shapes.Rectangle(bounds=((0.006, 0.014), (0.002, 0.008))))
-electrode = solver.add_geometry(
-    name="electrode",
-    material=fem.materials.PEC,
-    shape=fem.shapes.Circle(center=(0.01, 0.005), radius=0.001),
+solver.add_rectangle(
+    x_range=(0.006, 0.014), y_range=(0.002, 0.008),
+    name="high_dk_substrate", material=substrate,
 )
+electrode = solver.add_circle(center=(0.01, 0.005), radius=0.001, material=fem.materials.PEC, name="electrode")
 solver.set_potential(geometry=electrode, potential=100.0)
 
 # Start at half the electrode radius and let boundary sizing refine its perimeter.
@@ -30,9 +30,8 @@ solver.mesh(max_element_size=0.0005)
 # Use the electrode charge printed below as the convergence observable.
 solver.configure_goal_convergence(lambda case: case.conductor_charge("electrode"),
                                   relative_tolerance=0.01)
-result = solver.solve(backend="auto", max_refinements=2)
+result = solver.solve(max_refinements=2)
+result.save(OUTPUT_FOLDER / "results.h5")
 print(f"nodes={len(result.coordinates)}, triangles={len(result.elements)}")
 print(f"electrode charge={result.conductor_charge('electrode'):.6e} C/m")
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-result.save(OUTPUT_DIR / "results.h5")
 result.show()

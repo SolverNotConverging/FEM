@@ -10,6 +10,7 @@ forward passive mode has ``Im(beta) <= 0`` and attenuation ``-Im(beta)``.
 
 from __future__ import annotations
 
+from fem.common.progress import report_system
 from fem.common.validation import positive_integer as _positive_integer
 from fem.common.validation import positive_real as _positive_real
 from fem.common.validation import finite_complex as _finite_complex
@@ -534,6 +535,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         self._invalidate_solution()
         self._mesh_data = mesh_data
         self._system = system
+        self._pml_strength_step = 0
         self._discretized_revision = self.geometry.revision
         self._discretization_settings = {
             "max_element_size": maximum,
@@ -553,10 +555,10 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
 
     def _reassemble_frequency(self):
         self._system = self._assemble_mesh(self.mesh_data, self._discretization_settings["element_order"],
-                                           self.system.quadrature_order)
+                                           self.system.quadrature_order, self._pml_strength_step)
         self._symmetry_cache = None
 
-    def _assemble_mesh(self, mesh_data, order, quadrature):
+    def _assemble_mesh(self, mesh_data, order, quadrature, strength_step=0):
         pec_parts = [
             mesh_data.boundary_facets[name]
             for name in ("outer_pec", "pec")
@@ -587,7 +589,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
                     validate_surface_impedance(boundary_region.impedance),
                 )
             )
-        evaluator = CellMaterial(self.geometry, mesh_data.element_tags)
+        evaluator = CellMaterial(self._material_geometry(strength_step), mesh_data.element_tags)
         return assemble_mode_system_2d(
             mesh_data.mesh,
             frequency=self.frequency,
@@ -955,6 +957,8 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         target = self._default_guess(system) if raw_guess is None else _finite_complex(
             raw_guess, "neff_guess"
         )
+        report_system(self, system.basis.mesh, system.quadrature_order, system.full_size, system.ndofs, backend,
+                      frequency=self.frequency, direction=direction, requested_modes=requested)
         candidate_count = max(4 * requested, requested + 12)
         values, vectors, method = solve_qep_candidates(
             system,

@@ -28,7 +28,7 @@ results can plot, show, and save; they do not restart a solver or restore callba
 ``plot()`` returns a PyVista plotter for full E/H vector views or a Matplotlib Figure for other views without opening a window.
 ``show(block=True)`` waits for the viewer; ``block=False`` returns immediately.
 
-Select ``E vector`` or ``H vector`` for a rotatable plot of all three field components.
+Pass ``component='E vector'`` or ``component='H vector'`` to ``plot()`` for a rotatable standalone plot.
 
 The time convention is ``exp(+i*omega*t)`` with guided propagation
 ``exp(-i*beta*z)``. Passive materials have nonpositive imaginary constitutive
@@ -392,9 +392,9 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. code-block:: python
 
-    PeriodicModeSolver2D.add_pml(*, thickness: "float | Literal['auto']" = 'auto', order: 'int' = 3, sigma_max: 'float' = 5.0, direction: 'str' = 'all') -> 'PMLSpec'
+    PeriodicModeSolver2D.add_pml(*, thickness: Union[float, Literal['auto']] = 'auto', order: int = 3, sigma_max: Union[float, Literal['auto'], NoneType] = None, direction: str = 'all', target_reflection: float = 0.0001, neff_relative_tolerance: float = 0.01, neff_absolute_tolerance: float = 1e-05, max_pml_checks: int = 3) -> fem.common.pml.PMLSpec
 
-Add a polynomial PML on selected exterior sides. Auto thickness is one third wavelength.
+Add a transverse PML. Automatic strength checks matched complex effective indices at solve time.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -406,27 +406,47 @@ Add a polynomial PML on selected exterior sides. Auto thickness is one third wav
      - Default
      - Meaning
    * - ``thickness``
-     - ``float | Literal['auto']``
+     - ``Union[float, Literal['auto']]``
      - Optional
      - ``'auto'``
-     - Thickness in metres inside each selected outer face. Auto uses one third of the free-space wavelength.
+     - Width in metres. With automatic strength, auto uses up to one third of the background wavelength, limited by the transverse span and clearance.
    * - ``order``
      - ``int``
      - Optional
      - ``3``
      - Polynomial order of the PML profile.
    * - ``sigma_max``
-     - ``float``
+     - ``Union[float, Literal['auto'], NoneType]``
      - Optional
-     - ``5.0``
-     - Backend PML-strength magnitude; the outgoing stretch has negative imaginary sign.
+     - ``None``
+     - Auto sets the stretch from the reflection target and checks modal convergence. The default selects auto for automatic thickness and 5.0 for a numeric thickness. A numeric strength selects a fixed profile.
    * - ``direction``
      - ``str``
      - Optional
      - ``'all'``
-     - Propagation direction for solve; selected coordinate direction for PML.
+     - Transverse face, axis pair, or all transverse faces. Use x+ for the open side of a grounded slab.
+   * - ``target_reflection``
+     - ``float``
+     - Optional
+     - ``0.0001``
+     - Normal-incidence round-trip field amplitude used to initialize automatic strength. Must lie strictly between zero and one.
+   * - ``neff_relative_tolerance``
+     - ``float``
+     - Optional
+     - ``0.01``
+     - Relative tolerance on each real and imaginary effective-index component under a stronger PML.
+   * - ``neff_absolute_tolerance``
+     - ``float``
+     - Optional
+     - ``1e-05``
+     - Absolute effective-index tolerance for each component, including near zero.
+   * - ``max_pml_checks``
+     - ``int``
+     - Optional
+     - ``3``
+     - Maximum number of fixed-mesh strength comparisons per mesh and frequency. Defaults to three.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured transverse PML profile.
 
 ``PeriodicModeSolver2D.remove``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -775,7 +795,7 @@ Returns: the physics-specific result stored in ``result``.
 
     PeriodicModeSolver2D.sweep(*, frequencies, max_refinements=2, adaptive_tolerance=0.05, adaptation_frequencies=None, **solve_options)
 
-Adapt at representative frequencies and yield modes in increasing order on the final mesh.
+Return a frequency sweep with modes in increasing frequency order on the final mesh.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -812,7 +832,7 @@ Adapt at representative frequencies and yield modes in increasing order on the f
      - ``—``
      - Additional keyword arguments accepted by this solver's solve method.
 
-Returns: an iterator of mode sets in increasing frequency order.
+Returns: a frequency-ordered sweep with indexing, save(), show(), and plot_dispersion().
 
 ``PeriodicModeSolver2D.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1199,9 +1219,9 @@ Returns: the configured geometry/excitation handle, or None for in-place configu
 
 .. code-block:: python
 
-    PeriodicModeSolver3D.add_pml(*, thickness: "float | Literal['auto']" = 'auto', order: 'int' = 3, sigma_max: 'float' = 5.0, direction: 'str' = 'all') -> 'PMLSpec'
+    PeriodicModeSolver3D.add_pml(*, thickness: Union[float, Literal['auto']] = 'auto', order: int = 3, sigma_max: Union[float, Literal['auto'], NoneType] = None, direction: str = 'all', target_reflection: float = 0.0001, neff_relative_tolerance: float = 0.01, neff_absolute_tolerance: float = 1e-05, max_pml_checks: int = 3) -> fem.common.pml.PMLSpec
 
-Add a polynomial PML on selected exterior sides. Auto thickness is one third wavelength.
+Add a transverse PML. Automatic strength checks matched complex effective indices at solve time.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -1213,27 +1233,47 @@ Add a polynomial PML on selected exterior sides. Auto thickness is one third wav
      - Default
      - Meaning
    * - ``thickness``
-     - ``float | Literal['auto']``
+     - ``Union[float, Literal['auto']]``
      - Optional
      - ``'auto'``
-     - Thickness in metres inside each selected outer face. Auto uses one third of the free-space wavelength.
+     - Width in metres. With automatic strength, auto uses up to one third of the background wavelength, limited by the transverse span and clearance.
    * - ``order``
      - ``int``
      - Optional
      - ``3``
      - Polynomial order of the PML profile.
    * - ``sigma_max``
-     - ``float``
+     - ``Union[float, Literal['auto'], NoneType]``
      - Optional
-     - ``5.0``
-     - Backend PML-strength magnitude; the outgoing stretch has negative imaginary sign.
+     - ``None``
+     - Auto sets the stretch from the reflection target and checks modal convergence. The default selects auto for automatic thickness and 5.0 for a numeric thickness. A numeric strength selects a fixed profile.
    * - ``direction``
      - ``str``
      - Optional
      - ``'all'``
-     - Propagation direction for solve; selected coordinate direction for PML.
+     - Transverse face, axis pair, or all transverse faces. Use x+ for the open side of a grounded slab.
+   * - ``target_reflection``
+     - ``float``
+     - Optional
+     - ``0.0001``
+     - Normal-incidence round-trip field amplitude used to initialize automatic strength. Must lie strictly between zero and one.
+   * - ``neff_relative_tolerance``
+     - ``float``
+     - Optional
+     - ``0.01``
+     - Relative tolerance on each real and imaginary effective-index component under a stronger PML.
+   * - ``neff_absolute_tolerance``
+     - ``float``
+     - Optional
+     - ``1e-05``
+     - Absolute effective-index tolerance for each component, including near zero.
+   * - ``max_pml_checks``
+     - ``int``
+     - Optional
+     - ``3``
+     - Maximum number of fixed-mesh strength comparisons per mesh and frequency. Defaults to three.
 
-Returns: the configured geometry/excitation handle, or None for in-place configuration.
+Returns: the configured transverse PML profile.
 
 ``PeriodicModeSolver3D.remove``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1597,7 +1637,7 @@ Returns: the physics-specific result stored in ``result``.
 
     PeriodicModeSolver3D.sweep(*, frequencies, max_refinements=2, adaptive_tolerance=0.05, adaptation_frequencies=None, **solve_options)
 
-Adapt at representative frequencies and yield modes in increasing order on the final mesh.
+Return a frequency sweep with modes in increasing frequency order on the final mesh.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -1634,7 +1674,7 @@ Adapt at representative frequencies and yield modes in increasing order on the f
      - ``—``
      - Additional keyword arguments accepted by this solver's solve method.
 
-Returns: an iterator of mode sets in increasing frequency order.
+Returns: a frequency-ordered sweep with indexing, save(), show(), and plot_dispersion().
 
 ``PeriodicModeSolver3D.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1824,6 +1864,35 @@ Combine solved periodic mode sets into a frequency or parameter sweep.
 
 Returns: the selected data or diagnostic report.
 
+``PeriodicSweepResult.plot_dispersion``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    PeriodicSweepResult.plot_dispersion(*, show=False, connect=False)
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 16 20 12 16 36
+
+   * - Argument
+     - Type / units
+     - Required / optional
+     - Default
+     - Meaning
+   * - ``show``
+     - ``bool``
+     - Optional
+     - ``False``
+     - Open the plot window when true.
+   * - ``connect``
+     - ``bool``
+     - Optional
+     - ``False``
+     - Connect adjacent frequency samples when true; preserve mode ordering before connecting.
+
+Returns: the selected data or diagnostic report.
+
 ``PeriodicSweepResult.plot``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -1911,23 +1980,11 @@ Returns: the interactive viewer window.
 
 Returns: the written Path.
 
-Transverse vector views
------------------------
+Vector field views
+------------------
 
-In the interactive viewer opened by ``show()``, select ``Et`` or ``Ht``
-for electric or magnetic vector arrows. Waveguides display x/y components.
-Two-dimensional periodic results display x/z components in the mesh plane,
-including in ``plot()``. Three-dimensional periodic results display x/y components.
-
-``real`` and ``imag`` draw the selected phasor part. ``magnitude`` applies one
-global phase rotation to make the largest transverse component real, then draws
-that real vector field. All arrows are coloured by the complex transverse norm;
-their lengths are scaled together within each view. Phase is not offered as a
-vector quantity. Mesh and material overlays leave the transverse arrows visible.
-
-One-dimensional waveguide samples lie on y=0. Three-dimensional periodic modes
-use PyVista arrows with zero z component.
-The same selections work for loaded archives and individual sweep cases.
+Choose ``E`` or ``H`` to inspect the full vector field in VTK.
+The field controls select the mode, phasor quantity, and animation phase. Mesh and material overlays show the geometry.
 
 Result data and diagnostics
 ---------------------------

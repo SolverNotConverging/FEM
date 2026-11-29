@@ -32,6 +32,9 @@ DESCRIPTIONS = {
     "solve_options": "Additional keyword arguments accepted by this solver's solve method.",
     "num_modes": "Number of modes requested; positive integer.",
     "neff_guess": "Dimensionless complex effective-index search target.",
+    "neff_relative_tolerance": "Relative tolerance on each real and imaginary effective-index component under a stronger PML.",
+    "neff_absolute_tolerance": "Absolute effective-index tolerance for each component, including near zero.",
+    "max_pml_checks": "Maximum number of fixed-mesh strength comparisons per mesh and frequency. Defaults to three.",
     "eigensolver_tolerance": "Algebraic eigensolver convergence tolerance.",
     "linear_solver_tolerance": "Algebraic linear-system residual tolerance.",
     "residual_tolerance": "Maximum accepted eigenproblem residual, separate from adaptation.",
@@ -279,7 +282,7 @@ def render_references():
         if package == "fem.electrostatics":
             out += "Electrostatic fields are static. ``epsilon`` accepts a positive scalar, a\npositive diagonal, or a real symmetric positive-definite tensor. Potential is\nnodal; ``element_electric_field`` and ``element_displacement_field`` are cell\nfields. ``electric_field`` and ``displacement_field`` are nodal averages.\n\n"
         else:
-            out += "Select ``E vector`` or ``H vector`` for a rotatable plot of all three field components.\n\n"
+            out += "Pass ``component='E vector'`` or ``component='H vector'`` to ``plot()`` for a rotatable standalone plot.\n\n"
             out += "The time convention is ``exp(+i*omega*t)`` with guided propagation\n``exp(-i*beta*z)``. Passive materials have nonpositive imaginary constitutive\nvalues; passive forward attenuation is ``-Im(beta)``.\n\n"
             out += "Materials support scalar or diagonal epsilon and mu. Unsupported off-diagonal\nforms raise an explicit configuration error. Periodic archives store periodic\nfield envelopes; the Bloch phase is recorded separately from these fields.\n\n"
         out += (
@@ -301,13 +304,25 @@ def render_references():
                     "mesh": "the initial mesh stored in ``mesh_data``",
                     "solve": "the physics-specific result stored in ``result``",
                     "show": "the interactive viewer window",
-                    "sweep": "an iterator of mode sets in increasing frequency order",
+                    "sweep": "a frequency-ordered sweep with indexing, save(), show(), and plot_dispersion()",
                 }.get(
                     method,
                     "the configured geometry/excitation handle, or None for in-place configuration",
                 )
-                out += entry(name, obj, returned, {"marking_fraction": "Fraction of squared error indicators marked for refinement."}
-                             if package == "fem.electrostatics" else None)
+                descriptions = {}
+                if package == "fem.electrostatics":
+                    descriptions["marking_fraction"] = "Fraction of squared error indicators marked for refinement."
+                elif method == "add_pml" and package in ("fem.waveguide", "fem.periodic"):
+                    returned = "the configured transverse PML profile"
+                    descriptions.update(
+                        thickness="Width in metres. With automatic strength, auto uses up to one third of the background wavelength, limited by the transverse span and clearance.",
+                        sigma_max="Auto sets the stretch from the reflection target and checks modal convergence. The default selects auto for automatic thickness and 5.0 for a numeric thickness. A numeric strength selects a fixed profile.",
+                        target_reflection="Normal-incidence round-trip field amplitude used to initialize automatic strength. Must lie strictly between zero and one.",
+                        direction="Transverse face, axis pair, or all transverse faces. Use x+ for the open side of a grounded slab.",
+                    )
+                elif solver == "ModeSolver1D" and method == "solve":
+                    descriptions["direction"] = "Select the forward square root by real longitudinal power outside the PML, or by decay in +z for an evanescent mode."
+                out += entry(name, obj, returned, descriptions)
         out += section("Returned results")
         out += "Result objects are returned by solving or loading. Their constructors are\nimplementation details. Inspect ``mesh_data``, ``metadata``, ``solve_info``, and\n``frequency`` where applicable. Modal sets support iteration, indexing, ``neff``\nand ``beta``; each mode provides sampled fields and residual diagnostics.\n\n"
         for kind, methods in spec["results"].items():
@@ -386,24 +401,15 @@ See the `waveguide guide <../solvers/waveguide.rst>`_ for detector and sampling
 limits and the meaning of unresolved or truncated multiplets.
 
 """
-        if package in ('fem.waveguide', 'fem.periodic'):
-            out += section("Transverse vector views")
-            out += """In the interactive viewer opened by ``show()``, select ``Et`` or ``Ht``
-for electric or magnetic vector arrows. Waveguides display x/y components.
-Two-dimensional periodic results display x/z components in the mesh plane,
-including in ``plot()``. Three-dimensional periodic results display x/y components.
-
-``real`` and ``imag`` draw the selected phasor part. ``magnitude`` applies one
-global phase rotation to make the largest transverse component real, then draws
-that real vector field. All arrows are coloured by the complex transverse norm;
-their lengths are scaled together within each view. Phase is not offered as a
-vector quantity. Mesh and material overlays leave the transverse arrows visible.
-
-One-dimensional waveguide samples lie on y=0. Three-dimensional periodic modes
-use PyVista arrows with zero z component.
-The same selections work for loaded archives and individual sweep cases.
-
-"""
+        if package in ("fem.waveguide", "fem.periodic"):
+            out += section("Vector field views")
+            if package == "fem.periodic":
+                out += "Choose ``E`` or ``H`` to inspect the full vector field in VTK.\n"
+            else:
+                out += ("The 1D and 2D waveguide viewers show full ``E`` and ``H`` vectors facing the x-y plane.\n"
+                        "Select ``Ex``, ``Ey``, ``Ez``, ``Hx``, ``Hy``, or ``Hz`` for a scalar field component.\n")
+            out += ("The field controls select the mode, phasor quantity, and animation phase. "
+                    "Mesh and material overlays show the geometry.\n\n")
         out += section("Result data and diagnostics")
         out += "``mesh_data.coordinates`` stores physical nodes in metres; ``elements`` stores\nzero-based connectivity. ``axes`` identifies physical coordinate order.\n``mesh_data.metadata['context']`` records material and boundary configuration.\nThe result is an inspection snapshot; editing it cannot restart a solver.\n\n"
         if package == "fem.electrostatics":

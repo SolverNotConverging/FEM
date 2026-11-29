@@ -6,6 +6,7 @@ from skfem import Basis, BilinearForm, ElementTriP1, ElementTriP2, FacetBasis, L
 from skfem.helpers import curl, dot, grad
 
 from fem.common import materials, shapes
+from fem.common.progress import report_system
 from fem.common.contracts import bounds
 from fem.common.constants import ETA_0
 from fem.common.discretization import DEFAULT_QUADRATURE_ORDER, field_orders
@@ -244,6 +245,8 @@ class _PlaneWaveSolver(RadiationBoxSolver):
             mass = asm(trace_mass, face)[trace_dofs][:, trace_dofs]
             coeff[trace_dofs] = spsolve(mass.tocsc(), asm(trace_load, face)[trace_dofs])
         free = basis.complement_dofs(prescribed)
+        report_system(self, mesh, quadrature, basis.N, free.size, selected,
+                      frequency=self.frequency, polarization=self.polarization, physical_elements=len(tags))
         rhs = rhs - matrix @ coeff
         if np.any(rhs[free]):
             reduced = matrix[free][:, free]

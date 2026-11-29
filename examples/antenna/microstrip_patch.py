@@ -1,8 +1,14 @@
 """Inset-fed copper patch on lossy FR-4 with a numerical microstrip wave port."""
 
+from pathlib import Path
+
 import numpy as np
 import fem
 
+OUTPUT_FOLDER = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
+
+frequencies = np.linspace(2.35e9, 2.55e9, 5)
 solver = fem.AntennaSolver3D(
     frequency=2.45e9, x_range=(-0.091, 0.091), y_range=(-0.091, 0.091),
     z_range=(-0.069, 0.077), pml_layers=5,
@@ -20,7 +26,7 @@ solver.add_geometry(
     shape=fem.shapes.Box(bounds=(board, board, (0.0, height))),
     material=substrate,
 )
-# A 3 mm strip enters a 5 mm inset and joins the patch on the same metal layer.
+# A 3 mm strip enters a 9 mm inset and joins the patch on the same metal layer.
 metal_z = (height, height + 0.0002)
 port_x = board[0]
 patch_length = 0.0276
@@ -52,7 +58,8 @@ solver.mesh("Fine")
 # Track the change in reflection magnitude at the adaptation frequency.
 solver.configure_goal_convergence(lambda case: abs(case.s_parameters[0, 0]),
                                   absolute_tolerance=0.01, relative_tolerance=0.)
-sweep = solver.sweep(frequencies=np.linspace(2.35e9, 2.55e9, 5), max_refinements=2, backend="auto")
+sweep = solver.sweep(frequencies=frequencies, max_refinements=2)
+sweep.save(OUTPUT_FOLDER / "sweep.h5")
 for case in sweep:
     gain = case.far_field([[0, 0, 1]]).realized_gain[0]
     neff = case.port_modes["microstrip"][0].neff

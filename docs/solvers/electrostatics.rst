@@ -18,7 +18,7 @@ Use ``mesh(element_order=1)`` to select linear elements. The solver integrates
 energy from the element gradients. Results expose potential and recovered
 fields at mesh vertices and the full finite-element ``potential_coefficients``.
 
-The script prints node count and electrostatic energy, then opens an interactive potential, field, and mesh viewer.
+The script prints node count and electrostatic energy, then opens the field and potential viewer.
 
 A Matplotlib GUI backend is needed to display the figures.
 For numerical runs without windows, omit ``show()`` or the plotting call;
@@ -57,6 +57,7 @@ Workflow
     solver = fem.ElectrostaticSolver(dim=1, x_range=.01, outer_potential=None)
     solver.set_potential(geometry="left", potential=0., name="ground")
     solver.set_potential(geometry="right", potential=1., name="signal")
+    solver.mesh(max_element_size=.0005)
     result = solver.solve(max_refinements=2)
     result.save("electrostatics.h5")
     loaded = fem.load("electrostatics.h5")
@@ -68,10 +69,13 @@ The adaptive defaults are two refinements and a relative tolerance of 0.05.
 The example allows two adaptive refinements. Geometry edits invalidate
 ``mesh_data`` and ``result``; an automatic rebuild reuses explicit mesh settings.
 
-In 1D and 2D, ``show()`` opens a Matplotlib window that selects potential, cell fields and mesh.
-Select ``Et`` for electric-field arrows in V/m or ``Dt`` for displacement-field
-arrows in C/m². The arrows show signed cell values at element centres and use
-magnitude for colour. Both are also available through ``result.plot()``.
+In all dimensions, ``show()`` opens the shared Qt result viewer. Select **E** for electric-field
+arrows in V/m or **D** for displacement-field arrows in C/m². The arrows show
+signed cell values at element centres and use magnitude for colour. Select
+**potential** for the voltage along a 1D interval or a signed voltage map in 2D.
+**Material** shows the regions and lists the voltages prescribed on boundaries and electrodes.
+On a voltage map, region outlines preserve the voltage colours. **Mesh** overlays
+the elements independently.
 Relative epsilon may be scalar, diagonal, or symmetric positive-definite.
 
 Three-dimensional capacitor
@@ -87,7 +91,8 @@ faces have zero normal displacement, giving the parallel-plate solution::
                                      outer_potential=None)
     solver.set_potential(geometry="z-", potential=0., name="ground")
     solver.set_potential(geometry="z+", potential=3., name="drive")
-    result = solver.solve()
+    solver.mesh(max_element_size=.0015)
+    result = solver.solve(max_refinements=2)
     print(result.conductor_charge("drive"), result.energy)  # coulombs, joules
     result.show()
 
@@ -98,11 +103,9 @@ to ``set_potential``.
 
 In the 3D viewer, select ``E`` for electric-field arrows in V/m or ``D`` for
 electric displacement in C/m². Each arrow uses its tetrahedron's field and
-is coloured by magnitude. Potential, Cartesian components and magnitudes
-appear on three interior slices. To open an individual view, use
-``result.plot(component="E").show()``. Magnetic field H is available in the
-electromagnetic solvers. The waveguide and periodic viewers offer full E and
-H vectors, including components perpendicular to the sampling plane.
+is coloured by magnitude. Select **potential** to see the voltage on three
+orthogonal slices. **Mesh** and **Material** work with all three field views.
+To open an individual 3D plot, use ``result.plot(component="E").show()``.
 
 Persistence and API
 -------------------

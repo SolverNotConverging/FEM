@@ -1,8 +1,8 @@
 """Interactive Qt/PyVista result viewer shared by every solver family.
 
 One window shows any result: choose the case, mode, field component and
-quantity, and toggle the mesh and the material regions. Et/Ht draw transverse
-arrows. One- and two-dimensional fields use Matplotlib. Three-dimensional
+quantity, and toggle the mesh and the material regions. Two-dimensional modal
+fields use a planar VTK view for vector arrows and Cartesian component maps. Three-dimensional
 fields use PyVista vector glyphs, and scattering RCS uses a radial surface.
 The same controls operate on results loaded from HDF5.
 """
@@ -13,12 +13,10 @@ from typing import Any
 
 import numpy as np
 
-from ._vector_plot import aligned_components, cell_vector_samples, draw_mode_vectors
+from ._vector_plot import _MAX_ARROWS, aligned_components, cell_vector_samples, draw_mode_vectors
 
-_WAVE_COMPONENTS = ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz", "E", "H")
+_CARTESIAN_COMPONENTS = ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz")
 _QUANTITIES = ("real", "imag", "magnitude", "phase")
-_STATIC_QUANTITIES = ("real", "magnitude")
-_MAX_ARROWS = 2500
 _TRANSVERSE_COMPONENTS = ('Et', 'Ht')
 
 
@@ -64,10 +62,45 @@ def cell_materials(mesh_data: Any) -> tuple[np.ndarray, list[str]] | None:
     labels = []
     for tag in unique:
         name = names.get(tag, f"region {tag}")
-        epsilon = _relative_permittivity(materials.get(name))
-        labels.append(name if np.isnan(epsilon.real) else f"{name} (εr={epsilon.real:.4g})")
+        description = materials.get(name)
+        if "potentials" in context and name in ("background", "exterior"):
+            description = context.get("background", description)
+        epsilon = _relative_permittivity(description)
+        label = name if np.isnan(epsilon.real) else f"{name} (εr={epsilon.real:.4g})"
+        if isinstance(description, dict) and "tensor" in description and "potentials" in context:
+            tensor = np.asarray(description["tensor"], dtype=float)
+            if tensor.ndim == 2 and not np.allclose(tensor, np.eye(len(tensor)) * epsilon.real):
+                rows = ["[" + ", ".join(f"{value:.4g}" for value in row) + "]" for row in tensor]
+                label = f"{name} (εr=[{', '.join(rows)}])"
+        labels.append(label)
     index = np.searchsorted(np.asarray(unique), tags)
     return index, labels
+
+
+def _is_microstrip(mesh):
+    """Recognize a strip above a wider ground conductor across a dielectric layer."""
+    if mesh is None or tuple(mesh.axes) != ("x", "y"):
+        return False
+    context = mesh.metadata.get("context", {})
+    conductors = [b["shape"] for b in context.get("boundaries", ())
+                  if b.get("kind") in ("impedance", "pec") and b.get("shape", {}).get("type") == "Rectangle"]
+    if not conductors:
+        return False
+    layers = [r["shape"] for r in context.get("regions", ()) if r.get("shape", {}).get("type") == "Rectangle"]
+    grounds = list(conductors)
+    if context.get("outer_boundary") == "pec":
+        lo, hi = mesh.coordinates.min(axis=0), mesh.coordinates.max(axis=0)
+        grounds.append({"x": (lo[0], hi[0]), "y": (lo[1], lo[1])})
+    for ground in grounds:
+        for strip in conductors:
+            if not (ground["x"][0] < strip["x"][0] < strip["x"][1] < ground["x"][1]
+                    and ground["y"][1] < strip["y"][0]):
+                continue
+            if any(layer["x"][0] <= strip["x"][0] and layer["x"][1] >= strip["x"][1]
+                   and layer["y"][0] <= ground["y"][1] and layer["y"][1] >= strip["y"][0]
+                   for layer in layers):
+                return True
+    return False
 
 
 class _Source:
@@ -76,17 +109,26 @@ class _Source:
     def __init__(self, result: Any):
         self.result = result
         name = type(result).__name__
-        if name in ("PeriodicSweepResult", "AntennaSweep"):
-            self.cases = list(result)
-        else:
-            self.cases = [result]
-        first = self.cases[0]
+        self.cases = result if name in ("PeriodicSweepResult", "WaveguideSweepResult", "AntennaSweep") else (result,)
+        self._case_index = 0
+        first = self._case = self.cases[0]
         self.has_modes = hasattr(first, "mode") and hasattr(first, "__len__")
         self.family = type(first).__module__.rsplit(".", 1)[0]
         self.static = self.family == "fem.electrostatics"
         self.scattering = self.family == "fem.scattering"
         self.antenna = self.family == "fem.antenna"
-        self.is_3d = getattr(first, "dimension", None) == 3
+        self.modal = self.family in ("fem.waveguide", "fem.periodic")
+        self.vector_fields_only = self.family == "fem.periodic"
+        self.show_dispersion = (self.family == "fem.waveguide" and hasattr(result, "plot_dispersion")
+                                and not _is_microstrip(self.mesh_data(first)))
+        self.is_3d = getattr(first, "dimension", getattr(getattr(first, "fields", None), "dimension", None)) == 3
+
+    def case(self, index):
+        # Retain the selected frequency's fields while its controls are in use.
+        if index != self._case_index:
+            self._case = self.cases[index]
+            self._case_index = index
+        return self._case
 
     def case_labels(self) -> list[str]:
         labels = []
@@ -99,6 +141,8 @@ class _Source:
         return labels if len(labels) > 1 else ["Result"]
 
     def components(self, case: Any) -> list[str]:
+        if self.vector_fields_only:
+            return ["E", "H"]
         if self.antenna:
             from fem.antenna.visualization import COMPONENTS
             components = list(COMPONENTS)
@@ -109,24 +153,19 @@ class _Source:
             from fem.scattering.visualization import field_views
             return field_views(case)
         if self.static:
-            if self.is_3d:
-                return ["potential", "E", "Ex", "Ey", "Ez", "|E|", "D", "Dx", "Dy", "Dz", "|D|"]
-            two_d = case.coordinates.shape[1] == 2
-            return ["potential", "Ex", *(["Ey"] if two_d else []), "E",
-                    "Et", "Dx", *(["Dy"] if two_d else []), "D", "Dt"]
-        fields = case.mode(0).fields if self.has_modes else getattr(case, "fields", None)
-        if fields is not None and hasattr(fields, "components"):
-            names = list(fields.components)
-            vectors = ('E', 'H', *_TRANSVERSE_COMPONENTS)
-            views = names + [n for n in vectors if n not in names]
-            if not self.is_3d:
-                views.extend(("E vector", "H vector"))
-            return views
-        return [*_WAVE_COMPONENTS, *_TRANSVERSE_COMPONENTS]
+            from fem.electrostatics.result_api import viewer_components
+            return viewer_components(case)
+        components = ["E", "H", *_CARTESIAN_COMPONENTS]
+        if self.show_dispersion:
+            components.append("Dispersion")
+        return components
 
     def mesh_data(self, case: Any) -> Any:
         mesh = getattr(case, "mesh_data", None)
         return mesh[0] if isinstance(mesh, tuple) else mesh
+
+    def selected_mode(self, case, index):
+        return case.mode(index) if self.has_modes else case
 
     def info(self, case: Any, mode: int) -> str:
         if self.antenna:
@@ -136,7 +175,7 @@ class _Source:
             return f"{case.frequency / 1e9:.6g} GHz   ·   {case.polarization}   ·   {case.solve_info['method']}"
         if self.static:
             unit = ("J/m²", "J/m", "J")[case.dimension - 1]
-            return f"energy = {case.energy:.6g} {unit}   (static field: E and D; no H)"
+            return f"energy = {case.energy:.6g} {unit}"
         if self.has_modes or hasattr(case, "neff"):
             selected = case.mode(mode) if self.has_modes else case
             neff = complex(selected.neff)
@@ -213,9 +252,13 @@ class ResultViewer:
         self._window.resize(1100, 760)
         self._canvas: Any = None
         self._plotter: Any = None
+        self._plane = None
         self._view_key = None
         self._views = {}
+        self._scattering_layers = None
+        self._layer_message = ""
         self._update_phase = None
+        self._phase_active = False
 
         central = QWidget()
         self._layout = QVBoxLayout(central)
@@ -227,16 +270,20 @@ class ResultViewer:
         self._quantity = QComboBox()
         self._mesh = QCheckBox("Mesh")
         self._material = QCheckBox("Material")
+        self._mesh.setChecked(True)
+        self._material.setChecked(True)
         self._info = QLabel()
         for label, widget in (("Case", self._case), ("Mode", self._mode),
                               ("Component", self._component), ("Quantity", self._quantity)):
+            if self._source.static and label != "Component":
+                continue
             bar.addWidget(QLabel(label))
             bar.addWidget(widget)
         bar.addWidget(self._mesh)
         bar.addWidget(self._material)
         bar.addStretch(1)
         self._layout.addLayout(bar)
-        if self._source.antenna:
+        if self._source.antenna or self._source.modal or self._source.scattering:
             controls = QHBoxLayout()
             self._phase = QSpinBox()
             self._phase.setRange(0, 359)
@@ -252,12 +299,19 @@ class ResultViewer:
             self._phase.valueChanged.connect(self._draw_phase)
             controls.addWidget(self._phase)
             controls.addWidget(self._play)
-            self._port = QComboBox()
-            self._inspect = QPushButton("View port modes")
-            self._port_windows = []
-            self._inspect.clicked.connect(self._open_port)
-            controls.addWidget(self._port)
-            controls.addWidget(self._inspect)
+            if self._source.modal or self._source.scattering:
+                tip = "Play or set the phase to display the instantaneous field. Select real or imag."
+                if self._source.family == "fem.periodic":
+                    tip += " Playback includes the Bloch phase across the cell."
+                self._phase.setToolTip(tip)
+                self._play.setToolTip(tip)
+            if self._source.antenna:
+                self._port = QComboBox()
+                self._inspect = QPushButton("View port modes")
+                self._port_windows = []
+                self._inspect.clicked.connect(self._open_port)
+                controls.addWidget(self._port)
+                controls.addWidget(self._inspect)
             controls.addStretch()
             self._layout.addLayout(controls)
         self._body = QVBoxLayout()
@@ -281,9 +335,13 @@ class ResultViewer:
 
     # -- state -------------------------------------------------------------
     def _current_case(self) -> Any:
-        return self._source.cases[max(self._case.currentIndex(), 0)]
+        return self._source.case(max(self._case.currentIndex(), 0))
 
     def _quantities(self) -> list[str]:
+        if self._component.currentText() == "Dispersion":
+            return ["neff"]
+        if self._source.static:
+            return ["real"]
         if self._source.antenna:
             view = self._component.currentText()
             from fem.antenna.visualization import VECTOR_FIELDS
@@ -294,11 +352,10 @@ class ResultViewer:
             if self._component.currentText() == "RCS":
                 return ["m²" if self._source.is_3d else "m"]
             return ["real", "imag", "magnitude"]
-        if (not self._source.static and
-                (self._component.currentText() in (*_TRANSVERSE_COMPONENTS, "E vector", "H vector")
-                 or self._source.is_3d and self._component.currentText() in ("E", "H"))):
+        if (self._source.vector_fields_only or self._component.currentText() in (*_TRANSVERSE_COMPONENTS, "E vector", "H vector")
+                or (self._source.is_3d or self._source.modal) and self._component.currentText() in ("E", "H")):
             return ['real', 'imag', 'magnitude']
-        return list(_STATIC_QUANTITIES if self._source.static else _QUANTITIES)
+        return list(_QUANTITIES)
 
     def _set_quantities(self) -> None:
         want = self._quantities()
@@ -328,7 +385,11 @@ class ResultViewer:
                 self._port.setCurrentText(previous_port)
                 self._inspect.setVisible(bool(case.port_modes))
                 self._port.setVisible(bool(case.port_modes))
-            default = self._component.findText("potential" if self._source.static else "E")
+            default = self._component.findText("E")
+            if self._source.modal:
+                default = self._component.findText(previous or "E")
+            elif hasattr(self._source.result, "plot_dispersion"):
+                default = self._component.findText(previous or "Dispersion")
             if self._source.scattering:
                 default = next(i for i in range(self._component.count())
                                if self._component.itemText(i).lower().startswith("total"))
@@ -343,8 +404,8 @@ class ResultViewer:
 
     def _component_changed(self) -> None:
         self._set_quantities()
-        self._mode.setEnabled(self._source.has_modes)
-        spatial = self._component.currentText() != "RCS"
+        self._mode.setEnabled(self._source.has_modes and self._component.currentText() != "Dispersion")
+        spatial = self._component.currentText() not in ("RCS", "Dispersion")
         if self._source.antenna:
             from fem.antenna.visualization import VECTOR_FIELDS
             spatial = self._component.currentText() in VECTOR_FIELDS
@@ -360,6 +421,8 @@ class ResultViewer:
     # -- drawing -----------------------------------------------------------
     def _toggle_animation(self, active):
         if active:
+            if (self._source.modal or self._source.scattering) and not self._phase_active:
+                self._draw_phase()
             self._timer.start()
         else:
             self._timer.stop()
@@ -371,10 +434,26 @@ class ResultViewer:
         self._phase.setValue((self._phase.value() + 10) % 360)
 
     def _draw_phase(self):
-        if self._update_phase is not None:
+        if (self._source.modal or self._source.scattering) and not self._phase_active:
+            self._phase_active = True
+            if self._source.family == "fem.periodic" and self._plotter is not None:
+                # Keep the existing interactor, overlays and camera when replacing the envelope.
+                case = self._current_case()
+                mode = self._mode.value() - self._mode.minimum()
+                self._plotter.remove_actor("modal_envelope", reset_camera=False, render=False)
+                self._update_phase = self._spatial_phase(case, mode, self._component.currentText(),
+                                                         self._quantity.currentText())
+                self._info.setText(self._source.info(case, mode) + "   ·   Physical Bloch field")
+                self._plotter.render()
+                return
+            self._render()
+        elif self._update_phase is not None:
             self._update_phase(self._phase.value())
-            self._plotter.render()
-            self._plotter.interactor.update()
+            if self._plotter is not None:
+                self._plotter.render()
+                self._plotter.interactor.update()
+            elif self._canvas is not None:
+                self._canvas.draw_idle()
 
     def _open_port(self):
         self._port_windows = [w for w in self._port_windows if w._window.isVisible()]
@@ -383,6 +462,8 @@ class ResultViewer:
 
     def _clear_body(self) -> None:
         self._update_phase = None
+        self._scattering_layers = None
+        self._plane = None
         if self._plotter is not None:
             self._plotter.close()
             self._plotter = None
@@ -399,13 +480,15 @@ class ResultViewer:
         if self._view_key is None:
             return
         if self._plotter is not None:
-            camera = self._plotter.camera.NewInstance()
-            camera.DeepCopy(self._plotter.camera)
+            # Plotter.camera can auto-fit before returning a camera moved by VTK's interactor.
+            active = self._plotter.renderer.camera
+            camera = active.NewInstance()
+            camera.DeepCopy(active)
             self._views[self._view_key] = camera
         elif self._canvas is not None:
             self._views[self._view_key] = [
-                (ax.get_xlim(), ax.get_ylim(), ax.get_position().frozen()) for ax in self._canvas.figure.axes
-                if ax.get_label() != "<colorbar>"
+                (ax.get_xlim(), ax.get_ylim(), ax.get_position(original=True).frozen())
+                for ax in self._canvas.figure.axes if ax.get_label() != "<colorbar>"
             ]
 
     def _view_from_plane(self, case):
@@ -442,39 +525,83 @@ class ResultViewer:
         mode = self._mode.value() - self._mode.minimum()
         previous_key = self._view_key
         self._remember_view()
+        case = self._current_case()
+        selected = self._source.selected_mode(case, mode) if self._source.modal else None
+        dispersion = component == "Dispersion"
+        waveguide = self._source.family == "fem.waveguide"
+        periodic_plane = self._source.family == "fem.periodic" and selected.fields.dimension == 2
+        face_on = waveguide or periodic_plane or (self._source.scattering and case.dimension == 2)
+        full_vector = (self._source.vector_fields_only or component.endswith(" vector")
+                       or waveguide and component in ("E", "H"))
+        plane = not dispersion and selected is not None and selected.fields.dimension == 2 and not full_vector
         network = self._source.antenna and component in ("S-parameters", "Frequency sweep")
-        vtk = not network and (self._source.is_3d or component.endswith(" vector"))
+        scattering_field = self._source.scattering and component != "RCS"
+        vtk = not dispersion and not network and (waveguide or plane or self._source.is_3d or full_vector or scattering_field)
+        if self._source.modal or self._source.scattering:
+            phase_available = quantity in ("real", "imag") and (
+                waveguide or self._source.scattering or (vtk and not plane) or component in _TRANSVERSE_COMPONENTS
+                or not self._material.isChecked())
+            self._phase.setEnabled(phase_available)
+            self._play.setEnabled(phase_available)
+            if not phase_available:
+                self._play.setChecked(False)
         space = "field" if vtk or self._mesh.isEnabled() else component
+        if self._source.static and case.dimension == 1 and component == "potential":
+            # Voltage is the vertical axis here. The E and D arrows use a spatial axis.
+            space = "potential"
         key = ("vtk" if vtk else "axes", space)
+        if vtk and face_on:
+            key = ("vtk", "plane")
+        layers = ((id(case), self._mesh.isChecked(), self._material.isChecked())
+                  if scattering_field and not self._source.is_3d else None)
+        reuse_layers = layers is not None and layers == self._scattering_layers and self._plotter is not None
         if vtk and self._plotter is not None:
             self._update_phase = None
             self._plotter.suppress_rendering = True
-            self._plotter.renderer.clear_actors()
-            self._plotter.scalar_bars.clear()
+            reuse_plane = plane and self._plane is not None and self._plane.select_mode(selected, self._source.mesh_data(case))
+            if reuse_layers:
+                self._plotter.remove_actor("scattering_vectors", render=False)
+            elif not reuse_plane:
+                self._plane = None
+                self._plotter.renderer.clear_actors()
+                self._plotter.scalar_bars.clear()
         else:
             self._clear_body()
         self._view_key = None
         message = ""
         try:
-            case = self._current_case()
-            if network:
+            if dispersion:
+                widget = self._matplotlib(self._source.result.plot_dispersion())
+            elif network:
                 result = case if component == "S-parameters" else self._source.result
                 widget = self._matplotlib(result.plot(quantity=quantity))
             elif vtk:
-                widget, message = self._pyvista(case, mode, component, quantity)
+                widget, message = self._pyvista(case, mode, component, quantity, plane=plane, reuse_layers=reuse_layers)
+                self._scattering_layers = layers
             else:
                 widget, message = self._field_2d(case, mode, component, quantity)
             saved = self._views.get(key)
             if self._plotter is not None:
-                if saved is None:
+                if face_on and previous_key != key:
+                    if waveguide and selected.fields.dimension == 1:
+                        self._plotter.enable_custom_trackball_style(left="pan", control_left="pan", shift_right="dolly")
+                        self._plotter.clear_events_for_key("v")
+                    else:
+                        self._plotter.enable_trackball_style()
+                if saved is None and face_on:
+                    self._plotter.enable_parallel_projection()
+                    orient = self._plotter.view_zx if periodic_plane else self._plotter.view_xy
+                    orient(render=False, bounds=self._plane.geometry.bounds if plane else None)
+                elif saved is None:
                     self._plotter.view_isometric()
                     if previous_key == ("axes", "field") and not self._source.is_3d:
                         self._view_from_plane(case)
                 else:
-                    camera = self._plotter.camera
+                    camera = self._plotter.renderer.camera
                     camera.DeepCopy(saved)
                     camera.parallel_projection = bool(saved.GetParallelProjection())
-                    camera.is_set = True
+                # view_isometric() leaves this false even after explicitly framing the scene.
+                self._plotter.renderer.camera.is_set = True
                 self._plotter.suppress_rendering = False
                 self._plotter.render()
             elif saved is not None:
@@ -486,8 +613,17 @@ class ResultViewer:
                         ax.set_position(position)
                     ax.set(xlim=xlim, ylim=ylim)
                 self._canvas.draw_idle()
+            if (self._source.static and case.dimension == 1 and previous_key != key
+                    and previous_key in self._views and previous_key[0] == "axes"):
+                # E/D and voltage have different vertical units, but share the same x domain.
+                self._canvas.figure.axes[0].set_xlim(self._views[previous_key][0][0])
+                self._canvas.draw_idle()
             self._view_key = key
-            self._info.setText(self._source.info(case, mode))
+            info = (f"{len(self._source.cases)} frequency samples" if dispersion
+                    else self._source.info(case, mode))
+            if self._source.family == "fem.periodic" and self._update_phase is not None:
+                info += "   ·   Physical Bloch field"
+            self._info.setText(info)
             if message:
                 self._status.showMessage(message)
             else:
@@ -514,7 +650,7 @@ class ResultViewer:
             from fem.periodic.visualization import visualize
 
             figure = Figure()
-            visualize(case.mode(mode), component=component, quantity=quantity,
+            visualize(self._source.selected_mode(case, mode), component=component, quantity=quantity,
                       ax=figure.subplots(), show=False)
             return figure
         return case.plot(component=component, quantity=quantity)
@@ -522,29 +658,19 @@ class ResultViewer:
     def _field_2d(self, case: Any, mode: int, component: str, quantity: str):
         mesh = self._source.mesh_data(case)
         if self._source.scattering:
-            figure = case.plot(component=component, quantity=quantity)
-            message = ""
-            if component != "RCS":
-                message = _transverse_overlays(figure.axes[0], self._source, mesh,
-                                               self._mesh.isChecked(), self._material.isChecked())
-                if self._material.isChecked():
-                    from matplotlib.collections import LineCollection
-                    boundaries = mesh.metadata.get("boundary_facets", {})
-                    for kind, edges in boundaries.items():
-                        figure.axes[0].add_collection(LineCollection(mesh.coordinates[edges],
-                            colors="#b87333" if kind == "sibc" else "black", linewidths=1.8))
-            return self._matplotlib(figure), message
-        if component in (*_TRANSVERSE_COMPONENTS, "Dt"):
+            return self._matplotlib(case.plot(component=component, quantity=quantity)), ""
+        if self._source.static or component in _TRANSVERSE_COMPONENTS:
+            from matplotlib.figure import Figure
+            figure = Figure()
             if self._source.static:
-                figure = case.plot(component=component, quantity=quantity)
+                from fem.electrostatics.result_api import draw_planar_view
+                message = draw_planar_view(figure.subplots(), case, component,
+                                           mesh_overlay=self._mesh.isChecked(), material=self._material.isChecked())
             else:
-                from matplotlib.figure import Figure
-                figure = Figure()
-                selected = case.mode(mode) if self._source.has_modes else case
+                selected = self._source.selected_mode(case, mode)
                 axes = "xz" if self._source.family == "fem.periodic" else "xy"
                 draw_mode_vectors(figure.subplots(), selected, component, quantity, axes=axes)
-            message = _transverse_overlays(figure.axes[0], self._source, mesh,
-                                          self._mesh.isChecked(), self._material.isChecked())
+                message = _planar_overlays(figure.axes[0], mesh, self._mesh.isChecked(), self._material.isChecked())
             return self._matplotlib(figure), message
         message = ""
         figure = None
@@ -576,29 +702,73 @@ class ResultViewer:
         self._canvas = canvas
         return holder
 
-    def _pyvista(self, case: Any, mode: Any, component: str, quantity: str):
+    def _pyvista(self, case: Any, mode: Any, component: str, quantity: str, *, plane=False, reuse_layers=False):
         from pyvistaqt import QtInteractor
 
         if self._plotter is None:
-            self._plotter = QtInteractor(self._window)
+            self._plotter = QtInteractor(self._window, auto_update=False) if plane else QtInteractor(self._window)
+            self._plotter.suppress_rendering = True
         plotter = self._plotter
         overlays = dict(mesh_overlay=self._mesh.isChecked(), material=self._material.isChecked())
-        if self._source.static:
+        if plane:
+            from ._modal_plane import PlanarModeView
+            if self._plane is None:
+                axes = "xz" if self._source.family == "fem.periodic" else "xy"
+                self._plane = PlanarModeView(plotter, self._source.selected_mode(case, mode), self._source.mesh_data(case), axes)
+            angle = self._phase.value() if self._phase_active and self._phase.isEnabled() else None
+            self._update_phase, message = self._plane.show(component, quantity, angle, **overlays)
+        elif (self._source.family == "fem.waveguide" and component in _CARTESIAN_COMPONENTS
+              and self._source.selected_mode(case, mode).fields.dimension == 1):
+            fields = self._source.selected_mode(case, mode).fields
+            angle = self._phase.value() if self._phase_active and self._phase.isEnabled() else None
+            self._update_phase, message = _line_scalar_profile(
+                plotter, fields, self._source.mesh_data(case), component, quantity, angle, **overlays)
+        elif self._source.static:
             from fem.electrostatics.result_api import draw_3d
             message = draw_3d(plotter, case, component, quantity, **overlays)
         elif self._source.antenna:
             from fem.antenna.visualization import draw_3d
             message, self._update_phase = draw_3d(plotter, case, component, quantity,
                                                   phase_deg=self._phase.value(), **overlays)
+        elif self._source.scattering and component != "RCS":
+            from fem.scattering.visualization import draw_field_3d
+            angle = self._phase.value() if self._phase_active and self._phase.isEnabled() else None
+            message, self._update_phase = draw_field_3d(plotter, case, component, quantity,
+                                                        phase_deg=angle, reuse_layers=reuse_layers, **overlays)
+            if reuse_layers:
+                message = self._layer_message
+            else:
+                self._layer_message = message
         elif self._source.scattering:
             from fem.scattering.visualization import draw_3d
             message = draw_3d(plotter, case, component, quantity, **overlays)
+        elif self._source.modal and self._phase_active and self._phase.isEnabled():
+            mesh = self._source.mesh_data(case)
+            selected = self._source.selected_mode(case, mode)
+            axes = ("xz" if self._source.family == "fem.periodic" and selected.fields.dimension == 2
+                    else "xyz"[:selected.fields.dimension])
+            self._update_phase = self._spatial_phase(case, mode, component, quantity)
+            message = add_3d_overlays(plotter, mesh, boundary_facets=case.metadata.get("boundary_facets"),
+                                      sample_axes=axes, **overlays)
         else:
-            message = populate_3d(plotter, case.mode(mode), self._source.mesh_data(case),
+            message = populate_3d(plotter, self._source.selected_mode(case, mode), self._source.mesh_data(case),
                                   component.removesuffix(" vector"),
                                   quantity, boundary_facets=case.metadata.get("boundary_facets"),
+                                  actor_name="modal_envelope" if self._source.family == "fem.periodic" else None,
                                   **overlays)
+        if self._source.family == "fem.waveguide" and self._source.mesh_data(case) is None:
+            fields = self._source.selected_mode(case, mode).fields
+            if fields.dimension == 1 and component in ("E", "H"):
+                message = _line_field_background(plotter, fields.x, None, **overlays)
         return plotter.interactor, message
+
+    def _spatial_phase(self, case, mode, component, quantity):
+        from ._modal_phase import spatial_phase
+        selected = self._source.selected_mode(case, mode)
+        axes = ("xz" if self._source.family == "fem.periodic" and selected.fields.dimension == 2
+                else "xyz"[:selected.fields.dimension])
+        return spatial_phase(self._plotter, selected, component.removesuffix(" vector"),
+                             quantity, self._phase.value(), axes)
 
     # -- public ------------------------------------------------------------
     def show(self, *, block: bool = True) -> ResultViewer:
@@ -608,13 +778,13 @@ class ResultViewer:
         return self
 
 
-def _transverse_overlays(ax, source, mesh, mesh_overlay, material):
-    """Keep transverse arrows visible when mesh or material is enabled."""
+def _planar_overlays(ax, mesh, mesh_overlay, material, *, outline_regions=False):
+    """Draw tagged materials and mesh over a planar field on its original axes."""
     if not (mesh_overlay or material):
         return ''
     if mesh is None:
         return 'This result records no mesh.'
-    points = _display_points(source, mesh.coordinates)
+    points = np.asarray(mesh.coordinates)
     cells = np.asarray(mesh.elements)
     regions = cell_materials(mesh) if material else None
     message = 'This result records no material regions.' if material and regions is None else ''
@@ -625,9 +795,18 @@ def _transverse_overlays(ax, source, mesh, mesh_overlay, material):
                 ax.axvspan(points[cell, 0].min(), points[cell, 0].max(),
                            color=colours[regions[0][i]], alpha=.25, zorder=0)
         if mesh_overlay:
-            ax.vlines(points[:, 0], *ax.get_ylim(), color='black', linewidth=.3, alpha=.3)
+            ax.vlines(points[:, 0], 0, 1, transform=ax.get_xaxis_transform(), color='black', linewidth=.3, alpha=.3)
     else:
-        if regions is not None:
+        if regions is not None and outline_regions:
+            from matplotlib.collections import LineCollection
+            # Leave the scalar colour map visible inside each material boundary.
+            for region, colour in enumerate(colours):
+                triangles = cells[regions[0] == region, :3]
+                edges = triangles[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
+                edges, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
+                ax.add_collection(LineCollection(points[edges[counts == 1]], colors=[colour], linewidths=1.6,
+                                                 zorder=3))
+        elif regions is not None:
             from matplotlib.colors import ListedColormap
             ax.tripcolor(points[:, 0], points[:, 1], cells[:, :3],
                          facecolors=regions[0].astype(float), cmap=ListedColormap(colours),
@@ -657,7 +836,7 @@ def plot_mode_vector(result, mode, component, quantity):
 
 def populate_3d(plotter: Any, mode: Any, mesh: Any, component: str, quantity: str, *,
                 mesh_overlay: bool = False, material: bool = False,
-                boundary_facets: Any = None) -> str:
+                boundary_facets: Any = None, actor_name=None) -> str:
     """Draw a mode in its sampling plane or volume in a PyVista plotter.
 
     ``E``/``H`` and transverse ``Et``/``Ht`` are arrows; Cartesian components are coloured points.
@@ -667,11 +846,10 @@ def populate_3d(plotter: Any, mode: Any, mesh: Any, component: str, quantity: st
     import pyvista as pv
 
     fields = mode.fields
-    points = fields.coordinates
-    local_waveguide = isinstance(points, tuple)
-    if local_waveguide:
-        points = np.column_stack([np.asarray(axis).ravel() for axis in points])
-    points = np.asarray(points, dtype=float)
+    from ._modal_phase import sample_points
+
+    local_waveguide = isinstance(fields.coordinates, tuple)
+    points = sample_points(fields)
     sample_axes = None
     if points.shape[1] < 3:
         # Waveguide port modes store their components in the local port basis.
@@ -689,7 +867,7 @@ def populate_3d(plotter: Any, mode: Any, mesh: Any, component: str, quantity: st
         if quantity == 'magnitude':
             components = aligned_components(components)
         label = {"E": "|E| (V/m)", "H": "|H| (A/m)"}.get(component, f"|{component}|")
-        add_arrows(plotter, points, components, quantity, label=label)
+        add_arrows(plotter, points, components, quantity, label=label, actor_name=actor_name)
     else:
         cloud = pv.PolyData(points)
         label = f"{quantity}({component})"
@@ -704,6 +882,8 @@ def add_3d_overlays(plotter, mesh, *, mesh_overlay, material, boundary_facets=No
     import pyvista as pv
 
     message = ""
+    if mesh is not None and tuple(sample_axes or ()) == ("x",) and len(mesh.axes) == 1:
+        return _line_field_background(plotter, mesh.coordinates[:, 0], mesh, mesh_overlay, material)
     if mesh is not None and (mesh_overlay or material):
         if len(mesh.axes) < 3:
             return _planar_vector_overlays(plotter, mesh, mesh_overlay, material, axes=sample_axes)
@@ -782,6 +962,80 @@ def _spatial_points(points, axes):
     for column, axis in enumerate(axes):
         xyz[:, "xyz".index(axis)] = points[:, column]
     return xyz
+
+
+def _line_scalar_profile(plotter, fields, mesh, component, quantity, angle, **overlays):
+    import pyvista as pv
+
+    x = fields.x.ravel()
+    domain = mesh.coordinates[:, 0] if mesh is not None else x
+    height = .2 * (np.ptp(domain) or 1.)
+    data = fields.quantity(component, quantity).ravel()
+    peak = (np.pi if quantity == "phase" else float(np.max(abs(data)))) or 1.
+    if angle is not None:
+        phasors = fields.component(component).ravel() if component in fields.components else np.zeros_like(x)
+        peak = float(np.max(abs(phasors))) or 1.
+    unit = "rad" if quantity == "phase" else "V/m" if component.startswith("E") else "A/m"
+    message = _line_field_background(plotter, domain, mesh, **overlays, peak=peak,
+                                      ylabel=f"{quantity}({component}) ({unit})")
+    points = np.column_stack((x, data / peak * height, np.zeros_like(x)))
+    curve = pv.PolyData(points)
+    if len(x) > 1:
+        curve.lines = np.r_[len(x), np.arange(len(x))]
+    curve.point_data[component] = data.copy()
+    plotter.add_mesh(curve, color="royalblue", line_width=2, name="line_profile", lighting=False)
+    if angle is None:
+        return None, message
+
+    def update(degrees):
+        rotated = phasors * np.exp(1j * np.deg2rad(degrees))
+        values = rotated.real if quantity == "real" else rotated.imag
+        curve.point_data[component][:] = values
+        curve.points[:, 1] = values / peak * height
+
+    update(angle)
+    return update, message
+
+
+def _line_field_background(plotter, x, mesh, mesh_overlay, material, *, peak=None, ylabel=""):
+    """Draw the common 1D frame, labelled axes, mesh nodes and material bands."""
+    import pyvista as pv
+
+    xmin, xmax = x.min(), x.max()
+    span = xmax - xmin or 1.
+    height = .2 * span
+    # Place both overlays behind even a longitudinal arrow pointing away from the camera.
+    depth = -.1 * span
+    bottom = np.column_stack((x, np.full_like(x, -height), np.full_like(x, depth)))
+    top = bottom.copy()
+    top[:, 1] = height
+    points = np.vstack((bottom, top))
+    plotter.show_bounds(bounds=(xmin, xmax, -height, height, depth, depth), xtitle="x (m)", ytitle=ylabel,
+                        axes_ranges=None if peak is None else (xmin, xmax, -peak, peak, 0., 0.),
+                        show_yaxis=peak is not None, show_zaxis=False, show_ylabels=peak is not None, show_zlabels=False,
+                        location="outer", fmt="%.3g", use_2d=True)
+    plotter.add_lines(np.array([[xmin, 0., depth], [xmax, 0., depth]]),
+                      color="grey", width=1, name="line_baseline")
+    if mesh_overlay and mesh is not None:
+        lines = np.column_stack((np.full(x.size, 2), np.arange(x.size), np.arange(x.size) + x.size))
+        grid = pv.PolyData(points, lines=lines.ravel())
+        plotter.add_mesh(grid, color="black", opacity=.25, name="line_mesh", lighting=False)
+    if material and mesh is not None:
+        regions = cell_materials(mesh)
+        if regions is None:
+            return "This result records no material regions."
+        indices, labels = regions
+        left, right = mesh.elements.T
+        faces = np.column_stack((np.full(len(left), 4), left, right, right + x.size, left + x.size))
+        bands = pv.PolyData(points, faces=faces.ravel())
+        colours = _region_colours(labels)
+        bands.cell_data["Regions"] = np.round(255 * np.asarray(colours)[indices]).astype(np.uint8)
+        actor = plotter.add_mesh(bands, scalars="Regions", rgb=True, opacity=.25, lighting=False,
+                                 show_scalar_bar=False, name="line_material")
+        actor.position = (0., 0., -span * 1e-5)
+        plotter.add_legend([[label.replace("εr", "eps_r"), _hex(colour)] for label, colour in zip(labels, colours)],
+                           face="rectangle", loc="upper left")
+    return "This result records no mesh." if mesh is None and (mesh_overlay or material) else ""
 
 
 def _planar_vector_overlays(plotter, mesh, mesh_overlay, material, *, axes=None):

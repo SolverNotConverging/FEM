@@ -4,7 +4,7 @@ from __future__ import annotations
 from fem.common import materials
 from .scene import ElectrostaticSceneMixin, static_epsilon
 
-from fem.common.progress import report_refinement
+from fem.common.progress import report_refinement, report_system
 from fem.common.discretization import DEFAULT_QUADRATURE_ORDER, field_orders
 from fem.common.contracts import SolverMixin
 from fem.common.validation import positive_real, finite_real
@@ -476,6 +476,8 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
         matrix, rhs, basis = self._assemble()
         fixed, values, named_masks, prescribed = self._dirichlet_data(basis)
         free = ~fixed
+        report_system(self, basis.mesh, self._discretization_settings["quadrature_order"],
+                      basis.N, np.count_nonzero(free), backend)
         potential = values.copy()
         if np.any(free):
             try:

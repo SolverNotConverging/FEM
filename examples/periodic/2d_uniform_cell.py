@@ -4,17 +4,18 @@ from pathlib import Path
 
 import fem
 
-OUTPUT_DIR = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
 
 dielectric = fem.Material(name="uniform dielectric", epsilon=2.25)
-common = dict(frequency=10e9, x_range=.02, z_range=.005,
-              background_material=dielectric)
-solver = fem.PeriodicModeSolver2D(**common, polarization='TM')
+solver = fem.PeriodicModeSolver2D(
+    frequency=10e9, x_range=20e-3, polarization="TM", z_range=5e-3,
+    background_material=dielectric,
+)
 # The TEM field is uniform across this homogeneous cell.
 solver.mesh("Coarse")
-modes = solver.solve(backend="auto", num_modes=1, max_refinements=2, neff_guess=1.5)
+modes = solver.solve(num_modes=1, neff_guess=1.5, direction="forward", max_refinements=2)
+modes.save(OUTPUT_FOLDER / "results.h5")
 print("2D TEM effective index (exact 1.5):", modes[0].neff)
 
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-modes.save(OUTPUT_DIR / "results.h5")
 modes.show()

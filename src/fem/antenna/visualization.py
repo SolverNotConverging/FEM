@@ -95,9 +95,7 @@ def plot_network(case, quantity):
 
 def _phase_vectors(plotter, case, component, quantity, phase_deg):
     """Connect one live glyph pipeline and return its phase control."""
-    import pyvista as pv
-    from vtkmodules.vtkFiltersCore import vtkGlyph3D
-    from fem.common.viewer import _MAX_ARROWS
+    from fem.common._vector_plot import phase_glyphs
 
     if component == "Total E":
         cells, phasors, label = case.mesh_data.elements, case.electric_field, "|E| (V/m)"
@@ -114,39 +112,7 @@ def _phase_vectors(plotter, case, component, quantity, phase_deg):
         # distinct arrows even at coincident mesh vertices.
         from fem.common.tet_hcurl import surface_vector_samples
         points, phasors = surface_vector_samples(vertices, case.surface_current_vertices)
-    step = max(1, int(np.ceil(len(points) / _MAX_ARROWS)))
-    points, phasors = points[::step], phasors[::step]
-    peak = float(np.max(np.linalg.norm(phasors, axis=1))) or 1.0
-    cloud = pv.PolyData(points)
-    cloud["vectors"] = np.zeros_like(points)
-    cloud[label] = np.zeros(len(points))
-    cloud.set_active_vectors("vectors")
-    cloud.set_active_scalars(label)
-    glyphs = vtkGlyph3D()
-    glyphs.SetInputData(cloud)
-    glyphs.SetSourceData(pv.Arrow(tip_resolution=8, shaft_resolution=8))
-    glyphs.SetVectorModeToUseVector()
-    glyphs.SetScaleModeToScaleByVector()
-    glyphs.SetColorModeToColorByScalar()
-    glyphs.SetScaleFactor(0.08 * np.max(np.ptp(points, axis=0)) / peak)
-
-    def set_vectors(angle):
-        field = phasors * np.exp(1j * np.deg2rad(angle))
-        shown = field.imag if quantity == "imag" else field.real
-        cloud["vectors"][:] = shown
-        cloud[label][:] = np.linalg.norm(shown, axis=1)
-        cloud.Modified()
-
-    set_vectors(phase_deg)
-    actor = plotter.add_mesh(
-        glyphs, scalars=label, clim=(0, peak), cmap="viridis", name="antenna_vectors"
-    )
-
-    def update_phase(angle):
-        set_vectors(angle)
-        actor.mapper.update()
-
-    return update_phase
+    return phase_glyphs(plotter, points, phasors, quantity, phase_deg, label=label, name="antenna_vectors")
 
 
 def draw_3d(

@@ -32,6 +32,23 @@ def frequency_steps(frequencies):
             bar.update()
 
 
+def report_system(owner, mesh, quadrature_order, field_dofs, free_field_dofs, backend, *,
+                  frequency=None, **settings):
+    """Report the assembled field space and the independent field unknowns before solving."""
+    info = owner.mesh_data.info
+    order = info.element_order if hasattr(info, "element_order") else info["element_order"]
+    details = [type(owner).__name__, f"{mesh.dim()}D", f"backend={backend}"]
+    if frequency is not None:
+        details.append(f"frequency={frequency:g} Hz")
+    details.extend((f"element_order={order}", f"quadrature_order={quadrature_order}",
+                    f"elements={mesh.nelements}", f"field_dofs={field_dofs}",
+                    f"free_field_dofs={free_field_dofs}"))
+    if getattr(owner, "_pml_strength_step", 0):
+        details.append(f"pml_strength_check={owner._pml_strength_step}")
+    details.extend(f"{name}={value}" for name, value in settings.items() if value is not None)
+    tqdm.write("  ".join(details), file=sys.stderr)
+
+
 def report_refinement(owner, step, limit, cells, residual, tolerance, status, field_dofs=None,
                       *, criterion=None):
     if limit:

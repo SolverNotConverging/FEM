@@ -15,9 +15,8 @@ the repository root::
 
 The script prints the computed and analytic TE10 effective indices and opens the interactive viewer.
 
-A Matplotlib GUI backend is needed to display the figures.
-For numerical runs without windows, omit ``show()`` or the plotting call;
-FEM results also offer ``plot()`` for static figures.
+The interactive 2D viewer uses Qt and VTK. Call ``result.plot()`` for a static
+Matplotlib figure, or omit the display calls for a numerical run without windows.
 
 Open the `first example <../../examples/waveguide/2d_rectangular_waveguide.py>`_ to change
 geometry and controls. The `example index <../../examples/waveguide/README.rst>`_
@@ -28,13 +27,22 @@ Scripts that save results write to ``examples/waveguide/outputs/<example>/``.
 Working with the solver
 -----------------------
 
-``add_pml(thickness="auto", order=3, sigma_max=5.0, direction="all")``
-occupies the outer third of a free-space wavelength on each selected side,
-inside the given coordinate ranges. A numeric thickness is in metres.
-Waveguide material may extend directly into the layer. The solver stretches
-the local material tensors there when computing leaky modes.
+The `leaky slab example <../../examples/waveguide/2d_leaky_slab.py>`_ models a
+rectangular dielectric core between PEC plates. A 700 nm silica gap separates
+the core from a higher-index substrate.
+The field decays in the buffer and radiates into the substrate. The substrate
+continues through a one-sided absorber set by
+``add_pml(thickness="auto", sigma_max="auto", direction="x+")``.
+All materials are lossless, so the forward mode's amplitude attenuation
+``mode.alpha = -Im(beta)`` in Np/m measures radiation loss.
+The `modal PML convergence check <../adaptivity.rst#automatic-pml-for-effective-index-solves>`_
+also runs at each frequency in a sweep.
 
 ``ModeSolver1D`` uses quadratic nodal line elements by default.
+Its squared-index eigenproblem gives one mode per reciprocal pair.
+``direction="forward"`` chooses the sign of the square root by longitudinal
+power in the physical guide, or by decay towards increasing z for an
+evanescent mode.
 ``ModeSolver2D`` uses second-order transverse edge elements and a quadratic
 longitudinal field by default. This improves propagation-constant accuracy
 near cutoff. Pass ``element_order=1`` to ``mesh()`` for a first-order solve.
@@ -77,7 +85,8 @@ Workflow
 
     solver = fem.ModeSolver2D(frequency=10e9, x_range=22.86e-3,
                               y_range=10.16e-3, boundary=fem.materials.PEC)
-    result = solver.solve(num_modes=4, max_refinements=2)
+    solver.mesh("Normal")
+    result = solver.solve(num_modes=4, direction="forward", max_refinements=2)
     result.save("modes.h5")
     loaded = fem.load("modes.h5")
     figure = loaded.plot(component="Ey", mode=0)
@@ -90,18 +99,29 @@ The adaptive defaults are two refinements and a relative tolerance of 0.05.
 The example allows two adaptive refinements. Geometry edits invalidate
 ``mesh_data`` and ``result``; an automatic rebuild reuses explicit mesh settings.
 
-``show()`` opens the interactive viewer. Select ``E vector`` or ``H vector``
-to rotate all three Cartesian field components, including the longitudinal
-component. For the same PyVista view in a script, use
+In both 1D and 2D, select **E** or **H** for full VTK vector arrows.
+The camera looks directly onto the x-y plane with x to the right and y up.
+The 1D arrows lie along the x axis. Behind them, shaded bands mark the material
+regions and vertical lines mark mesh nodes, as in the scalar profiles.
+In 2D, drag to rotate and Shift-drag to pan. In 1D, drag to pan.
+Use the wheel to zoom. **Reset view** returns to the x-y plane.
+The camera keeps its orientation during phase playback and overlay changes.
+These field choices also apply to copper microstrip and saved frequency sweeps.
+For a rotatable standalone plot, use
 ``result.plot(component="H vector", quantity="real").show()``.
 Other components return a Matplotlib Figure. Both dimensions support scalar and diagonal
 relative materials; the 2D solver also supports surface-impedance conductors.
 
-Select ``Et`` or ``Ht`` in the viewer for transverse electric (Ex, Ey) or magnetic
-(Hx, Hy) arrows. ``real``/``imag`` show that phasor part; ``magnitude`` draws a
-globally phase-aligned real field, coloured by the complex transverse magnitude.
-Arrow lengths share a scale within the view. Mesh/material overlays retain the
-arrows. In 1D, the samples lie along y=0 and the arrows show x/y components.
+Select **Ex**, **Ey**, **Ez**, **Hx**, **Hy**, or **Hz** to inspect one Cartesian
+component as a 1D profile or a 2D colour map. A component omitted by the
+selected mode appears as zero across its sampling grid. Choose real part, imaginary part,
+magnitude, or phase. Mesh and material overlays preserve the field display.
+
+In the viewer, select a mode and choose ``real`` or ``imag``. Click
+**Animate phase** to play one time cycle repeatedly, or set **Phase** in
+degrees to inspect a frame. Playback shows the instantaneous field at a fixed
+longitudinal cross section. Arrow scaling and colour limits stay fixed through
+the cycle. These controls also work on saved results.
 
 Symmetry and mode identity in 2D
 ------------------------------------
@@ -235,16 +255,20 @@ Frequency sweeps
 
 The ``_dispersion.py`` examples call ``solver.sweep(frequencies=..., num_modes=...)``.
 The highest frequency sets the wavelength target. Adaptation also samples the band centre when the budget permits. The solver reassembles the
-operators on its final physical mesh for each lower frequency. The iterator yields
-mode sets in ascending frequency order for plotting and saving.
-Plot them with ``fem.plot_dispersion``:
+operators on its final physical mesh for each lower frequency. The sweep stores mode sets in ascending frequency order.
 
 .. code-block:: python
 
-    fem.plot_dispersion(frequencies, neff_sweep)
+    sweep = solver.sweep(frequencies=frequencies, num_modes=1, direction="forward", max_refinements=2)
+    sweep.save("sweep.h5")
+    sweep.show()
 
-Use frequencies in Hz and one row of complex effective indices per frequency.
-Each column is one plotted mode, using the supplied ordering.
+Waveguide results open on **E** with **Mesh** and **Material** enabled.
+Select a frequency and mode to inspect the field. Reopen the same viewer with ``fem.load("sweep.h5").show()``.
+Use ``sweep.plot_dispersion()`` to obtain a Matplotlib figure for export.
+
+``sweep.frequencies`` gives the frequencies in Hz. Each row of ``sweep.neff``
+contains the complex effective indices in the order returned at that frequency.
 
 CUDA acceleration
 -----------------

@@ -205,6 +205,7 @@ def test_viewer_inspects_port_modes_and_animates_vectors():
     solver = guide(pml_layers=1, max_element_size=.19, element_order=1)
     view = solver.solve(backend="cpu", max_refinements=0).show(block=False)
     try:
+        assert view._mesh.isChecked() and view._material.isChecked()
         view._inspect.click()
         port = view._port_windows[0]
         assert port._mode.value() == 1

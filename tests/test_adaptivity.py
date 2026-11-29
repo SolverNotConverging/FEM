@@ -27,6 +27,49 @@ def diagnostics(result):
     return result.metadata if hasattr(result, "metadata") else result.solve_info
 
 
+@pytest.mark.parametrize("kind", ["scalar", "periodic"])
+@pytest.mark.parametrize("count", [1, 3])
+def test_modal_sweep_archive_dispersion_and_field_view(kind, count, tmp_path):
+    import fem
+
+    solver, options = modal_case(kind)
+    frequencies = c * np.linspace(.98, 1., count)
+    sweep = solver.sweep(frequencies=frequencies, max_refinements=0, backend="cpu",
+                         direction="forward", **options)
+    assert solver.result is sweep
+    loaded = fem.load(sweep.save(tmp_path / "sweep.h5"))
+    np.testing.assert_array_equal(loaded.frequencies, frequencies)
+    assert type(sweep) is type(loaded)
+    for original, saved in zip(sweep, loaded):
+        np.testing.assert_allclose(saved.neff, original.neff)
+    viewer = loaded.show(block=False)
+    try:
+        if kind == "periodic":
+            assert [viewer._component.itemText(i) for i in range(viewer._component.count())] == ["E", "H"]
+            assert viewer._component.currentText() == "E" and viewer._plotter is not None
+            axes = loaded.plot_dispersion().axes
+        else:
+            assert viewer._component.currentText() == "E"
+            assert viewer._mesh.isChecked() and viewer._material.isChecked()
+            viewer._component.setCurrentText("Dispersion")
+            axes = viewer._canvas.figure.axes
+        expected = np.asarray([case.neff[0] for case in sweep])
+        for axis, values in zip(axes, (expected.real, expected.imag)):
+            if kind == "periodic":
+                shown = axis.collections[0].get_offsets()
+                np.testing.assert_allclose(shown[:, 0], frequencies / 1e9)
+                np.testing.assert_allclose(shown[:, 1], values)
+            else:
+                np.testing.assert_allclose(axis.lines[0].get_ydata(), values)
+        viewer._case.setCurrentIndex(count - 1)
+        viewer._component.setCurrentText("E")
+        assert not viewer._status.currentMessage()
+        assert viewer._current_case().frequency == frequencies[-1]
+    finally:
+        viewer._clear_body()
+        viewer._window.close()
+
+
 @pytest.mark.parametrize("refinement", ["manual", "adaptive"])
 def test_higher_frequency_sweep_keeps_accepted_intervals(refinement):
     solver, options = modal_case("scalar")

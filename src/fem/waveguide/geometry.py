@@ -506,14 +506,9 @@ class GeometryModel2D(_GeometryBase):
         xs: set[float] = set()
         ys: set[float] = set()
         for pml in self.pmls:
-            if pml.direction in ("x-", "x", "all"):
-                xs.add(self.x_span[0] + pml.thickness)
-            if pml.direction in ("x+", "x", "all"):
-                xs.add(self.x_span[1] - pml.thickness)
-            if pml.direction in ("y-", "y", "all"):
-                ys.add(self.y_span[0] + pml.thickness)
-            if pml.direction in ("y+", "y", "all"):
-                ys.add(self.y_span[1] - pml.thickness)
+            for side in pml.sides("xy"):
+                cuts, span = (xs, self.x_span) if side[0] == "x" else (ys, self.y_span)
+                cuts.update(pml.mesh_cuts(span, side)[1:])
         return tuple(sorted(xs)), tuple(sorted(ys))
 
 

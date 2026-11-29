@@ -7,6 +7,27 @@ os.environ.setdefault("MPLBACKEND", "Agg")
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+@pytest.fixture
+def drag_to_rotate():
+    def drag(viewer):
+        import numpy as np
+
+        viewer._app.processEvents()
+        plotter = viewer._plotter
+        interactor = plotter.iren.interactor
+        x, y = (size // 2 for size in plotter.window_size)
+        before = plotter.renderer.camera.direction
+        interactor.SetEventInformation(x, y)
+        interactor.LeftButtonPressEvent()
+        interactor.SetEventInformation(x + 50, y + 30)
+        interactor.MouseMoveEvent()
+        interactor.LeftButtonReleaseEvent()
+        assert not np.allclose(plotter.renderer.camera.direction, before)
+        return plotter.renderer.camera.direction
+
+    return drag
+
+
 @pytest.fixture(autouse=True, scope="session")
 def cpu_regression_environment():
     from fem.common import gpu

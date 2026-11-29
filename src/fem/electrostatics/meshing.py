@@ -50,14 +50,16 @@ class FEMMesh:
 
     @property
     def boundary_facets(self):
-        """Surfaces of embedded equipotential volumes for the 3D viewer."""
-        if self.nodes.shape[1] != 3 or not self.potential_cells:
+        """Boundaries of embedded equipotential regions for the material overlay."""
+        if self.nodes.shape[1] < 2 or not self.potential_cells:
             return None
         first, second = self.mesh.f2t
         faces = np.zeros(len(first), dtype=bool)
         for cells in self.potential_cells.values():
             other = (second >= 0) & cells[np.maximum(second, 0)]
             faces |= cells[first] != other
+        if self.nodes.shape[1] == 2:
+            return {"pec": self.mesh.facets[:, faces].T}
         return {"pec": np.flatnonzero(faces)}
 
 

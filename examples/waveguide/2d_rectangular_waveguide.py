@@ -5,16 +5,16 @@ from pathlib import Path
 import numpy as np
 import fem
 
-OUTPUT_DIR = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
 
-frequency = 299_792_458.0
+frequency = fem.C_0
 expected = np.sqrt(.75)
 solver = fem.ModeSolver2D(frequency=frequency, x_range=1.0, y_range=0.5)
 # The fundamental mode varies smoothly across the rectangular bore.
 solver.mesh("Normal")
-modes = solver.solve(backend="auto", max_refinements=2, num_modes=1)
+modes = solver.solve(num_modes=1, direction="forward", max_refinements=2)
+modes.save(OUTPUT_FOLDER / "results.h5")
 print("2D TE10 effective index:", modes[0].neff)
 print("Analytic TE10 effective index:", expected)
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-modes.save(OUTPUT_DIR / "results.h5")
 modes.show()

@@ -19,7 +19,7 @@ MESH_OPTIONS = {"max_element_size": 0.60e-3, "wavelength_elements": 10, "materia
 
 
 def build_solver() -> fem.ModeSolver2D:
-    """The microstrip of examples/waveguide/2d_microstrip_surface_impedance.py."""
+    """The microstrip of examples/waveguide/2d_copper_microstrip.py."""
     solver = fem.ModeSolver2D(frequency=FREQUENCY, x_range=DOMAIN_X, y_range=(-COPPER_THICKNESS, 6.0e-3),
                               boundary=fem.materials.PEC, background_material=fem.materials.air)
     solver.add_rectangle(x_range=DOMAIN_X, y_range=(0.0, SUBSTRATE_HEIGHT), name="substrate",

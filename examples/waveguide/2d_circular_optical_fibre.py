@@ -5,6 +5,9 @@ from pathlib import Path
 
 import fem
 
+OUTPUT_FOLDER = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
+
 wavelength = 1e-6  # Vacuum wavelength in metres
 core_radius = 1.3e-6
 n_core = 1.50
@@ -21,21 +24,15 @@ solver = fem.ModeSolver2D(
     background_material=cladding,
     boundary=fem.materials.PEC,
 )
-solver.add_geometry(
-    name="core",
-    shape=fem.shapes.Circle(center=(0.0, 0.0), radius=core_radius),
-    material=core,
-)
+solver.add_circle(center=(0, 0), radius=core_radius, material=core, name="core")
 # Use the glass wavelength to size the core and surrounding cladding.
 solver.mesh("Normal")
-modes = solver.solve(num_modes=4, max_refinements=2, backend="auto")
+modes = solver.solve(num_modes=4, direction="forward", max_refinements=2)
+modes.save(OUTPUT_FOLDER / "results.h5")
 
 v_number = 2 * pi * core_radius / wavelength * sqrt(n_core ** 2 - n_cladding ** 2)
 print(f"V = {v_number:.3f}, guided index range: {n_cladding} < neff < {n_core}")
 for mode in modes:
     print(f"Mode {mode.index}: neff={mode.neff:.8g}, residual={mode.residual:.2e}")
 
-output_dir = Path(__file__).parent / "outputs" / Path(__file__).stem
-output_dir.mkdir(parents=True, exist_ok=True)
-modes.save(output_dir / "results.h5")
 modes.show()

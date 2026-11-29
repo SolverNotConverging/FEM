@@ -4,10 +4,11 @@ from pathlib import Path
 
 import fem
 
-OUTPUT_DIR = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
 
 wavelength = 1.55e-6
-frequency = 299_792_458.0 / wavelength
+frequency = fem.C_0 / wavelength
 cladding = fem.Material(name="silica cladding", epsilon=1.44**2)
 silicon = fem.Material(name="silicon core", epsilon=3.45**2)
 solver = fem.ModeSolver1D(
@@ -21,15 +22,8 @@ solver.add_layer(x_range=(-2.5e-7, 2.5e-7), name="core", material=silicon)
 solver.mesh("Fine")
 # Give the first two returned modes twice the marking weight of the other two.
 solver.configure_mode_refinement(weights=[2, 2, 1, 1])
-modes = solver.solve(backend="auto", max_refinements=2, num_modes=4)
+modes = solver.solve(num_modes=4, direction="forward", max_refinements=2)
+modes.save(OUTPUT_FOLDER / "results.h5")
 
-for number, mode in enumerate(modes):
-    print(
-        f"mode {number}: polarization={mode.polarization}, "
-        f"neff={mode.neff:.9g}, alpha={mode.alpha:.4g} 1/m, "
-        f"residual={mode.residual:.3e}"
-    )
-
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-modes.save(OUTPUT_DIR / "results.h5")
+print("Effective indices:", modes.neff)
 modes.show()

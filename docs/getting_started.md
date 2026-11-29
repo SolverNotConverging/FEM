@@ -23,7 +23,8 @@ NVIDIA cuDSS. See [acceleration](acceleration.md).
 import fem
 
 solver = fem.ModeSolver2D(frequency=10e9, x_range=(0, 22.86e-3), y_range=(0, 10.16e-3))
-modes = solver.solve(num_modes=2, max_refinements=2)
+solver.mesh("Normal")
+modes = solver.solve(num_modes=2, direction="forward", max_refinements=2)
 print(modes.neff)
 modes.save("modes.h5")
 modes.show()
@@ -45,16 +46,32 @@ python examples/periodic/2d_uniform_cell.py
 
 Each example writes to an ignored `outputs/<example>/` folder next to the script.
 
+## Solver output
+
+Each assembled field system prints its backend, element and quadrature orders, element
+count, and degrees of freedom before the linear solve or eigensolve. `field_dofs`
+counts the full field basis. `free_field_dofs` counts the independent field
+unknowns after constraints and reductions. In antenna solves, `system_unknowns`
+also includes the coupled port variables. For antenna and scattering, `elements`
+includes the PML and `physical_elements` counts the interior mesh. Frequency
+sweeps report the frequency in Hz, and separate polarization solves are labelled.
+
 ## View results
 
-`result.show()` opens Matplotlib for 2D plane-wave scattering and VTK for 3D scattering. Both display the incident, scattered and total field and RCS. In the modal and electrostatic viewers, choose the
-case (frequency), mode, field component and quantity, and toggle:
+`result.show()` displays the incident, scattered and total fields and RCS for
+plane-wave scattering. In a modal viewer, choose the case, mode, component
+and quantity. Every solver viewer starts with **Mesh** and **Material** checked.
 
 - **Mesh** — the finite-element mesh drawn over the field.
 - **Material** — the material regions, labelled with their relative permittivity.
 
-Components cover E and H (Cartesian components and magnitudes); electrostatic
-results show the potential, E and D. In 3D periodic cells the vector fields `E`
+The electrostatic field selector shows **E** and **D** vectors and the signed
+electric **potential** in volts. **Material** shows the material regions and
+the prescribed electrode voltages. Periodic and waveguide viewers offer **E** and **H** as full VTK vectors.
+Both 1D and 2D waveguides show these fields facing the x-y plane.
+Waveguides also show the six Cartesian components as 1D profiles or 2D field maps. Waveguide, periodic and scattering
+viewers offer **Animate phase** for real and imaginary
+field views. In 3D periodic cells the vector fields `E`
 and `H` are drawn as arrows coloured by magnitude (`real`/`imag` select the
 phasor part). Saved archives open from
 the command line:

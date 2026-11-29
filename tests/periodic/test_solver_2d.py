@@ -216,6 +216,7 @@ def test_transverse_pml_has_passive_sign_and_converges() -> None:
         assert mode.neff.imag < 0.0
         assert mode.gamma.real > 0.0
         assert 0.0 < mode.pml_fraction < 1.0
+        assert mode.metadata["pml_rms_ratio"] <= 1.1
         if maximum == 2.0e-3:
             with pytest.raises(SolverError, match=r"PML=[1-9]"):
                 solver.solve(max_refinements=0, direction='all', eigensolver='dense', max_pml_fraction=0.0, num_modes=1, neff_guess=guess)

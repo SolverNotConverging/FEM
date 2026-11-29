@@ -19,7 +19,9 @@ wave in vacuum. Lengths are in metres and frequency is in hertz.
     solver.add_geometry(shape=rod, material=fem.Material(epsilon=2.25))
     solver.add_pml(thickness="auto")
     solver.add_nf2ff(distance="auto")
-    result = solver.solve(backend="auto")
+    solver.mesh("Fine")
+    result = solver.solve(max_refinements=3)
+    result.save("cylinder.h5")
     result.show()
     print(result.radar_cross_section([[-1, 0], [1, 0]]))  # back and forward width (m)
 
@@ -31,16 +33,22 @@ The complex nodal arrays ``incident``, ``scattered`` and ``total`` share the sam
 mesh. ``result.plot(quantity="real")`` returns a Matplotlib figure showing all
 three fields and the polar scattering width. Use ``imag`` or ``magnitude`` for
 the other field views. For each of the incident, total and scattered fields,
-the viewer offers **Et** and **Hz** for TE, or **Ez** and **Ht** for TM.
-Choose ``Total E vector`` or ``Total H vector`` for rotatable 2D field plots.
-These show the transverse components in the mesh plane or the longitudinal
-component perpendicular to it, according to polarization.
-Et and Ht use arrows at triangle centres, coloured by the complex vector
-magnitude. Real and imaginary views show the corresponding signed direction.
-Ez and Hz use nodal heat maps. Select RCS for the polar scattering width.
+the viewer draws **E** and **H** as VTK vectors. It opens on **Total E** with
+mesh and material overlays enabled. The transverse field uses arrows at
+triangle centres and the longitudinal field uses arrows normal to the mesh at
+its nodes. The camera opens facing the x-y plane with y up. Drag to rotate,
+Shift-drag to pan, or scroll to zoom. **Reset view** restores that orientation.
+Animate the phase or
+select **RCS** for the polar scattering width.
 For example, ``result.plot(component="Total Et", quantity="real")`` plots the
 TE electric field. The complex x and y components at triangle centres are
 available as ``incident_transverse``, ``total_transverse`` and ``scattered_transverse``.
+
+In either dimension, choose an incident, scattered or total field and select
+``real`` or ``imag``. Click **Animate phase** to play a cycle, or set **Phase**
+in degrees to inspect one frame. The displayed field follows
+:math:`\exp(+i\omega t)` with fixed colour and arrow scales. The 3D surface
+current supports the same controls. RCS is a time-independent power observable.
 
 3D target and surface impedance
 -------------------------------
@@ -52,7 +60,9 @@ available as ``incident_transverse``, ``total_transverse`` and ``scattered_trans
                                     direction=(1, 0, 0), electric_vector=(0, 1, 0))
     sphere = fem.shapes.Sphere(center=(0, 0, 0), radius=.015)
     solver.add_geometry(shape=sphere, material=fem.materials.copper)
-    result = solver.solve(backend="gpu")
+    solver.mesh("Normal")
+    result = solver.solve(max_refinements=2, backend="gpu")
+    result.save("sphere.h5")
     print(result.radar_cross_section([[-1, 0, 0]]))  # monostatic RCS (m²)
     result.export_vtk("outputs/sphere.vtm")
     result.show()

@@ -5,7 +5,8 @@ Run a script from the repository root. Each sweeps five frequencies and opens
 the shared result viewer. Select a frequency to inspect the fields and radiation
 pattern on the final shared mesh.
 The microstrip patch example allows two refinements after the initial solve.
-The other examples use the default budget of eight.
+The other examples set the refinement budget to eight. Each sweep saves its
+fields and network data to ``outputs/<example>/sweep.h5``.
 The patch starts with ``Fine`` for the inset feed. The other examples start
 with ``Normal``. At the adaptation frequencies the patch monitors the change in
 reflection magnitude with an absolute tolerance of 0.01. The other examples
@@ -29,3 +30,7 @@ physical box with a five-layer PML.
 
 The `solver guide <../../docs/solvers/antenna.rst>`_ describes port rank,
 drive normalization, phase controls and the near-field to far-field transform.
+
+To view a saved run, open `view_result.py <post_processing/view_result.py>`_,
+set ``RESULT_FOLDER`` to its output folder, and run the file in your editor.
+Use ``RESULT_FILE`` to select the HDF5 result within that folder.

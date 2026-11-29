@@ -1,9 +1,14 @@
 """H-plane sectoral horn with a straight throat and flared conducting walls."""
 
+from pathlib import Path
+
 import numpy as np
 import fem
 
+OUTPUT_FOLDER = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
 
+frequencies = np.linspace(9e9, 11e9, 5)
 solver = fem.AntennaSolver3D(
     frequency=10e9, x_range=(-0.054, 0.054), y_range=(-0.036, 0.036), z_range=(-0.047, 0.068),
 )
@@ -29,7 +34,8 @@ solver.add_pml(thickness="auto")
 solver.add_nf2ff(distance="auto")
 # Start with wavelength-based sizing through the throat and flare.
 solver.mesh("Normal")
-sweep = solver.sweep(frequencies=np.linspace(9e9, 11e9, 5), backend="auto")
+sweep = solver.sweep(frequencies=frequencies, max_refinements=8)
+sweep.save(OUTPUT_FOLDER / "sweep.h5")
 for case in sweep:
     gain = case.far_field([[0, 0, 1]]).realized_gain[0]
     print(f"{case.frequency / 1e9:.2f} GHz   S11={case.s_parameters[0, 0]:.4f}"

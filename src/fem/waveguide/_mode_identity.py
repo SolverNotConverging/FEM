@@ -104,7 +104,7 @@ def detect_symmetry(solver, requested):
     cached = getattr(solver, '_symmetry_cache', None)
     if cached is not None and cached[0] == key:
         return cached[1]
-    geometry = solver.geometry
+    geometry = solver._material_geometry()
     points = _scene_probes(geometry)
     center = np.array([np.mean(geometry.x_span), np.mean(geometry.y_span)])
     code, impedance, eps, mu = _scene_values(geometry, points)

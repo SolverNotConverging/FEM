@@ -259,8 +259,7 @@ def discretize_periodic_2d(
         layers = []
         for pml in geometry.pmls:
             for side in pml.sides("x"):
-                wall, sign = (xmin, 1) if side == "x-" else (xmax, -1)
-                edges = wall + sign * np.linspace(0, pml.thickness, pml_layers + 1)
+                edges = pml.mesh_cuts((xmin, xmax), side, pml_layers)
                 cuts.update(edges)
                 layers.extend(zip(edges[:-1], edges[1:], strict=True))
         cuts = sorted(cuts)

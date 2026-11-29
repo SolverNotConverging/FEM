@@ -526,7 +526,7 @@ def _prepare_cases(mode_sets: Sequence[PeriodicModeSet]) -> tuple[list[dict[str,
     return meshes, materials, cases
 
 
-def _write_archive(path: Path, mode_sets: Sequence[PeriodicModeSet]) -> None:
+def _write_archive(path: Path, mode_sets: Sequence[PeriodicModeSet], *, sweep=False) -> None:
     meshes, materials, cases = _prepare_cases(mode_sets)
     mode_offsets = np.zeros(len(cases) + 1, dtype=np.int64)
     for index, case in enumerate(cases):
@@ -535,12 +535,12 @@ def _write_archive(path: Path, mode_sets: Sequence[PeriodicModeSet]) -> None:
 
     # Cap schema-v1 object formats at the viewer's documented HDF5 1.10 floor.
     with h5py.File(path, "x", libver=("v110", "v110"), track_order=True) as archive:
-        write_envelope(archive, family="periodic_modes", kind="modes" if len(cases) == 1 else "sweep",
+        write_envelope(archive, family="periodic_modes", kind="sweep" if sweep else "modes",
             dimension=mode_sets[0].dimension if len({case.dimension for case in mode_sets}) == 1 else 0, representation="periodic-envelope")
         archive.attrs["format"] = SCHEMA_FORMAT
         archive.attrs["schema_major"] = SCHEMA_MAJOR
         archive.attrs["schema_minor"] = SCHEMA_MINOR
-        archive.attrs["kind"] = "single" if len(cases) == 1 else "sweep"
+        archive.attrs["kind"] = "sweep" if sweep else "single"
         archive.attrs["case_count"] = len(cases)
         archive.attrs["time_convention"] = "exp(+i*omega*t)"
         archive.attrs["field_representation"] = "periodic-envelope"
@@ -715,6 +715,8 @@ def _write_archive(path: Path, mode_sets: Sequence[PeriodicModeSet]) -> None:
                 chunks=_mode_chunks(magnetic_values.shape, magnetic_values.dtype.itemsize),
             )
             metadata = group.create_group("mode_metadata")
+            if all("pml_rms_ratio" in mode.metadata for mode in mode_set):
+                metadata.create_dataset("pml_rms_ratio", data=[mode.metadata["pml_rms_ratio"] for mode in mode_set])
             metadata.create_dataset(
                 "has_power", data=np.asarray([mode.power is not None for mode in mode_set], dtype=np.uint8)
             )
@@ -725,7 +727,7 @@ def _write_archive(path: Path, mode_sets: Sequence[PeriodicModeSet]) -> None:
             archive.flush()
 
 
-def _atomic_save(mode_sets: Sequence[PeriodicModeSet], path: str | os.PathLike[str]) -> Path:
+def _atomic_save(mode_sets: Sequence[PeriodicModeSet], path: str | os.PathLike[str], *, sweep=False) -> Path:
     destination = Path(path).expanduser().resolve()
     if not destination.parent.is_dir():
         raise PersistenceError(f"HDF5 destination directory does not exist: {destination.parent}")
@@ -733,7 +735,7 @@ def _atomic_save(mode_sets: Sequence[PeriodicModeSet], path: str | os.PathLike[s
         raise PersistenceError(f"HDF5 destination is a directory: {destination}")
     temporary = destination.with_name(f".{destination.name}.{uuid4().hex}.tmp")
     try:
-        _write_archive(temporary, mode_sets)
+        _write_archive(temporary, mode_sets, sweep=sweep)
         # Windows requires a writable CRT descriptor for ``_commit``/fsync.
         with temporary.open("rb+") as handle:
             os.fsync(handle.fileno())
@@ -761,7 +763,7 @@ def save_periodic_sweep_h5(
     cases = tuple(mode_sets)
     if not cases:
         raise PersistenceError("A periodic sweep must contain at least one mode set.")
-    return _atomic_save(cases, path)
+    return _atomic_save(cases, path, sweep=True)
 
 
 def _mode_selector(selector: int | slice | Iterable[int] | None, count: int) -> tuple[int, ...]:
@@ -1115,8 +1117,13 @@ class PeriodicH5Archive:
                 raise PersistenceError("Coefficients are missing primary_unknown metadata.")
             powers: NDArray[np.complex128] | None = None
             has_power: NDArray[np.bool_] | None = None
+            pml_ratios = None
             if "mode_metadata" in group:
                 metadata = _require_group(group, "mode_metadata")
+                if "pml_rms_ratio" in metadata:
+                    pml_ratios = _read_real(_require_dataset(metadata, "pml_rms_ratio"))
+                    if pml_ratios.shape != (count,) or not np.all(np.isfinite(pml_ratios) & (pml_ratios >= 0)):
+                        raise PersistenceError("mode_metadata/pml_rms_ratio must contain one nonnegative finite ratio per mode.")
                 has_power_dataset = "has_power" in metadata
                 power_dataset = "power" in metadata
                 if has_power_dataset != power_dataset:
@@ -1206,6 +1213,7 @@ class PeriodicH5Archive:
                         metadata={
                             "archive_case_index": case,
                             "archive_mode_index": local,
+                            **({"pml_rms_ratio": float(pml_ratios[local])} if pml_ratios is not None else {}),
                             "primary_unknown": primary[local],
                             "coefficient_space": _text(coefficients.attrs.get("space", "unknown")),
                         },
@@ -1253,7 +1261,7 @@ def load_periodic_h5(
 
     with open_periodic_h5(path) as archive:
         loaded = tuple(archive.load_case(index, modes=modes) for index in range(archive.case_count))
-    return loaded[0] if len(loaded) == 1 else loaded
+    return loaded[0] if archive.kind == "single" else loaded
 
 
 def _validate_filter_contract(dataset: h5py.Dataset) -> None:

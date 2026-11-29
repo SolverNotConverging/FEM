@@ -187,6 +187,35 @@ def test_mixed_gauss_availability_round_trip(tmp_path) -> None:
     assert all(mode.gauss_residual == pytest.approx(3.0e-8) for mode in second)
 
 
+def test_viewer_loads_only_the_selected_sweep_case(tmp_path, monkeypatch):
+    import fem
+
+    path = save_periodic_sweep_h5([_mode_set(10e9), _mode_set(11e9)], tmp_path / "viewer.h5")
+    sweep = fem.load(path)
+    archive = type(sweep._archive)
+    read = archive.load_case
+    reads = []
+
+    def record_read(self, index, **kwargs):
+        reads.append(index)
+        return read(self, index, **kwargs)
+
+    monkeypatch.setattr(archive, "load_case", record_read)
+    view = sweep.show(block=False)
+    try:
+        assert reads == [0]
+        view._case.setCurrentIndex(1)
+        view._mode.setValue(1)
+        view._component.setCurrentText("H")
+        view._mesh.click()
+        # This archive has no named material regions for the default overlay.
+        assert view._status.currentMessage() == "This result records no material regions."
+        assert reads == [0, 1]
+    finally:
+        view._clear_body()
+        view._window.close()
+
+
 def test_atomic_failure_preserves_existing_archive(tmp_path, monkeypatch) -> None:
     path = save_periodic_h5(_mode_set(), tmp_path / "atomic.h5")
     before = hashlib.sha256(path.read_bytes()).digest()

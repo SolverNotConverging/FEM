@@ -9,8 +9,10 @@ from pathlib import Path
 
 import fem
 
+OUTPUT_FOLDER = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
+
 UM, MM = 1e-6, 1e-3
-OUTPUT_DIR = Path(__file__).parent / "outputs" / Path(__file__).stem
 
 laminate = fem.Material(name="microwave laminate", epsilon=3.55 * (1 - 0.0027j))  # tan(delta) = 0.0027
 copper = fem.materials.copper
@@ -24,10 +26,9 @@ solver.add_rectangle(x_range=(-1.5 * MM, 1.5 * MM), y_range=(1.524 * MM, 1.524 *
 
 # Use smaller triangles around the strip edges to sample the fringing field.
 solver.mesh("Fine")
-modes = solver.solve(backend="auto", num_modes=1, max_refinements=2)
+modes = solver.solve(num_modes=1, direction="forward", max_refinements=2)
+modes.save(OUTPUT_FOLDER / "results.h5")
 mode = modes[0]
 print(f"neff = {mode.neff:.6f}, loss = {mode.alpha * 8.686:.3f} dB/m, residual = {mode.residual:.1e}")
 
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-modes.save(OUTPUT_DIR / "results.h5")
 modes.show()

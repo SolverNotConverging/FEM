@@ -22,15 +22,39 @@ class PMLSpec:
         self.sides("xyz")
 
     def sides(self, axes):
-        if self.direction == "all":
+        return self.sides_for_direction(self.direction, axes)
+
+    @staticmethod
+    def sides_for_direction(direction, axes):
+        if direction == "all":
             return tuple(axis + sign for axis in axes for sign in "-+")
         for axis in axes:
-            if self.direction == axis:
+            if direction == axis:
                 return axis + "-", axis + "+"
-            if self.direction in (axis + "-", axis + "+"):
-                return (self.direction,)
-        raise ConfigurationError(f"Invalid PML direction {self.direction!r} for axes {axes}.")
+            if direction in (axis + "-", axis + "+"):
+                return (direction,)
+        raise ConfigurationError(f"Invalid PML direction {direction!r} for axes {axes}.")
 
     def stretch(self, depth):
         fraction = np.clip(np.asarray(depth, dtype=float) / self.thickness, 0, 1)
         return 1.0 - 1j * self.sigma_max * fraction**self.order
+
+    def mesh_cuts(self, span, side, layers=1):
+        wall, sign = (span[0], 1) if side.endswith("-") else (span[1], -1)
+        return wall + sign * np.linspace(0., self.thickness, layers + 1)
+
+
+@dataclass(frozen=True, kw_only=True)
+class AutoModalPML(PMLSpec):
+    """Nominal modal profile at the configuration frequency."""
+    reference_frequency: float
+    relative_tolerance: float
+    absolute_tolerance: float
+    max_checks: int
+
+    def applied(self, frequency, step):
+        strength = self.sigma_max * (self.reference_frequency / frequency) * 1.5**step
+        return PMLSpec(self.thickness, self.order, strength, self.direction)
+
+    def mesh_cuts(self, span, side, layers=1):
+        return super().mesh_cuts(span, side, max(layers, 6))

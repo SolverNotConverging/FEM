@@ -123,8 +123,8 @@ def test_viewer_mesh_and_material_toggles(monkeypatch) -> None:
 
     # A bare mode carries no mesh snapshot: the viewer says so instead of failing.
     viewer = ResultViewer(_mode_on_square_ring())
-    assert viewer._material.isEnabled()
-    viewer._material.setChecked(True)
+    assert viewer._material.isChecked() and viewer._mesh.isChecked()
     assert "no" in viewer._status.currentMessage()
     viewer._material.setChecked(False)
+    viewer._mesh.setChecked(False)
     assert viewer._status.currentMessage() == ""

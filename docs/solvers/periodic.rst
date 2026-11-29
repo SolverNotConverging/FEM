@@ -33,11 +33,13 @@ The 2D solver defaults to quadratic scalar triangles. The 3D solver uses
 per edge and per face. The periodic map pairs both edge and face traces.
 Set ``mesh(element_order=1)`` for first order in either dimension.
 
-``add_pml(thickness="auto", order=3, sigma_max=5.0, direction="all")``
-uses one third of a free-space wavelength inside each selected transverse
-face. A numeric thickness is in metres. In a 2D x-z cell the available faces
-are x− and x+. A 3D cell also supports y− and y+. The z faces remain periodic.
-Leave vacuum between material or conductor geometry and each PML.
+Place a transverse absorber with ``add_pml(thickness="auto", sigma_max="auto",
+direction="x+")`` above a grounded slab. Use ``direction="all"`` on a rod
+that radiates through all four transverse faces. A 2D x-z cell supports
+x− and x+. A 3D cell also supports y− and y+. The z faces form the Bloch
+pair. Add the geometry first and leave vacuum between it and the PML.
+The `modal PML convergence check <../adaptivity.rst#automatic-pml-for-effective-index-solves>`_
+records the sensitivity of each returned complex index.
 
 Compare lossless and lossy TEM propagation with the homogeneous-medium solution::
 
@@ -63,7 +65,8 @@ Workflow
     dielectric = fem.Material(name="uniform dielectric", epsilon=2.25)
     solver = fem.PeriodicModeSolver2D(frequency=10e9, x_range=.02, z_range=.005,
                                       background_material=dielectric)
-    result = solver.solve(num_modes=1, neff_guess=.66, max_refinements=2)
+    solver.mesh("Normal")
+    result = solver.solve(num_modes=1, neff_guess=.66, direction="forward", max_refinements=2)
     result.save("periodic.h5")
     loaded = fem.load("periodic.h5")
     figure = loaded.plot(component="Ey", mode=0)
@@ -77,19 +80,95 @@ The example allows two adaptive refinements. Geometry edits invalidate
 ``show()`` opens the interactive PyVista/Qt viewer (``fem view result.h5`` opens saved
 archives). Saving and loading work without a display.
 
-For a rotatable full-vector plot, use ``result.plot(component="H vector").show()``
-or select the electric or magnetic vector in the viewer. A planar mode retains
-its field component normal to the sampling plane.
-
-For a 2D periodic cell, ``Et`` and ``Ht`` plot the in-plane pairs (Ex, Ez)
-and (Hx, Hz) on the x-z mesh. Use these selections in the viewer or with
-``result.plot(component="Et")``. In 3D the viewer draws transverse x/y arrows
-with PyVista. ``real`` and ``imag`` select the phasor part. ``magnitude`` aligns
-one global phase and colours arrows by the norm of the displayed pair.
+The field viewer offers **E** and **H** as VTK arrows. The 2D camera opens facing
+the x-z plane with z increasing to the right and x increasing upward. Drag to rotate, Shift-drag to pan, or scroll to zoom.
+**Reset view** restores the face-on view. Both 2D
+and 3D cells display all three Cartesian components. For a 2D cell, the
+samples lie in x-z and an out-of-plane field points along y. Select **Mesh**
+or **Material** to see the cell geometry alongside the arrows.
 
 Electromagnetic fields use ``exp(+i*omega*t)`` and guided propagation
 ``exp(-i*beta*z)``. Passive constitutive values have nonpositive imaginary
 parts; forward attenuation is ``-Im(beta)``.
+
+Select a mode and choose ``real`` or ``imag`` in the viewer. Click
+**Animate phase** or set **Phase** in degrees to display the physical
+Bloch field. Each frame multiplies the stored periodic envelope by
+:math:`\exp[-i\beta(z-z_{\min})+i\omega t]`, including attenuation
+across the cell. The colour and arrow scales are fixed during playback.
+The same controls are available when viewing a saved result.
+
+Reciprocity and forward Bloch modes
+-----------------------------------
+
+For the scalar and diagonal materials and transverse PMLs supported here,
+the assembled polynomial in :math:`n=\beta/k_0` obeys
+
+.. math::
+
+   Q(n)=A_0+nA_1+n^2A_2,\qquad
+   A_0^T=A_0,\quad A_1^T=-A_1,\quad A_2^T=A_2 .
+
+Thus :math:`Q(-n)=Q(n)^T` and the complex roots occur in pairs :math:`n,-n`.
+The identity holds with loss and with an asymmetric cell. The linear term
+generally survives, so discarding it changes the spectrum.
+``solve(direction="forward")`` selects modes from this quadratic solve using
+real longitudinal power in the physical region. For evanescent modes it uses
+decay towards increasing z. A forward-power mode can have negative real
+effective index.
+
+The `one-way check for the 2D grounded-slab example <../../benchmarks/periodic_forward_bloch.py>`_
+computes a different, smaller eigenproblem. It eliminates the interior
+degrees of freedom of the full-field cell matrix. If :math:`S` is the resulting
+two-face matrix, set :math:`B=S_{LR}` and :math:`D=S_{LL}+S_{RR}`. Equilibrium
+of face traces in adjacent cells gives
+
+.. math::
+
+   B^T u_{j-1}+D u_j+B u_{j+1}=0 .
+
+Writing :math:`u_{j+1}=R u_j` gives :math:`B^T+D R+B R^2=0`. Cyclic
+reduction finds the solution that decays towards increasing z. Its eigenvalues
+are the right-decaying Bloch multipliers :math:`\lambda=\exp(-i\beta L)`.
+The principal logarithm gives one Brillouin zone. For a lossless propagating
+band, the multipliers lie on the unit circle. Selecting the outgoing
+subspace then requires a limiting-absorption prescription or a power-based
+split. The check below covers the strictly decaying antenna case and uses the
+`López Sancho surface iteration <https://doi.org/10.1088/0305-4608/14/5/016>`_.
+
+Run the one-way calculation on a fresh antenna mesh from the repository root.
+Add ``--archive`` to repeat it on the mesh saved by the 2D grounded-slab example.
+
+.. code-block:: console
+
+    python benchmarks/periodic_forward_bloch.py
+
+The check searches :math:`|n|\leq 1` at the cell frequency and compares
+PML strengths 5 and 10 on the same mesh. It matches modes by the overlap of
+the complex :math:`H_y` fields in the physical region. It reports the PML
+energy fraction, the ratio of RMS :math:`|H_y|` in the outer and inner fifths
+of the layer, and :math:`|\log(\lambda_{10}/\lambda_5)|`. For this antenna,
+the screen requires positive resolved power, overlap of at least 0.9, a
+layer ratio at most 1.02 at both strengths, and a log shift at most 0.02.
+These are example tolerances. The energy fraction alone can miss roots
+that move with the absorber, and a local field maximum can occur in a
+physical leaky mode. `Zhu and Lu analyze the spectrum of a PML-terminated
+slab <https://doi.org/10.1364/JOSAA.30.002090>`_.
+
+An independent check can remove the layer entirely. At the upper vacuum
+boundary, the outgoing Fourier harmonic :math:`h_m` satisfies
+
+.. math::
+
+   \partial_x h_m=-i k_{x,m}h_m,\qquad
+   k_{x,m}^2=k_0^2-(\beta+2\pi m/L)^2 .
+
+Choose the square-root branch by outgoing radiation or transverse decay
+at real phase constant and continue it to complex :math:`\beta`. At 20 GHz
+and nominal 0.27 mm mesh size, this boundary gave
+:math:`n=-0.013467-0.090917i` using harmonics :math:`m=-14,\ldots,14`.
+The one-way calculation with PML strength 15 agreed to
+:math:`1.9\times10^{-6}` in complex effective index at that mesh size.
 
 Persistence and API
 -------------------
@@ -114,15 +193,19 @@ one- and two-strip cells and extracts leakage along constant-beta contours.
 
 The ``_dispersion.py`` examples call ``solver.sweep(frequencies=..., num_modes=...)``.
 The highest frequency sets the wavelength target. Adaptation also samples the band centre when the budget permits. The solver reassembles the
-operators on its final physical mesh for each lower frequency. The iterator yields
-mode sets in ascending frequency order for plotting and saving.
-Plot them with ``fem.plot_dispersion``:
+operators on its final physical mesh for each lower frequency. The sweep stores mode sets in ascending frequency order.
 
 .. code-block:: python
 
-    fem.plot_dispersion(frequencies, neff_sweep, connect=False)
+    sweep = solver.sweep(frequencies=frequencies, num_modes=1, direction="forward", max_refinements=2)
+    sweep.save("sweep.h5")
+    sweep.show()
 
-Use frequencies in Hz and one row of complex effective indices per frequency.
+The viewer opens on **E**. Select a frequency, mode, and **E** or **H** to inspect the field. Reopen the same viewer with ``fem.load("sweep.h5").show()``.
+Use ``sweep.plot_dispersion()`` to obtain a Matplotlib figure for export.
+
+``sweep.frequencies`` gives the frequencies in Hz. Each row of ``sweep.neff``
+contains the complex effective indices at that frequency.
 The real and imaginary panels use unconnected scatter markers. Mode numbers
 refer to the returned order at each frequency; modes can exchange places, so
 points are not joined across frequencies.

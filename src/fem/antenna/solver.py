@@ -20,7 +20,7 @@ from fem.common.errors import ConfigurationError, GeometryError, SolverError
 from fem.common.linalg import resolve_backend
 from fem.common.materials import bulk_values
 from fem.common.radiation_pml import shell_matrix
-from fem.common.progress import adaptation_samples, frequency_steps
+from fem.common.progress import adaptation_samples, frequency_steps, report_system
 from fem.common.tet_hcurl import conductor_current, tetrahedral_element
 from fem.common.validation import finite_real, positive_integer, positive_real, real_array
 from fem.scattering.meshing import RadiationBoxSolver, build_mesh
@@ -477,6 +477,8 @@ class AntennaSolver3D(RadiationBoxSolver):
             reduced = reduced[active][:, active]
             reduced_rhs = reduced_rhs[active]
             free = free[active[:len(free)]]
+        report_system(self, basis.mesh, quadrature, basis.N, len(free), backend, frequency=frequency,
+                      physical_elements=len(tags), ports=len(ports), system_unknowns=reduced.shape[0])
         if backend == "cpu":
             solutions = splu(reduced.tocsc()).solve(reduced_rhs)
         else:

@@ -1,6 +1,7 @@
 """Frequency sweeps of guided and Bloch modes on one physical mesh."""
 from copy import copy
 from dataclasses import replace
+from typing import Literal
 
 import numpy as np
 
@@ -10,11 +11,35 @@ from .constants import C_0
 from .contracts import ElectromagneticSolverMixin
 from .errors import ConfigurationError
 from .progress import adaptation_samples, frequency_steps
+from .pml import PMLSpec
 from .validation import real_array
 
 
 class ModalSolverMixin(RFAdaptivityMixin, ElectromagneticSolverMixin):
     _mode_weights = None
+    _pml_strength_step = 0
+
+    def add_pml(self, *, thickness: float | Literal["auto"] = "auto", order: int = 3,
+                sigma_max: float | Literal["auto"] | None = None, direction: str = "all",
+                target_reflection: float = 1e-4, neff_relative_tolerance: float = .01,
+                neff_absolute_tolerance: float = 1e-5, max_pml_checks: int = 3) -> PMLSpec:
+        """Add a transverse PML. Automatic strength checks matched complex effective indices at solve time."""
+        if sigma_max is None:
+            sigma_max = "auto" if isinstance(thickness, str) and thickness == "auto" else 5.
+        if not (isinstance(sigma_max, str) and sigma_max == "auto"):
+            return super().add_pml(thickness=thickness, order=order, sigma_max=sigma_max, direction=direction)
+        from ._modal_pml import automatic_profile
+        spec = automatic_profile(self, thickness, order, self._pml_direction(direction), target_reflection,
+                                 neff_relative_tolerance, neff_absolute_tolerance, max_pml_checks)
+        return self._add_pml_spec(spec)
+
+    def _material_geometry(self, strength_step=None):
+        from ._modal_pml import material_geometry
+        return material_geometry(self, strength_step)
+
+    def _solve_modal_mesh(self, **options):
+        from ._modal_pml import checked_solve
+        return checked_solve(self, options)
 
     def configure_mode_refinement(self, weights=None):
         """Set relative error weights in returned mode order. Zero excludes a mode from adaptation."""
@@ -53,6 +78,7 @@ class ModalSolverMixin(RFAdaptivityMixin, ElectromagneticSolverMixin):
 
     def _frequency_case(self, frequency, *, resize=True):
         case = copy(self)
+        case._pml_strength_step = 0
         # Frequency is immutable for the public solver. Each working copy owns
         # its frequency-dependent operators but shares the physical mesh.
         object.__setattr__(case, "frequency", float(frequency))
@@ -116,7 +142,7 @@ class ModalSolverMixin(RFAdaptivityMixin, ElectromagneticSolverMixin):
         return True
 
     def sweep(self, *, frequencies, max_refinements=2, adaptive_tolerance=0.05, adaptation_frequencies=None, **solve_options):
-        """Adapt at representative frequencies and yield modes in increasing order on the final mesh."""
+        """Return a frequency sweep with modes in increasing frequency order on the final mesh."""
         fs = real_array(frequencies, "frequencies")
         if fs.ndim != 1 or not len(fs) or np.any(fs <= 0) or np.any(np.diff(fs) <= 0):
             raise ConfigurationError("Sweep frequencies must be positive and strictly increasing.")
@@ -137,6 +163,7 @@ class ModalSolverMixin(RFAdaptivityMixin, ElectromagneticSolverMixin):
             high = case._frequency_case(fs[-1], resize=False)
             adapted.append(float(frequency))
         adapted.append(float(fs[-1]))
+        results = []
         for frequency in frequency_steps(fs):
             if frequency == high.frequency:
                 last = high.solve(max_refinements=remaining, adaptive_tolerance=adaptive_tolerance,
@@ -149,9 +176,17 @@ class ModalSolverMixin(RFAdaptivityMixin, ElectromagneticSolverMixin):
             else:
                 case = high._frequency_case(frequency)
                 modes = case.solve(max_refinements=0, adaptive_tolerance=adaptive_tolerance, **solve_options)
-                yield case._finish_result(replace(modes, metadata={
+                results.append(case._finish_result(replace(modes, metadata={
                     **modes.metadata, "mesh_adaptation_frequency": high.frequency, "mesh_adaptation_frequencies": adapted,
-                }))
-        yield high._finish_result(replace(last, metadata={
+                })))
+        results.append(high._finish_result(replace(last, metadata={
             **last.metadata, "mesh_adaptation_frequency": high.frequency, "mesh_adaptation_frequencies": adapted,
-        }))
+        })))
+        from fem.periodic.results import PeriodicModeSet
+        if isinstance(last, PeriodicModeSet):
+            from fem.periodic.result_api import PeriodicSweepResult
+            self._result = PeriodicSweepResult.from_results(results)
+        else:
+            from fem.waveguide.result_api import WaveguideSweepResult
+            self._result = WaveguideSweepResult(results)
+        return self._result

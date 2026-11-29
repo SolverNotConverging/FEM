@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from fem.common.progress import report_system
 from fem.common.validation import positive_integer as _positive_integer
 from fem.common.validation import positive_real as _positive_real
 from fem.common.validation import finite_complex as _finite_complex
 from fem.common import materials
 from .scene import PeriodicScene3D
+from ._pml_decay import MAX_RMS_RATIO, face_bands, rms_ratio
 
 from fem.common.modal_sweep import ModalSolverMixin
 
@@ -224,6 +226,7 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         self.mesh_data = mesh_data
         self.native_mesh = mesh_data.mesh
         self.system = system
+        self._pml_strength_step = 0
         self._gpu_resident_session = None
         self._gpu_resident_estimate = None
         self._invalidate_solution()
@@ -233,16 +236,16 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         return mesh_data
 
     def _reassemble_frequency(self):
-        self.system = self._assemble_mesh(self.mesh_data, self.system.quadrature_order)
+        self.system = self._assemble_mesh(self.mesh_data, self.system.quadrature_order, self._pml_strength_step)
         self._gpu_resident_session = None
         self._gpu_resident_estimate = None
 
-    def _assemble_mesh(self, mesh_data, quadrature_order):
+    def _assemble_mesh(self, mesh_data, quadrature_order, strength_step=0):
         return assemble_periodic_system_3d(
             mesh_data,
             frequency=self.frequency,
             k0=self.k0,
-            material_at=CellMaterial(self.geometry, mesh_data.element_tags),
+            material_at=CellMaterial(self._material_geometry(strength_step), mesh_data.element_tags),
             quadrature_order=quadrature_order,
         )
 
@@ -353,6 +356,7 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         method: str,
         index: int,
         propagation_ratio_tolerance: float,
+        pml_bands=(),
     ) -> PeriodicMode:
         full = system.expand(reduced)
         data = self._field_data(system, full, neff)
@@ -439,6 +443,8 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
             metadata={
                 "classification": classification,
                 "eigensolver": method,
+                **({"pml_rms_ratio": float(rms_ratio(pml_bands, electric=electric, magnetic=magnetic))}
+                   if pml_bands else {}),
             },
         )
 
@@ -516,6 +522,8 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         candidate_count = min(
             max(4 * requested, requested + 12), max(1, 2 * system.ndofs - 2)
         )
+        report_system(self, system.basis.mesh, system.quadrature_order, system.full_size, system.ndofs, backend,
+                      frequency=self.frequency, direction=direction, requested_modes=requested)
         resolved_method = method
         if method == "auto":
             resolved_method = "dense" if backend == "cpu" and 2 * system.ndofs <= int(dense_linearization_limit) else "sparse"
@@ -545,6 +553,7 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         accepted: list[PeriodicMode] = []
         accepted_reduced: list[NDArray[np.complex128]] = []
         rejected_residual = rejected_gauss = rejected_pml = rejected_direction = 0
+        pml_bands = face_bands(self, system.basis)
         for value, raw in zip(values, vectors.T, strict=True):
             norm = float(np.linalg.norm(raw))
             if not np.isfinite(value) or norm <= np.finfo(float).tiny:
@@ -582,10 +591,14 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
                     method=method_name,
                     index=len(accepted),
                     propagation_ratio_tolerance=propagation_ratio_tolerance,
+                    pml_bands=pml_bands,
                 )
             except SolverError:
                 continue
             if pml_limit is not None and mode.pml_fraction > pml_limit:
+                rejected_pml += 1
+                continue
+            if mode.metadata.get("pml_rms_ratio", 0.) > MAX_RMS_RATIO:
                 rejected_pml += 1
                 continue
             if not self._direction_matches(mode.direction, direction):

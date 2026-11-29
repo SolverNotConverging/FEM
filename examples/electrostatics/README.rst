@@ -5,15 +5,11 @@ Install FEM first (``pip install -e .``; see `getting started <../../docs/gettin
 The `user guide <../../docs/solvers/electrostatics.rst>`_ and
 `API reference <../../docs/api/electrostatics.rst>`_ explain supported controls.
 
-These examples use the ``mesh / solve / show`` workflow. Geometry and material
-configuration precede meshing; the typed result is returned by ``solve()``.
+Assign the materials, charges, and potentials before calling ``mesh()``.
+Each example calls ``solve(max_refinements=2)``, saves the result, and opens the viewer.
 
 Recommended order
 -----------------
-
-Runtime depends on hardware and mesh size. Single solves are the starting point;
-dispersion and band-structure scripts perform many eigenproblems and can take
-substantially longer. 3D cases also require more memory.
 
 1. `1d_parallel_plate_capacitor.py <1d_parallel_plate_capacitor.py>`_ — Electrodes and a dielectric inclusion in a 1D capacitor. Single solve.
 2. `1d_layered_capacitor.py <1d_layered_capacitor.py>`_ — Analytic energy for two dielectric layers. Single solve.
@@ -22,11 +18,14 @@ substantially longer. 3D cases also require more memory.
 5. `3d_layered_capacitor.py <3d_layered_capacitor.py>`_ — Two dielectric layers in a tetrahedral mesh. Compare the plate charge with the analytical capacitance, then select E or D to inspect field arrows.
 
 Run a script from this directory, or pass its path from the repository root.
-Scripts that save results use
-``outputs/<example>/`` next to the scripts.
+Each example saves ``outputs/<example>/results.h5``.
 
 Backend selection
 -----------------
 
-Solver calls use ``backend="auto"``. FEM selects GPU when CuPy, the CUDA device,
-and cuDSS are available, otherwise it uses SciPy CPU.
+The examples use automatic backend selection. FEM uses a GPU when CuPy, CUDA,
+and cuDSS are available for the selected backend.
+
+To view a saved run, open `view_result.py <post_processing/view_result.py>`_,
+set ``RESULT_FOLDER`` to its output folder, and run the file in your editor.
+Use ``RESULT_FILE`` to select the HDF5 result within that folder.

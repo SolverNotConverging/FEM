@@ -40,6 +40,18 @@ def test_dispersion_has_real_and_signed_imaginary_values_per_mode(scatter):
         plt.close(figure)
 
 
+@pytest.mark.parametrize("connect", [True, False])
+def test_modal_sweep_marks_gaps_when_a_mode_is_absent(connect):
+    from fem.common.dispersion import plot_modal_sweep
+
+    indices = [[1., 2. + .1j], [1.1], [1.2, 2.2 + .3j]]
+    figure = plot_modal_sweep([1e9, 2e9, 3e9], indices, connect=connect, show=False)
+    axis = figure.axes[1]
+    shown = axis.lines[1].get_ydata() if connect else axis.collections[1].get_offsets()[:, 1]
+    np.testing.assert_array_equal(shown.mask, [False, True, False])
+    np.testing.assert_allclose(shown.compressed(), [.1, .3])
+
+
 def test_single_mode_dispersion_opens_figure(monkeypatch):
     called = []
     monkeypatch.setattr(plt, 'show', lambda: called.append(True))

@@ -1,5 +1,10 @@
 """Solve and display 24 full-vector modes of a square PEC waveguide."""
+from pathlib import Path
+
 import fem
+
+OUTPUT_FOLDER = Path(__file__).parent / "outputs" / Path(__file__).stem
+OUTPUT_FOLDER.mkdir(parents=True, exist_ok=True)
 
 solver = fem.ModeSolver2D(
     frequency=60e9,
@@ -10,10 +15,12 @@ solver = fem.ModeSolver2D(
 solver.mesh("Fine")
 modes = solver.solve(
     num_modes=24,
+    direction="forward",
     track_modes=True,
     max_refinements=2,
     backend="cpu",
 )
+modes.save(OUTPUT_FOLDER / "results.h5")
 
 for mode in modes:
     print(f"Mode {mode.index}: neff={mode.neff:.9g}, {mode.polarization}, "

@@ -14,7 +14,7 @@ def plot_dispersion(frequencies, neff, *, show=True, connect=True):
     from matplotlib import pyplot as plt
 
     frequencies = np.asarray(frequencies, dtype=float)
-    values = np.asarray(neff, dtype=complex)
+    values = np.ma.asarray(neff, dtype=complex)
     if values.ndim == 1:
         values = values[:, None]
     if (frequencies.ndim != 1 or not len(frequencies) or not np.isfinite(frequencies).all()
@@ -53,3 +53,12 @@ def plot_dispersion(frequencies, neff, *, show=True, connect=True):
     if show:
         plt.show()
     return figure
+
+
+def plot_modal_sweep(frequencies, indices, *, connect, show):
+    """Keep missing mode orders masked where a solve returned fewer modes."""
+    rows = tuple(indices)
+    values = np.ma.masked_all((len(rows), max(map(len, rows))), dtype=complex)
+    for index, row in enumerate(rows):
+        values[index, :len(row)] = row
+    return plot_dispersion(frequencies, values, connect=connect, show=show)

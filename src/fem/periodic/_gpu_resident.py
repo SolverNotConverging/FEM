@@ -20,6 +20,7 @@ from fem.common._gpu_arnoldi import iterate_hybrid_device, probe_hybrid_availabl
 from .assembly_3d import evaluate_material_3d
 from .exceptions import SolverError
 from .results import PeriodicMode, PeriodicModeSet, PeriodicSampledFields
+from ._pml_decay import MAX_RMS_RATIO, face_bands, rms_ratio
 
 class _Basis:
     def __init__(self, basis, solver):
@@ -60,6 +61,7 @@ class ResidentSystem3D:
         eps, mu = evaluate_material_3d(system.material_at.bulk, *coordinates)
         self.physical_epsilon, self.physical_mu = cp.asarray(eps), cp.asarray(mu)
         self.pml = cp.asarray(solver.geometry.pml_mask(*coordinates[:2]))
+        self.pml_bands = face_bands(solver, system.basis, cp)
         self.weights = self.volume.dx/solver.k0**3
         self.physical_weights = self.weights*(~self.pml)
         self.weight_sum = cp.sum(self.weights, axis=1)
@@ -191,9 +193,12 @@ class ResidentSystem3D:
             gauss_denominator == 0, 1., gauss_denominator)
         powers = cp.empty(count, dtype=complex)
         energy, fraction = cp.empty(count), cp.empty(count)
+        growth = cp.zeros(count)
         polarization = cp.empty(count, dtype=int)
         for i in range(count):
-            powers[i], energy[i], fraction[i], polarization[i], _, _ = self.physical_data(full[:, i], values[i])
+            powers[i], energy[i], fraction[i], polarization[i], e, h = self.physical_data(full[:, i], values[i])
+            if self.pml_bands:
+                growth[i] = rms_ratio(self.pml_bands, electric=e, magnetic=h, xp=cp)
         propagating = (cp.abs(powers) > np.finfo(float).tiny) & (
             cp.abs(powers.real)/cp.maximum(cp.abs(powers), 1e-300) >= propagation_ratio_tolerance)
         threshold = 1e-10*cp.maximum(1., cp.abs(values))
@@ -204,6 +209,8 @@ class ResidentSystem3D:
         valid &= cp.isfinite(iteration_residuals) & (iteration_residuals <= eigensolver_tolerance)
         if pml_limit is not None:
             valid &= fraction <= pml_limit
+        if self.pml_bands:
+            valid &= growth <= MAX_RMS_RATIO
         if direction != 'all':
             valid &= codes > 0 if direction == 'forward' else codes < 0
         accepted = cp.zeros(count, dtype=bool)
@@ -238,7 +245,7 @@ class ResidentSystem3D:
                 maximum = cp.maximum(maximum, residual)
             selected_full.append(coefficient)
             selected_fields.append(cp.concatenate((e, h), axis=0).T)
-            selected_metadata.append(cp.stack((values[i], qep[i], gauss[i], pml, power, codes[i], pol, propagating[i])))
+            selected_metadata.append(cp.stack((values[i], qep[i], gauss[i], pml, power, codes[i], pol, propagating[i], growth[i])))
         # Final export boundary: no vectors, field traces or Ritz matrices have
         # been downloaded while iterating, filtering, reconstructing or estimating.
         accepted_count = int(cp.asnumpy(cp.count_nonzero(accepted)))
@@ -251,7 +258,7 @@ class ResidentSystem3D:
         residual_host = float(cp.asnumpy(maximum))
         modes = []
         for i, row in enumerate(metadata_host):
-            neff, residual, gauss_residual, pml, power, code, pol, prop = row
+            neff, residual, gauss_residual, pml, power, code, pol, prop, ratio = row
             fields = PeriodicSampledFields(
                 self.sample_points, {name: fields_host[i, :, j] for j, name in enumerate(
                     ('Ex', 'Ey', 'Ez', 'Hx', 'Hy', 'Hz'))}, dimension=3,
@@ -268,6 +275,7 @@ class ResidentSystem3D:
                 normalization='unit-power' if prop.real else 'energy-like', residual=float(residual.real),
                 gauss_residual=float(gauss_residual.real), pml_fraction=float(pml.real),
                 metadata=dict(classification='propagating' if prop.real else 'evanescent',
+                              **({"pml_rms_ratio": float(ratio.real)} if self.pml_bands else {}),
                               eigensolver='cuda-resident-refined-arnoldi' if backend == 'gpu' else 'cuda-hybrid-refined-arnoldi')))
         execution.update(device_index=self.device_index, prepare_seconds=prepare_seconds, final_numeric_download_bytes=(
             metadata_host.nbytes+coefficients_host.nbytes+fields_host.nbytes+16))

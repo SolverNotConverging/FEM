@@ -86,7 +86,7 @@ def solve_periodic(solver, dimension, args, options, max_refinements, adaptive_t
                                    mesh.info.requested_maximum_edge, pairs, refinement_factor=solver._refinement_factor)
         return solver._mesh_impl(**settings, adaptive_sizes=sizes)
 
-    return run_adaptive(solver, lambda: solver._solve_once(*args, **options), estimate,
+    return run_adaptive(solver, lambda: solver._solve_modal_mesh(*args, **options), estimate,
                         refine,
                         max_refinements=max_refinements, adaptive_tolerance=adaptive_tolerance,
                         max_elements=max_elements, max_dofs=max_dofs,

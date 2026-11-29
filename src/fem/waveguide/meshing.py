@@ -131,10 +131,8 @@ def discretize_1d(
         if isinstance(boundary.shape, Interval):
             interfaces.update(boundary.shape.x)
     for pml in geometry.pmls:
-        if pml.direction in ("x-", "x", "all"):
-            interfaces.add(geometry.x_span[0] + pml.thickness)
-        if pml.direction in ("x+", "x", "all"):
-            interfaces.add(geometry.x_span[1] - pml.thickness)
+        for side in pml.sides("x"):
+            interfaces.update(pml.mesh_cuts(geometry.x_span, side))
 
     ordered = sorted(
         value

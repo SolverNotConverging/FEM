@@ -1,0 +1,10 @@
+"""Open a saved antenna example in the FEM viewer."""
+from pathlib import Path
+
+import fem
+
+RESULT_FOLDER = Path(__file__).resolve().parents[1] / "outputs" / "through_waveguide"
+RESULT_FILE = "sweep.h5"
+
+result = fem.load(RESULT_FOLDER / RESULT_FILE)
+fem.show(result)

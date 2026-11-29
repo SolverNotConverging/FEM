@@ -66,7 +66,7 @@ def test_volume_charge_and_tetrahedral_adaptation(order):
         assert result.adaptive_residual < 1e-10
 
 
-def test_curved_conductor_archive_and_viewer(tmp_path):
+def test_curved_conductor_archive_and_viewer(tmp_path, drag_to_rotate):
     solver = fem.ElectrostaticSolver(dim=3)
     electrode = solver.add_sphere(center=(.5, .5, .5), radius=.22, material=fem.materials.PEC)
     solver.set_potential(geometry=electrode, potential=1.)
@@ -81,14 +81,23 @@ def test_curved_conductor_archive_and_viewer(tmp_path):
     np.testing.assert_array_equal(loaded.element_electric_field, result.element_electric_field)
     viewer = loaded.show(block=False)
     try:
-        for name in ("potential", "E", "Ez", "|E|", "D", "Dz"):
+        choices = [viewer._component.itemText(i) for i in range(viewer._component.count())]
+        assert choices == ["E", "D", "potential"]
+        rotated = drag_to_rotate(viewer)
+        camera = viewer._plotter.renderer.camera
+        camera.Dolly(1.5)
+        pose = (camera.position, camera.focal_point, camera.up)
+        for name in choices:
             viewer._component.setCurrentText(name)
             assert not viewer._status.currentMessage()
-            assert viewer._plotter is not None
+            np.testing.assert_allclose(camera.direction, rotated)
+            np.testing.assert_allclose((camera.position, camera.focal_point, camera.up), pose)
         viewer._mesh.setChecked(True)
         viewer._material.setChecked(True)
         assert not viewer._status.currentMessage()
+        assert "Potential (V)" in viewer._plotter.scalar_bars
         assert "boundary_pec" in viewer._plotter.actors
+        assert f"{electrode.name} = 1 V" in viewer._plotter.actors["electrode_voltages"].GetText(0)
         assert viewer._component.findText("H") == -1
     finally:
         viewer._window.close()

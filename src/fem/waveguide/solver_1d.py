@@ -14,6 +14,7 @@ number per polarization.
 
 from __future__ import annotations
 
+from fem.common.progress import report_system
 from fem.common.validation import finite_complex
 from fem.common.validation import positive_integer as _positive_integer
 from fem.common.validation import positive_real as _finite_positive
@@ -69,6 +70,7 @@ class _PolarizationSystem:
     polarization: Polarization
     A: csr_matrix
     B: csr_matrix
+    physical_B: csr_matrix
     free_nodes: IntArray
     active_elements: NDArray[np.bool_]
 
@@ -387,9 +389,10 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
     def _transformed_material_at(
         self, x: FloatArray
     ) -> tuple[ComplexArray, ComplexArray]:
+        geometry = self._material_geometry()
         if self.mesh_data.element_tags is None:
-            return self.geometry.transformed_material_at(x)
-        return CellMaterial(self.geometry, self.mesh_data.element_tags).on_cells(x)
+            return geometry.transformed_material_at(x)
+        return CellMaterial(geometry, self.mesh_data.element_tags).on_cells(x)
 
     def _boundary_masks(
         self, nodes: FloatArray
@@ -456,6 +459,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
         active_elements = ~blocked
         active_nodes = np.zeros(nodes.size, dtype=bool)
         active_indices = np.flatnonzero(active_elements)
+        physical = self._non_pml_elements((nodes[:-1] + nodes[1:]) / 2)[active_indices]
         active_nodes[active_indices] = True
         active_nodes[active_indices + 1] = True
 
@@ -504,11 +508,18 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
             shape = (len(active_nodes), len(active_nodes))
             full_a = coo_matrix((local_a.ravel(), (rows, columns)), shape=shape).tocsr()
             full_b = coo_matrix((local_b.ravel(), (rows, columns)), shape=shape).tocsr()
+            reduced_b = full_b[free][:, free].tocsr()
+            physical_b = reduced_b
+            if not np.all(physical):
+                physical_local = local_b * physical[:, None, None]
+                physical_full = coo_matrix((physical_local.ravel(), (rows, columns)), shape=shape).tocsr()
+                physical_b = physical_full[free][:, free].tocsr()
             systems.append(
                 _PolarizationSystem(
                     polarization=polarization,
                     A=full_a[free][:, free].tocsr(),
-                    B=full_b[free][:, free].tocsr(),
+                    B=reduced_b,
+                    physical_B=physical_b,
                     free_nodes=free,
                     active_elements=np.array(active_elements, copy=True),
                 )
@@ -516,12 +527,14 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
         return systems[0], systems[1]
 
     @staticmethod
-    def _select_neff(eigenvalue: complex) -> complex:
+    def _select_neff(eigenvalue: complex, admittance: complex) -> complex:
         root = complex(np.sqrt(complex(eigenvalue)))
         tolerance = 1e-12 * max(1.0, abs(root))
-        if root.real < -tolerance or (
-            abs(root.real) <= tolerance and root.imag > tolerance
-        ):
+        # Real longitudinal power is proportional to Re(n * u† B_physical u)
+        # for both scalar polarizations. The reciprocal partner reverses it.
+        flux = root * admittance
+        resolved = abs(flux.real) > 1e-10 * abs(flux)
+        if (resolved and flux.real < 0) or (not resolved and root.imag > 0):
             root = -root
         real = 0.0 if abs(root.real) <= tolerance else root.real
         imag = 0.0 if abs(root.imag) <= tolerance else root.imag
@@ -637,7 +650,9 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
         )
         if estimates.size == 0:
             raise SolverError("No active material elements remain.")
-        roots = np.asarray([self._select_neff(value) for value in estimates])
+        admittances = np.concatenate((1 / mu[0, active_elements], 1 / eps[0, active_elements]))
+        roots = np.asarray([self._select_neff(value, admittance)
+                            for value, admittance in zip(estimates, admittances, strict=True)])
         return complex(roots[int(np.argmax(np.abs(roots)))])
 
     def _is_lossless_closed_model(self) -> bool:
@@ -782,8 +797,10 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
                 result &= centres <= xmax - pml.thickness
         return result
 
-    def solve(self, *, neff_guess: complex | None=None, num_modes: int=4, eigensolver_tolerance: float=1e-10, residual_tolerance: float=1e-07, dense_limit: int=450, backend: str="auto", max_refinements: int=2, adaptive_tolerance: float=0.05, max_elements: int | None=None, max_dofs: int | None=None):
+    def solve(self, *, neff_guess: complex | None=None, num_modes: int=4, direction: Literal["forward"]="forward", eigensolver_tolerance: float=1e-10, residual_tolerance: float=1e-07, dense_limit: int=450, backend: str="auto", max_refinements: int=2, adaptive_tolerance: float=0.05, max_elements: int | None=None, max_dofs: int | None=None):
         """Solve and return modes with separate algebraic and adaptive controls."""
+        if direction != "forward":
+            raise ConfigurationError("The 1D scalar solver selects the forward square-root branch.")
         from fem.common.linalg import resolve_eigen_backend
         backend = resolve_eigen_backend(backend)
         from .adaptive import solve_1d
@@ -823,7 +840,11 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
         candidates: list[_Candidate] = []
         methods: dict[str, str] = {}
         rejected = 0
+        mesh = self.mesh_data.mesh
+        field_dofs = mesh.nvertices + (self.mesh_data.info.element_order - 1) * mesh.nelements
         for system in (te_system, tm_system):
+            report_system(self, mesh, self._quadrature_order, field_dofs, system.free_nodes.size, backend,
+                          frequency=self.frequency, polarization=system.polarization, requested_modes=requested)
             values, vectors, method = self._eigenpairs(
                 system,
                 sigma,
@@ -851,7 +872,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
                     _Candidate(
                         polarization=system.polarization,
                         eigenvalue=eigenvalue,
-                        neff=self._select_neff(eigenvalue),
+                        neff=self._select_neff(eigenvalue, np.vdot(normalized, system.physical_B @ normalized)),
                         vector=normalized,
                         residual=residual,
                     )
@@ -888,6 +909,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
             backend=backend,
             metadata={
                 "methods": methods,
+                "requested_direction": "forward",
                 "neff_guess": guess,
                 "mesh_info": self._require_mesh().info,
                 "quadrature_order": self._quadrature_order,

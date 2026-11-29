@@ -30,12 +30,16 @@ def test_default_nanoscale_capacitor_has_correct_plate_charge(dim):
     assert result.conductor_charge("drive") == pytest.approx(expected_charge, rel=1e-8, abs=0)
 
 
-def test_1d_linear_dirichlet_solution_and_field() -> None:
+def test_1d_linear_dirichlet_solution_and_field(capsys) -> None:
     solver = ElectrostaticSolver(dim=1, outer_potential=None, x_range=(0.0, 1.0))
     solver.set_potential(potential=0.0, name='ground', geometry='left')
     solver.set_potential(potential=10.0, name='hot', geometry='right')
-    mesh = solver.mesh(max_element_size=0.08)
-    result = solver.solve()
+    mesh = solver.mesh(max_element_size=0.08, element_order=2, quadrature_order=6)
+    result = solver.solve(backend="cpu", max_refinements=0)
+    report = capsys.readouterr().err
+    ndofs = result.potential_coefficients.size
+    assert "element_order=2  quadrature_order=6" in report
+    assert f"elements={len(mesh.elements)}  field_dofs={ndofs}  free_field_dofs={ndofs - 2}" in report
 
     x = mesh.nodes[:, 0]
     np.testing.assert_allclose(result.potential, 10.0 * x, atol=2e-11)

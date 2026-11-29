@@ -9,7 +9,7 @@ from typing import Any, Protocol, runtime_checkable
 import numpy as np
 from numpy.typing import NDArray
 
-from .results import Mode, ModeSet, SampledFields
+from .results import _COMPONENT_NAMES, Mode, ModeSet, SampledFields
 
 
 @runtime_checkable
@@ -115,7 +115,7 @@ def _components_from_arguments(
     for name in unique:
         if name in ("E", "H"):
             fields.vector_magnitude(name)
-        else:
+        elif name not in _COMPONENT_NAMES.values():
             fields.component(name)
     return unique
 

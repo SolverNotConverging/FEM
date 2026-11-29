@@ -1,13 +1,14 @@
 """Examples use only the public API; FEM_RUN_EXAMPLES=1 executes them.
 
-``FEM_RUN_EXAMPLES=1`` runs every example except the 3D periodic ones;
-``FEM_RUN_EXAMPLES=all`` adds those, which take much longer. Windows are
-suppressed and outputs go to each example's ``outputs/`` folder.
+``FEM_RUN_EXAMPLES=1`` skips the simulation scripts named ``3d_*``.
+``FEM_RUN_EXAMPLES=all`` includes those runs. Each run saves to a temporary
+output folder, and the test reopens the HDF5 result.
 """
 
 import ast
 import os
 import runpy
+from shutil import copyfile
 import sys
 from pathlib import Path
 
@@ -38,25 +39,111 @@ def test_example_imports_only_public_names(path):
 
 
 def test_every_family_has_examples_and_an_index():
-    for family in ("electrostatics", "waveguide", "periodic", "scattering"):
+    for family in ("antenna", "electrostatics", "waveguide", "periodic", "scattering"):
         assert (ROOT / family / "README.rst").is_file()
         assert list((ROOT / family).glob("*.py"))
+
+
+@pytest.mark.parametrize("path", SCRIPTS, ids=[p.relative_to(ROOT).as_posix() for p in SCRIPTS])
+def test_example_meshes_solves_and_saves_before_display(path):
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    calls = [n for n in ast.walk(tree) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name)]
+    solver_calls = [n for n in calls if n.func.value.id == "solver"]
+    mesh, = [n for n in solver_calls if n.func.attr == "mesh"]
+    solve, = [n for n in solver_calls if n.func.attr in ("solve", "sweep")]
+    budget, = [k.value for k in solve.keywords if k.arg == "max_refinements"]
+    assert isinstance(ast.literal_eval(budget), int) and ast.literal_eval(budget) >= 0
+    assignment, = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and n.value is solve]
+    result = assignment.targets[0].id
+    save, = [n for n in calls if n.func.value.id == result and n.func.attr == "save"]
+    show, = [n for n in calls if n.func.value.id == result and n.func.attr == "show"]
+    assert mesh.lineno < solve.lineno < save.lineno < show.lineno
+
+
+@pytest.mark.parametrize("path", sorted(ROOT.glob("*/post_processing/*.py")), ids=lambda p: p.relative_to(ROOT).as_posix())
+def test_postprocessor_default_matches_example_archive(path, monkeypatch):
+    """Check every default folder and filename without requiring generated output."""
+    from unittest.mock import Mock
+
+    class ArchiveSelected(Exception):
+        pass
+
+    load = Mock(side_effect=ArchiveSelected)
+    monkeypatch.setattr(fem, "load", load)
+    monkeypatch.setattr(fem, "show", Mock())
+    with pytest.raises(ArchiveSelected):
+        runpy.run_path(str(path))
+    archive, = load.call_args.args
+    family = path.parents[1]
+    assert archive.parent.parent == family / "outputs"
+    example = family / (archive.parent.name + ".py")
+    calls = [n for n in ast.walk(ast.parse(example.read_text(encoding="utf-8")))
+             if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "save"]
+    save, = calls
+    filename = save.args[0].right
+    if example.stem == "2d_dielectric_cylinder":
+        assert archive.name in ("TE.h5", "TM.h5")
+    else:
+        assert archive.name == ast.literal_eval(filename)
+
+
+def test_modal_examples_select_forward_propagation_and_explicit_open_faces():
+    for path in SCRIPTS:
+        if path.parent.name not in ("waveguide", "periodic"):
+            continue
+        calls = [n for n in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+                 if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute)
+                 and isinstance(n.func.value, ast.Name) and n.func.value.id == "solver"]
+        for call in calls:
+            keywords = {kw.arg: kw.value for kw in call.keywords}
+            if call.func.attr in ("solve", "sweep"):
+                assert ast.literal_eval(keywords["direction"]) == "forward", path.name
+            if call.func.attr == "add_pml":
+                values = {name: ast.literal_eval(value) for name, value in keywords.items()
+                          if name in ("thickness", "sigma_max", "direction")}
+                assert values.get("thickness", "auto") == "auto"
+                assert values.get("sigma_max") in (None, "auto")
+                face = values.get("direction", "all")
+                if path.name.startswith("2d_leaky_wave"):
+                    assert face == "x+"
+                if "leaky_slab" in path.name:
+                    assert face == "x+"
+        if "leaky_slab" in path.name:
+            assert any(call.func.attr == "add_pml" for call in calls)
 
 
 @pytest.mark.skipif(
     os.environ.get("FEM_RUN_EXAMPLES") not in ("1", "all"), reason="set FEM_RUN_EXAMPLES=1 to run examples"
 )
 @pytest.mark.parametrize("path", SCRIPTS, ids=[p.relative_to(ROOT).as_posix() for p in SCRIPTS])
-def test_example_runs(path, monkeypatch):
+def test_example_runs(path, monkeypatch, tmp_path):
     if path.name.startswith("3d_") and os.environ.get("FEM_RUN_EXAMPLES") != "all":
         pytest.skip("3D examples run with FEM_RUN_EXAMPLES=all")
     from fem.common.contracts import ResultMixin, SolverMixin
 
     monkeypatch.setattr(ResultMixin, "show", lambda self, **kwargs: None)
     monkeypatch.setattr(SolverMixin, "show", lambda self, **kwargs: None)
+    monkeypatch.setattr("fem.common.viewer.show", lambda result, **kwargs: None)
     monkeypatch.setattr("matplotlib.pyplot.show", lambda *args, **kwargs: None)
-    monkeypatch.setattr(sys, "argv", [str(path)])
-    namespace = runpy.run_path(str(path), run_name="__main__")
+    script = tmp_path / path.name
+    copyfile(path, script)
+    monkeypatch.setattr(sys, "argv", [str(script)])
+    namespace = runpy.run_path(str(script), run_name="__main__")
+    folder = tmp_path / "outputs" / path.stem
+    if path.stem == "2d_dielectric_cylinder":
+        filenames = ["TE.h5", "TM.h5"]
+    else:
+        filenames = ["sweep.h5" if "sweep" in namespace else "results.h5"]
+    for filename in filenames:
+        result = fem.load(folder / filename)
+        assert callable(result.show)
+        if path.stem.startswith("2d_leaky_slab"):
+            cases = result if "dispersion" in path.stem else [result]
+            for case in cases:
+                assert case.solve_info["pml_converged"]
+                assert len(case) == 1 and case[0].fields.dimension == 2
+                assert all(1.44 < mode.neff.real < 1.75 and mode.alpha > 0 for mode in case)
     if path.parent.name == "antenna":
         sweep = namespace["sweep"]
         assert isinstance(sweep, fem.AntennaSweep) and len(sweep) > 1

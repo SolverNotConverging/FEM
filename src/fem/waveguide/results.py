@@ -351,7 +351,7 @@ class SampledFields:
         return magnitude
 
     def quantity(self, component: str, quantity: str = "real") -> NumericArray:
-        """Return a real, imaginary, magnitude, or phase view for plotting."""
+        """Return a plot quantity, showing omitted Cartesian components as zero."""
 
         canonical = str(component).strip()
         family = canonical.upper()
@@ -360,6 +360,11 @@ class SampledFields:
             field = family.replace("|", "")
             return self.vector_magnitude(field)
 
+        canonical = _canonical_component(canonical)
+        if canonical in _COMPONENT_NAMES.values() and canonical not in self.values:
+            result = np.zeros(self.sample_shape, dtype=np.float64)
+            result.setflags(write=False)
+            return result
         values = np.asarray(self.component(canonical))
         if selected_quantity == "real":
             result = np.real(values)

@@ -52,6 +52,17 @@ class PeriodicSweepResult(Sequence):
     def plot(self, *, case=0, component="Ey", quantity="real", mode=0):
         return self[case].plot(component=component, quantity=quantity, mode=mode)
 
+    @property
+    def neff(self):
+        if self._archive is None:
+            return tuple(case.neff for case in self)
+        offsets = self._archive.mode_offsets
+        return tuple(self._archive.neff[a:b] for a, b in zip(offsets, offsets[1:]))
+
+    def plot_dispersion(self, *, show=False, connect=False):
+        from fem.common.dispersion import plot_modal_sweep
+        return plot_modal_sweep(self.frequencies, self.neff, connect=connect, show=show)
+
     def show(self, *, block=True):
         if not isinstance(block, bool):
             raise ValueError("block must be a boolean.")
@@ -61,7 +72,7 @@ class PeriodicSweepResult(Sequence):
 
 def load_result(path):
     archive = open_periodic_h5(path)
-    return archive.load_case(0) if archive.case_count == 1 else PeriodicSweepResult(archive)
+    return archive.load_case(0) if archive.kind == "single" else PeriodicSweepResult(archive)
 
 
 def save_result(result, path): return save_periodic_h5(result, path)

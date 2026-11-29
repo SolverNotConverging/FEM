@@ -135,11 +135,17 @@ def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
                 converged = True if goal_check is None else goal_check(result, history, record)
                 if physical_check is not None:
                     converged = physical_check(result, history, record) and converged
+            modal_pml = getattr(result, "metadata", {}).get("pml_converged")
+            if modal_pml is not None:
+                record.update(physical_converged=converged, pml_converged=modal_pml)
+                converged = converged and modal_pml
         except Exception:
             if last_usable is not None:
                 restore(last_usable[0])
             raise
         status = "tolerance" if converged else "refinement_limit" if iteration == limit else "refine"
+        if status == "refinement_limit" and modal_pml is False and record["physical_converged"]:
+            status = "pml_limit"
         record["status"] = status
         history.append(record)
         if hasattr(owner, "_marking_strategy"):
@@ -175,7 +181,8 @@ def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
             history[-1]["max_mode_pml_fraction"] = max(pml_fractions)
         if info.get("ndofs") is not None:
             history[-1]["ndofs"] = info["ndofs"]
-        if status == "refine" and goal_check is None and physical_check is None and stagnating(owner, history):
+        if (status == "refine" and goal_check is None and physical_check is None
+                and not record.get("physical_converged") and stagnating(owner, history)):
             status = "stagnation"
             history[-1]["status"] = status
             if components and components[0]:
