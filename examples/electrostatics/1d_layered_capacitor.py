@@ -14,7 +14,7 @@ solver.set_potential(potential=0.0, name="ground", geometry="left")
 solver.set_potential(potential=1.0, name="drive", geometry="right")
 # Start with ten intervals per half-metre layer before material grading.
 solver.mesh(max_element_size=0.05)
-result = solver.solve(max_refinements=2)
+result = solver.solve(max_refinements=2, backend="auto")
 result.save(OUTPUT_FOLDER / "results.h5")
 
 print("Layered capacitor energy:", result.energy)

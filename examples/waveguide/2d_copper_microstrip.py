@@ -26,7 +26,7 @@ solver.add_rectangle(x_range=(-1.5 * MM, 1.5 * MM), y_range=(1.524 * MM, 1.524 *
 
 # Use smaller triangles around the strip edges to sample the fringing field.
 solver.mesh("Fine")
-modes = solver.solve(num_modes=1, direction="forward", max_refinements=2)
+modes = solver.solve(num_modes=1, direction="forward", max_refinements=2, backend="auto")
 modes.save(OUTPUT_FOLDER / "results.h5")
 mode = modes[0]
 print(f"neff = {mode.neff:.6f}, loss = {mode.alpha * 8.686:.3f} dB/m, residual = {mode.residual:.1e}")

@@ -23,6 +23,6 @@ solver.add_pml(thickness="auto", sigma_max="auto", direction="x+")
 solver.mesh("Normal")
 
 sweep = solver.sweep(frequencies=frequencies, neff_guess=1.53, num_modes=1,
-                     direction="forward", max_refinements=2)
+                     direction="forward", max_refinements=2, backend="auto")
 sweep.save(OUTPUT_FOLDER / "sweep.h5")
 sweep.show()

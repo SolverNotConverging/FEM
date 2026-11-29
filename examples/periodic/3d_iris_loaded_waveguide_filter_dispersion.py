@@ -27,6 +27,7 @@ sweep = solver.sweep(
     direction="forward",
     eigensolver_tolerance=1e-8,
     max_refinements=2,
+    backend="auto",
 )
 sweep.save(OUTPUT_FOLDER / "sweep.h5")
 sweep.show()

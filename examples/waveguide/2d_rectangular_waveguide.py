@@ -13,7 +13,7 @@ expected = np.sqrt(.75)
 solver = fem.ModeSolver2D(frequency=frequency, x_range=1.0, y_range=0.5)
 # The fundamental mode varies smoothly across the rectangular bore.
 solver.mesh("Normal")
-modes = solver.solve(num_modes=1, direction="forward", max_refinements=2)
+modes = solver.solve(num_modes=1, direction="forward", max_refinements=2, backend="auto")
 modes.save(OUTPUT_FOLDER / "results.h5")
 print("2D TE10 effective index:", modes[0].neff)
 print("Analytic TE10 effective index:", expected)

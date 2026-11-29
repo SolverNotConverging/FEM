@@ -11,6 +11,6 @@ frequencies = np.linspace(200e6, 400e6, 21)
 solver = fem.ModeSolver2D(frequency=frequencies[-1], x_range=1e0, y_range=500e-3)
 # The fundamental mode varies smoothly across the rectangular bore.
 solver.mesh("Normal")
-sweep = solver.sweep(frequencies=frequencies, num_modes=1, direction="forward", max_refinements=2)
+sweep = solver.sweep(frequencies=frequencies, num_modes=1, direction="forward", max_refinements=2, backend="auto")
 sweep.save(OUTPUT_FOLDER / "sweep.h5")
 sweep.show()

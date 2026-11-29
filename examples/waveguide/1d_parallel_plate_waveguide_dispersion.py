@@ -11,6 +11,6 @@ frequencies = np.linspace(200e6, 400e6, 21)
 solver = fem.ModeSolver1D(frequency=frequencies[-1], x_range=1e0)
 # Start with wavelength-based spacing across the uniform plate gap.
 solver.mesh("Normal")
-sweep = solver.sweep(frequencies=frequencies, num_modes=3, direction="forward", max_refinements=2)
+sweep = solver.sweep(frequencies=frequencies, num_modes=3, direction="forward", max_refinements=2, backend="auto")
 sweep.save(OUTPUT_FOLDER / "sweep.h5")
 sweep.show()

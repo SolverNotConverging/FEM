@@ -17,7 +17,7 @@ solver.set_potential(geometry="z-", potential=0., name="ground")
 solver.set_potential(geometry="z+", potential=volts, name="drive")
 # A 1.5 mm target subdivides each 2 mm dielectric layer.
 solver.mesh(max_element_size=.0015, boundary_refinement=None, interface_refinement=None)
-result = solver.solve(max_refinements=2)
+result = solver.solve(max_refinements=2, backend="auto")
 result.save(OUTPUT_FOLDER / "results.h5")
 expected = fem.EPSILON_0 * width * height / (gap/2 + gap/8)
 print(f"FEM capacitance {result.conductor_charge('drive') / volts * 1e12:.5f} pF")

@@ -27,7 +27,7 @@ solver.add_pml(thickness="auto")
 solver.add_nf2ff(distance="auto")
 # The feed already enforces a local size across the 4 mm gap.
 solver.mesh("Normal")
-sweep = solver.sweep(frequencies=frequencies, max_refinements=8)
+sweep = solver.sweep(frequencies=frequencies, max_refinements=8, backend="auto")
 sweep.save(OUTPUT_FOLDER / "sweep.h5")
 for case in sweep:
     print(f"{case.frequency / 1e6:.1f} MHz   S11={case.s_parameters[0, 0]:.4f}"

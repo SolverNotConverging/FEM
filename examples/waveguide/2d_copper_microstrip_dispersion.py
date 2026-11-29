@@ -23,6 +23,6 @@ solver.add_rectangle(
 )
 # Use smaller triangles around the strip edges to sample the fringing field.
 solver.mesh("Fine")
-sweep = solver.sweep(frequencies=frequencies, num_modes=1, direction="forward", max_refinements=2)
+sweep = solver.sweep(frequencies=frequencies, num_modes=1, direction="forward", max_refinements=2, backend="auto")
 sweep.save(OUTPUT_FOLDER / "sweep.h5")
 sweep.show()

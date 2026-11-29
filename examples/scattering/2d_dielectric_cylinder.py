@@ -18,7 +18,7 @@ for polarization in ("TE", "TM"):
     # Track backscatter on successive physical meshes for this polarization.
     solver.configure_goal_convergence(lambda case: case.radar_cross_section([[-1, 0]]),
                                       relative_tolerance=0.01)
-    result = solver.solve(max_refinements=3)
+    result = solver.solve(max_refinements=3, backend="auto")
     result.save(OUTPUT_FOLDER / f"{polarization}.h5")
     print(f"{polarization} backscatter width = {result.radar_cross_section([[-1, 0]])[0]:.5g} m")
     result.plot().savefig(OUTPUT_FOLDER / f"{polarization}.png", dpi=150)

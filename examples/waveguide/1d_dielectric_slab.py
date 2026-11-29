@@ -22,7 +22,7 @@ solver.add_layer(x_range=(-2.5e-7, 2.5e-7), name="core", material=silicon)
 solver.mesh("Fine")
 # Give the first two returned modes twice the marking weight of the other two.
 solver.configure_mode_refinement(weights=[2, 2, 1, 1])
-modes = solver.solve(num_modes=4, direction="forward", max_refinements=2)
+modes = solver.solve(num_modes=4, direction="forward", max_refinements=2, backend="auto")
 modes.save(OUTPUT_FOLDER / "results.h5")
 
 print("Effective indices:", modes.neff)

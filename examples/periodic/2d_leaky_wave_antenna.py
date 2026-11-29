@@ -35,6 +35,7 @@ modes = solver.solve(
     neff_guess=0,
     direction="forward",
     max_refinements=5,
+    backend="auto",
 )
 modes.save(OUTPUT_FOLDER / "results.h5")
 print("neff:", modes.neff)

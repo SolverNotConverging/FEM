@@ -30,6 +30,7 @@ modes = solver.solve(
     direction="forward",
     eigensolver_tolerance=1e-08,
     max_refinements=2,
+    backend="auto",
 )
 modes.save(OUTPUT_FOLDER / "results.h5")
 print("neff:", modes.neff)

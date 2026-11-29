@@ -19,7 +19,7 @@ solver.add_rectangle(x_range=(950e-9, 3e-6), y_range=solver.y_range, name="subst
 solver.add_pml(thickness="auto", sigma_max="auto", direction="x+")
 solver.mesh("Normal")
 
-modes = solver.solve(neff_guess=1.53, num_modes=1, direction="forward", max_refinements=2)
+modes = solver.solve(neff_guess=1.53, num_modes=1, direction="forward", max_refinements=2, backend="auto")
 modes.save(OUTPUT_FOLDER / "results.h5")
 print("PML convergence:", modes.solve_info["pml_converged"])
 mode = modes[0]

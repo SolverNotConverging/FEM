@@ -27,7 +27,7 @@ solver = fem.ModeSolver2D(
 solver.add_circle(center=(0, 0), radius=core_radius, material=core, name="core")
 # Use the glass wavelength to size the core and surrounding cladding.
 solver.mesh("Normal")
-modes = solver.solve(num_modes=4, direction="forward", max_refinements=2)
+modes = solver.solve(num_modes=4, direction="forward", max_refinements=2, backend="auto")
 modes.save(OUTPUT_FOLDER / "results.h5")
 
 v_number = 2 * pi * core_radius / wavelength * sqrt(n_core ** 2 - n_cladding ** 2)

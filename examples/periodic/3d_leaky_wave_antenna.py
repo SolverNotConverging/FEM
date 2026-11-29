@@ -36,6 +36,7 @@ modes = solver.solve(
     eigensolver_tolerance=1e-8,
     ncv=80,  # enough radiation candidates for sparse shift-invert
     max_refinements=0,
+    backend="auto",
 )
 modes.save(OUTPUT_FOLDER / "results.h5")
 print("neff:", modes.neff)

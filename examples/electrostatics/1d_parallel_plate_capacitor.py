@@ -15,7 +15,7 @@ solver.set_potential(potential=10.0, name='drive', geometry='right')
 
 # A 0.5 mm target gives at least six intervals across the 3 mm slab.
 solver.mesh(max_element_size=0.0005)
-result = solver.solve(max_refinements=2)
+result = solver.solve(max_refinements=2, backend="auto")
 result.save(OUTPUT_FOLDER / "results.h5")
 print(f"nodes={len(result.mesh_data.coordinates)}, energy={result.energy:.6e} J/m2")
 result.show()

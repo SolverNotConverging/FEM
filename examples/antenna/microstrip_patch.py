@@ -54,11 +54,11 @@ solver.add_pml(thickness="auto")
 solver.add_nf2ff(distance="auto")
 
 # Use smaller initial elements around the inset feed and patch edges.
-solver.mesh("Fine")
+solver.mesh("Extremely Coarse")
 # Track the change in reflection magnitude at the adaptation frequency.
 solver.configure_goal_convergence(lambda case: abs(case.s_parameters[0, 0]),
                                   absolute_tolerance=0.01, relative_tolerance=0.)
-sweep = solver.sweep(frequencies=frequencies, max_refinements=2)
+sweep = solver.sweep(frequencies=frequencies, max_refinements=1, backend="auto")
 sweep.save(OUTPUT_FOLDER / "sweep.h5")
 for case in sweep:
     gain = case.far_field([[0, 0, 1]]).realized_gain[0]

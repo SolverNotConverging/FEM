@@ -11,7 +11,7 @@ frequency = fem.C_0  # vacuum wavelength = 1 metre
 solver = fem.ModeSolver1D(frequency=frequency, x_range=1.0)
 # Start with wavelength-based spacing across the uniform plate gap.
 solver.mesh("Normal")
-modes = solver.solve(num_modes=3, direction="forward", max_refinements=2)
+modes = solver.solve(num_modes=3, direction="forward", max_refinements=2, backend="auto")
 modes.save(OUTPUT_FOLDER / "results.h5")
 print("1D effective indices (TEM and TE/TM cutoff pair):", modes.neff)
 

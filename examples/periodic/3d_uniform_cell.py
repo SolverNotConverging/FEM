@@ -17,7 +17,7 @@ solver = fem.PeriodicModeSolver3D(
 solver.mesh("Normal")
 # Track the effective index of the TE10 branch on successive meshes.
 solver.configure_goal_convergence(lambda case: case.neff, relative_tolerance=0.001)
-modes = solver.solve(num_modes=1, neff_guess=1.3, direction="forward", max_refinements=2)
+modes = solver.solve(num_modes=1, neff_guess=1.3, direction="forward", max_refinements=2, backend="auto")
 modes.save(OUTPUT_FOLDER / "results.h5")
 expected = np.sqrt(2.25 - (np.pi / (.02 * solver.k0))**2)
 print("3D TE10 effective index:", modes[0].neff)

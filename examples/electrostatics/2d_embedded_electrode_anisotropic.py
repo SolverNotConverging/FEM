@@ -30,7 +30,7 @@ solver.mesh(max_element_size=0.0005)
 # Use the electrode charge printed below as the convergence observable.
 solver.configure_goal_convergence(lambda case: case.conductor_charge("electrode"),
                                   relative_tolerance=0.01)
-result = solver.solve(max_refinements=2)
+result = solver.solve(max_refinements=2, backend="auto")
 result.save(OUTPUT_FOLDER / "results.h5")
 print(f"nodes={len(result.coordinates)}, triangles={len(result.elements)}")
 print(f"electrode charge={result.conductor_charge('electrode'):.6e} C/m")

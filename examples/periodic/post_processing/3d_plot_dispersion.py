@@ -3,7 +3,7 @@ from pathlib import Path
 
 import fem
 
-RESULT_FOLDER = Path(__file__).resolve().parents[1] / "outputs" / "3d_leaky_wave_antenna"
+RESULT_FOLDER = Path(__file__).resolve().parents[1] / "outputs" / "3d_uniform_cell_dispersion"
 
 sweep = fem.load(RESULT_FOLDER / "sweep.h5")
 figure = sweep.plot_dispersion()

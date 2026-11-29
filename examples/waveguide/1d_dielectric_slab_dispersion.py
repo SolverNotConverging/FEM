@@ -15,6 +15,6 @@ solver = fem.ModeSolver1D(frequency=frequencies[-1], x_range=(-3e-6, 3e-6),
 solver.add_layer(x_range=(-250e-9, 250e-9), name="core", material=silicon)
 # Sample the short wavelength in the 500 nm silicon core.
 solver.mesh("Fine")
-sweep = solver.sweep(frequencies=frequencies, num_modes=4, direction="forward", max_refinements=2)
+sweep = solver.sweep(frequencies=frequencies, num_modes=4, direction="forward", max_refinements=2, backend="auto")
 sweep.save(OUTPUT_FOLDER / "sweep.h5")
 sweep.show()

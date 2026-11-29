@@ -14,7 +14,7 @@ solver = fem.PeriodicModeSolver2D(
 )
 # The TEM field is uniform across this homogeneous cell.
 solver.mesh("Coarse")
-modes = solver.solve(num_modes=1, neff_guess=1.5, direction="forward", max_refinements=2)
+modes = solver.solve(num_modes=1, neff_guess=1.5, direction="forward", max_refinements=2, backend="auto")
 modes.save(OUTPUT_FOLDER / "results.h5")
 print("2D TEM effective index (exact 1.5):", modes[0].neff)
 

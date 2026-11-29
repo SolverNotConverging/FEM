@@ -26,6 +26,7 @@ sweep = solver.sweep(
     neff_guess=0.,
     direction="forward",
     max_refinements=2,
+    backend="auto",
 )
 sweep.save(OUTPUT_FOLDER / "sweep.h5")
 sweep.show()
