@@ -91,10 +91,10 @@ cuDSS performs symbolic analysis on the host and CUDA `geev` uses pinned
 host workspace. Metadata reports `gpu_resident`, `gpu_postprocessing`,
 `ritz_backend`, and hybrid scalar, Hessenberg and residual downloads.
 
-Run `benchmarks/benchmark_resident_periodic_3d.py` for complete-solve timings and
-`benchmarks/benchmark_resident_cached_cpu.py` for a control using identical
-prepared/batched trace arithmetic on CPU. Both compare validated physical modes
-and include the adaptive estimate even with zero requested refinements.
+The complete-solve comparison and cached CPU control both compare validated
+physical modes and include the adaptive estimate with zero refinements.
+[Resident GPU benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/resident_periodic_3d/README.md) ·
+[Cached CPU benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/resident_cached_cpu/README.md)
 
 ## Direct linear solves
 
@@ -102,7 +102,7 @@ For electrostatics, scattering and antennas, cuDSS accelerates sparse
 factorization and substitution. Assembly and field reconstruction run on
 CPU. Antenna waveguide port modes and angular RCS evaluation also use CPU.
 For scattering, inspect `result.solve_info["method"]` for the direct solver.
-The [scattering benchmark](benchmarks/scattering_cudss.md) compares CPU and
+The [scattering benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/scattering_cudss/README.md) compares CPU and
 GPU fields, RCS and timings on the same mesh.
 
 ## Architecture compatibility
@@ -152,6 +152,6 @@ does not distribute its work across multiple GPUs.
 
 ## Measured CUDA versus SciPy performance
 
-See the [RTX 4070 Laptop / i9 benchmark](benchmarks/cuda_vs_scipy_november.md) for
+See the [RTX 4070 Laptop / i9 benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/cuda_vs_scipy/README.md) for
 current eigenvalue-stage, complete-solve and first-mesh timings, numerical checks
 and the recorded measurement data.

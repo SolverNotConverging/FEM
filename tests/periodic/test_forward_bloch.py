@@ -2,7 +2,7 @@ import numpy as np
 import pytest
 from scipy import linalg
 
-from benchmarks.periodic_forward_bloch import antenna_cell, compare, right_propagator
+from benchmarks.periodic_forward_bloch.periodic_forward_bloch import antenna_cell, compare, right_propagator
 
 
 def test_one_way_propagator_matches_inside_roots_of_reciprocal_pencil():

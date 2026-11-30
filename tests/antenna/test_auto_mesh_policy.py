@@ -3,7 +3,7 @@
 import pytest
 
 import fem
-from benchmarks.analytical.amr_observables import two_port_guide
+from benchmarks.amr_observables.amr_observables import two_port_guide
 
 
 @pytest.mark.parametrize("length,epsilon", [(0.55, 1.0), (0.275, 1.44)])

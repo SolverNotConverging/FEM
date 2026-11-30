@@ -1,217 +1,60 @@
 # FEM benchmarks
 
-The [benchmark reports](../docs/benchmarks/README.md) contain the measured
-results, plots, raw data and reproduction commands for each study.
+Open a benchmark folder for its report and reproduction commands, with its
+published data and figures under `results/` where available. Run the commands
+from the repository root. Write new runs under the ignored `outputs/` directory
+to keep the published measurements intact.
 
-Run analytical benchmarks after installing the project:
+The November suite was measured on 26 November 2026 using FEM
+[6ada998](https://github.com/SolverNotConverging/Electromagnetics-FEM/commit/6ada998737b0b08db4daf48a7c1de73a10671f92).
 
-```sh
-python benchmarks/analytical/coaxial_waveguide_adaptivity.py --check
-python benchmarks/analytical/parallel_plate_electrostatics.py --check
-python benchmarks/analytical/rectangular_waveguide_modes.py --check
-python benchmarks/analytical/uniform_periodic_medium.py --check
-python benchmarks/analytical/short_dipole.py --check
-```
+![Change in analytical observable error across seven problems after two refinement levels](amr_observables/results/overview.png)
 
-Compare local AMR and uniform sizing for an eccentric conductor gap, a dielectric
-cylinder, a periodic dielectric insert, a mode in a stretched guide, a two-port
-guide, and charged 1D and 3D domains. Each run records relative observable error,
-field DOFs, elapsed mesh-and-solve time, peak resident memory in MiB, backend
-history and stopping reason.
+The figure compares each method with its own problem’s initial mesh. A value of 10 means the observable error fell tenfold. The levels represent refinement budgets. Their DOFs, wall times and memory costs differ.
 
-```sh
-python benchmarks/analytical/amr_observables.py --levels 0 1 2 --anisotropic --output outputs/benchmarks/amr.csv
-python benchmarks/analytical/amr_observables.py --levels 1 2 --gmsh-control --output outputs/benchmarks/gmsh.csv
-python benchmarks/analytical/plot_amr_observables.py outputs/benchmarks/amr.csv outputs/benchmarks/gmsh.csv --output outputs/benchmarks/plots
-```
-
-Reports are written to ignored `outputs/benchmarks/analytical/`.
-
-The short-dipole benchmark compares directivity in two orthogonal cuts of
-a cylindrical PEC dipole with the analytical short-dipole pattern at two mesh
-sizes. It also compares radiation resistance inferred from feed current and
-NF2FF radiated power with the short-wire triangular-current approximation.
-It saves a plot and CSV. [MIT 6.013 reference, lecture 19, page 3](https://ocw.mit.edu/courses/6-013-electromagnetics-and-applications-spring-2009/MIT6_013S09_lec19.pdf).
-
-### 3D antenna and scattering element order
-
-The through-guide and Mie regressions compare both field orders against
-analytical solutions. Each row below uses the same physical mesh and absorber
-for both orders, with adaptive refinement disabled.
-
-| Observable | First-order error | Second-order error |
-|---|---:|---:|
-| Through-guide complex S21, absolute | 0.0382 | 0.00050 |
-| PEC sphere backscatter, relative | 16.89% | 1.55% |
-| Impedance sphere backscatter, relative | 0.75% | 1.56% |
-
-The guide has a 0.72 m broad wall, 0.55 m propagation distance and 0.16 m mesh target
-at a 1 m free-space wavelength. The spheres have radius 0.15 m at the same
-wavelength, a 0.20 m mesh target and four PML layers. The normalized surface
-impedance is 0.3 + 0.2j for the impedance case. The sphere mesh has 25,331
-first-order and 132,856 second-order degrees of freedom including the PML.
-
-For the earlier square-wire short dipole at a 0.12 m mesh target, the maximum pattern error
-in the two principal cuts was 2.44% of peak for first order and 0.51% for
-second order. The quadratic broadside directivity was 1.5029 (analytical 1.5)
-and radiation resistance was 2.749 Ω (short-wire approximation 2.842 Ω).
-With the cylindrical arms and feed at the same mesh target, first order gave
-a broadside directivity of 1.5104 and radiation resistance of 2.291 Ω.
-
-For a lossless PEC reference on the patch geometry at 2.50 GHz, decreasing the background mesh
-target from 8 mm to 6.5 mm changed quadratic S11 from −11.60 to −11.39 dB and
-broadside realized gain from 6.255 to 6.237 dBi. Both runs kept the same local
-feed and patch mesh targets. This is a mesh comparison at a sampled frequency.
-
-The propagating TE mode of a one-metre-wide vacuum guide at a one-metre
-wavelength has effective index √0.75. On identical meshes, the absolute errors
-for orders one and two were 0.00482 and 0.0000306 in the 1D guide, 0.00316 and
-0.00000352 in the 2D periodic cell, and 0.00220 and 0.00000223 in the 3D
-periodic cell. The 1D and 2D targets were 0.20 m and the 3D target was 0.12 m.
-
-With automatic meshing, the 3 GHz dielectric-cylinder example gives backscatter
-widths of 0.001575 m (TE) and 0.005729 m (TM). The cylindrical-wave series gives
-0.001567 m and 0.005683 m. Both polarizations meet the default estimator
-tolerance on the initial mesh.
-The automatic 3D copper-sphere example gives 0.002451 m² backscatter at
-3 GHz, 0.79% below the impedance-sphere Mie value of 0.002470 m². In the
-dielectric-filled through-guide example the largest complex S21 error over
-the five frequencies from 7 to 9 GHz was 0.000383.
-
-```powershell
-python -m pytest tests/antenna/test_antenna.py -k through_guide_against_analytical
-python -m pytest tests/test_quadratic_propagation.py tests/electrostatics/test_adaptive_solve.py
-$env:FEM_TEST_CUDA='1'
-python -m pytest tests/test_cuda_solvers.py -k metal_sphere_cudss
-python benchmarks/analytical/short_dipole.py --sizes 0.12 --element-order 2 --backend gpu --check
-```
-
-## Current CUDA versus SciPy modal solvers (FEM and FDFD)
-
-The current [RTX 4070 Laptop / i9 CUDA versus SciPy benchmark](../docs/benchmarks/cuda_vs_scipy_november.md)
-contains project-specific results, plots, timing boundaries and downloadable data.
-
-With the sibling FDFD checkout available and FEM's CUDA-enabled Python environment:
-
-```powershell
-uv pip install --python .venv/Scripts/python.exe threadpoolctl
-python benchmarks/cuda_vs_scipy.py
-python benchmarks/report_cuda_vs_scipy.py outputs/benchmarks/cuda_vs_scipy_20261016
-```
-
-Use the optional CUDA runtime described in the [acceleration guide](../docs/acceleration.md).
-The driver sets
-single-thread BLAS/OpenMP execution and verifies the loaded thread pools. It
-compares each project's current public CUDA path with SciPy ARPACK/SuperLU on
-identical meshes, checks mode agreement and residuals, and records medians of
-three alternating paired repeats after per-case warmup. Every solve performs a
-fresh factorization. Mesh time, first solve, eigenvalue-stage time and complete
-public solve time are recorded separately; warm FEM 3D repeats reuse static
-resident geometry. Waveguide Krylov settings retain production defaults;
-FDFD periodic 2D and FEM periodic 3D use `ncv=96` on both backends. FDFD periodic
-3D is excluded. Results checkpoint to JSON and completed cases are skipped on
-resume. `--ids` selects individual configuration IDs from `configurations()`.
-
-## Additional 2D waveguide runner
-
-`gpu_waveguide_2d.py` compares explicit CPU and GPU backends on the same
-assembled mesh, with no adaptive remeshing. It requires the `cuda12` or `cuda13`
-extra and a working cuDSS installation; it never silently falls back to CPU.
-
-PowerShell example:
-
-```powershell
-$env:OPENBLAS_NUM_THREADS='1'
-$env:OMP_NUM_THREADS='1'
-$env:MKL_NUM_THREADS='1'
-python benchmarks/gpu_waveguide_2d.py --levels 12 24 48 80 160 --repeats 3
-```
-
-The five cases use a 1 m × 0.5 m PEC enclosure at 299.792458 MHz:
-
-| Case | Interior |
+| Mesh question | Measured result |
 | --- | --- |
-| `pec` | Vacuum |
-| `pec_lossy` | Uniform dielectric, relative epsilon = 2 − 0.02j |
-| `pec_post` | Vacuum and an internal PEC rectangle |
-| `pec_sibc` | Vacuum and an internal SIBC rectangle, Zs = 20 + 20j ohm |
-| `pec_sibc_lossy` | Lossy dielectric and the SIBC rectangle |
+| Does the new initial spacing save work? | For quadratic guide transmission, λ/4 used 33,186 DOFs versus 49,960 at λ/6. Complex S₂₁ error rose from 0.0530% to 0.100%. Cylinder DOFs and width error barely changed. [Initial mesh comparison](initial_wavelength/README.md) |
+| Where did MMG help most? | Two local MMG3D passes gave 0.0808% guide transmission error, versus 20.6% for local Gmsh and 1.22% for uniform sizing. MMG used more time and memory than either control. [Two-port guide](amr_observables/multiport.md) |
+| Does every observable improve? | The eccentric capacitor’s initial charge was unusually close to theory. Its estimator decreased on refinement, but its initial capacitance error remained the smallest. [Eccentric capacitor](amr_observables/narrow_gap.md) |
+| When did the absorber matter? | Once the physical estimator passed, angular scattering-width error was still 4.57%. Increasing the shell from one to eight layers brought it to 0.355% on the same physical mesh. [Absorbing-layer convergence](pml_convergence/README.md) |
+| What did local refinement save at matched accuracy? | A 5% electric-field target in the coax required 6,260 reduced DOFs locally and 7,176 uniformly. [Coaxial TEM field](coaxial_waveguide_adaptivity/README.md) |
 
-The rectangle occupies x = 0.56–0.68 m, y = 0.11–0.23 m. SIBC applies
-to its exposed facets; the exterior wall remains PEC. Uniform sizing disables
-material and boundary refinement so the independent variable is mesh size.
-Actual reduced physical DOF are reported; the companion eigenproblem is twice
-that size. `--order 2` tests second-order elements; `--modes 4` tests a larger
-requested mode set.
+## Analytical benchmarks
 
-Reports in `outputs/benchmarks/gpu_waveguide_2d/` include every timed sample,
-median/min/max public solve timings, mesh/assembly timing, CPU/GPU effective-index
-agreement, residuals, an environment record and a speedup plot. Speedup means
-CPU time / GPU time, so values above 1 favor GPU. The total-time estimate adds
-the same measured mesh/assembly cost to each backend's median solve time.
-Construction, imports, runtime startup and warmups are excluded. Meshing/assembly
-is measured once per configuration. Each configuration gets an untimed solve
-on each backend before the alternating measured runs; every solve refactorizes.
-Sparse shift-invert is forced on CPU to avoid comparing dense QZ with sparse GPU.
-CPU uses ARPACK; GPU uses device-resident refined Arnoldi. Mode reconstruction
-and validation remain on CPU for both paths.
-GPU timings include transfers, cuDSS setup, analysis, factorization and solves.
-CPU/GPU mode sets are matched by minimum effective-index distance and must agree
-within 1e-6 relative error; each returned mode also passes solver residual and
-Gauss-law validation. This checks backend agreement, not mesh convergence.
+| Solver | Reports |
+| --- | --- |
+| Electrostatics | [Parallel plates and Poisson potential](parallel_plate_electrostatics/README.md) · [Native 1D energy refinement](amr_observables/plate_1d.md) · [3D charged cube](amr_observables/plate_3d.md) · [Eccentric capacitor](amr_observables/narrow_gap.md) |
+| Waveguide modes | [Rectangular TE₁₀ guide](rectangular_waveguide_modes/README.md) · [Coaxial TEM field and mesh convergence](coaxial_waveguide_adaptivity/README.md) |
+| Periodic modes | [Uniform lossless and lossy TEM media](uniform_periodic_medium/README.md) · [Periodic dielectric insert](amr_observables/periodic_defect.md) · [Complex mode of a stretched guide](amr_observables/leaky_mode.md) · [One-way Bloch verification](periodic_forward_bloch/README.md) |
+| Scattering | [Dielectric cylinder](amr_observables/inclusion.md) · [Absorbing-layer convergence](pml_convergence/README.md) |
+| Antenna | [Two-port transmission](amr_observables/multiport.md) · [Short-dipole directivity and radiation resistance](short_dipole/README.md) |
+| CST comparison | [Initial mesh density and complex transmission](two_port_mesh/README.md) · [Exported meshes and guide calibration](two_port_mesh/calibration.md) · [Shared-mesh residuals for antennas and waveguide discontinuities](shared_mesh_refinement/README.md) |
+| Across solvers | [Automatic λ/4 versus λ/6 initial mesh](initial_wavelength/README.md) · [FEM/FDFD analytical validation](cross_solver_validation/README.md) · [Finite-element order](element_order/README.md) · [Adaptive refinement](amr_observables/README.md) |
+| Convergence diagnostics | [Slab window width and PEC-cylinder PML resolution](convergence_controls/README.md) |
 
-## Additional 3D periodic runner
+## Timing and backend agreement
 
-`gpu_periodic_3d.py` applies the same warmup, alternating backend order and
-three-repeat median protocol to first-order tetrahedral Nedelec elements:
+| Experiment | Compared work |
+| --- | --- |
+| [2D waveguide](gpu_waveguide_2d/README.md) | CPU and resident GPU across five material and boundary cases |
+| [3D periodic guide](gpu_periodic_3d/README.md) | CPU and resident GPU across four uniform and iris cells |
+| [Direct copper scattering](scattering_cudss/README.md) | CPU and cuDSS, 2D TE/TM and 3D vector scattering |
+| [Hybrid versus resident GPU](resident_periodic_3d/README.md) | Two-mode complete periodic solves including postprocessing |
+| [Cached CPU estimator](resident_cached_cpu/README.md) | Host estimator on prepared geometry versus resident GPU |
+| [Paired FEM and FDFD timings](cuda_vs_scipy/README.md) | Five configurations spanning all modal solver families in the October performance suite |
+| [Four periodic 3D cells](resident_comparison/README.md) | Coarse-mesh CPU, hybrid CUDA and resident CUDA eigenvalue timings for all four historical geometries |
+| [Viewer framing and redraw time](viewer_camera/README.md) | Pixel drift during field switches, overlay toggles and explicit reset in Matplotlib and VTK |
 
-```powershell
-python benchmarks/gpu_periodic_3d.py --sizes-mm 4 2.5 1.6 1 0.7 --repeats 3
-```
+## Measurement conditions
 
-Cases are `uniform_pec`, `uniform_lossy`, `iris_pec`, and `iris_lossy`.
-All use a WR-90 PEC enclosure (22.86 × 10.16 mm), an 8 mm period and
-12 GHz. The uniform cases serve as TE10 analytical controls. The iris cases
-add PEC blocks spanning x = 0–4 mm and 18.86–22.86 mm, the full height,
-and z = 3.6–4.4 mm. They therefore exercise longitudinally varying periodic
-geometry. Lossy cases fill the air region with relative epsilon = 2 − 0.02j.
-Material-aware sizing is disabled; requested size is a Gmsh target, not a
-guarantee on the longest mesh edge. Reports record the actual reduced DOF
-after PEC and signed periodic-edge constraints; companion dimension is twice
-that size. One forward mode is requested by default; `--modes` changes it.
+The November runs used Windows 11, an Intel Core i9-13900H with 63.6 GiB usable memory, and an RTX 4070 Laptop GPU with 8 GB VRAM. The AMR comparisons used CPU solves. An independent antenna simulation used the GPU during part of the session. The timing suites report warm medians over three paired repeats. AMR times and peak process memory are single measurements. Absolute times are sensitive to concurrent load. [Environment and dependency versions](amr_observables/results/environment.json)
 
-Both backends explicitly use sparse shift-invert with the same seed, target,
-candidate count and tolerances (eigensolver 1e-8, QEP residual 1e-8, weak
-Gauss energy residual 1e-6). The 3D periodic implementation explicitly rejects
-SIBC/GoodConductor assignments, so those cases are unsupported and are not
-approximated as PEC. Outputs go to `outputs/benchmarks/gpu_periodic_3d/`.
+The seven AMR studies contain 51 independent mesh-and-solve observations. All start from the same initial geometry within a case. A uniform level rebuilds at h/1.5 or h/2.25. A local level permits one or two estimator-driven passes from the original h. The Gmsh-only control uses the same marking, constraints and solver code while directly selecting the Gmsh candidate. Directional MMG enables the tensor metric. Each row records the actual backend history and any fallback reason. Field DOFs include constrained unknowns unless a report explicitly lists reduced DOFs.
 
-## Resident GPU experiment
+For comparable CPU settings, set `OPENBLAS_NUM_THREADS`, `OMP_NUM_THREADS`
+and `MKL_NUM_THREADS` to `1` before launching Python. Use the standard project
+environment for the CPU studies and the optional CUDA dependencies for GPU
+runs. Paired FEM/FDFD runs also require a sibling FDFD checkout.
 
-```powershell
-python benchmarks/benchmark_resident_periodic_3d.py --sizes-mm 0.9 0.6 --modes 2 --ncv 96 --repeats 3
-python benchmarks/benchmark_resident_cached_cpu.py --sizes-mm 0.9 0.6 --repeats 3
-```
-
-Use the single-thread BLAS/OpenMP environment above and run these sequentially.
-The benchmark compares public ``hybrid`` and ``gpu`` selections with the same
-GPU postprocessing. The first compares complete hybrid and resident GPU solves, including
-physical filters, field export and the jump estimator. It records first-solve
-and warmed timings separately and requires matching effective indices,
-normalized coefficients and adaptive residuals. The second controls for the
-resident path's prepared/batched trace data by performing the same estimator
-arithmetic on CPU. Its timings are warm only; host trace arrays are copied once
-from prepared device geometry before measurement. The resident CUDA path also
-uses CUDA Ritz eigensolving/SVD and device normalization; see
-[execution scope](../docs/acceleration.md#resident-3d-periodic-solve).
-
-
-## Direct scattering with cuDSS
-
-```powershell
-python benchmarks/benchmark_scattering_cudss.py --repeats 3
-```
-
-The benchmark compares the complete solve for 2D TE, 2D TM and 3D copper
-targets on the same mesh. It reports median times after warmup and checks the
-complex scattered fields and backscatter cross sections for CPU/GPU agreement.
+[Installation](../docs/getting_started.md) · [CUDA setup](../docs/acceleration.md)

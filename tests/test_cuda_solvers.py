@@ -156,7 +156,7 @@ def test_default_backend_uses_available_gpu(cuda_ritz):
 
 @pytest.mark.parametrize('case', ['pec_lossy', 'pec_sibc', 'pec_sibc_lossy'])
 def test_waveguide_material_combinations_use_resident_core(case, cuda_ritz):
-    from benchmarks.gpu_waveguide_2d import make_solver, solve
+    from benchmarks.gpu_waveguide_2d.gpu_waveguide_2d import make_solver, solve
     solver, target, _ = make_solver(case, 8, 1)
     reference = solve(solver, target, 'cpu', 1)
     actual = solve(solver, target, 'gpu', 1)

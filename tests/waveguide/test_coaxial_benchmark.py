@@ -10,7 +10,7 @@ from fem.waveguide import ModeSolver2D
 from fem.common.errors import GeometryError
 
 BENCHMARK = runpy.run_path(str(
-    Path(__file__).resolve().parents[2] / 'benchmarks/analytical/coaxial_waveguide_adaptivity.py'
+    Path(__file__).resolve().parents[2] / 'benchmarks/coaxial_waveguide_adaptivity/coaxial_waveguide_adaptivity.py'
 ))
 
 

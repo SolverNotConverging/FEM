@@ -16,7 +16,8 @@ physics-specific diagnostics, and field recovery stay in each solver.
 guides (`docs/solvers/`) and generated API pages (`docs/api/`); `examples/<family>/`
 holds runnable scripts that use only the public API. `tests/` mirrors the
 package layout and holds the public API inventory.
-`benchmarks/` holds analytical comparisons and their reference data.
+`benchmarks/` holds the benchmark reports, reproduction scripts and reference
+results. [Benchmark catalog](benchmarks/README.md)
 
 ## Before submitting a change
 

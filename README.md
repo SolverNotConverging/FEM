@@ -70,7 +70,7 @@ explicit `hybrid` or `gpu` requests raise an error; `backend="cpu"` uses SciPy.
 For scattering and antenna direct solves, both `gpu` and `hybrid` use cuDSS.
 The antenna solver computes its 2D port modes on the CPU.
 
-In our own [hybrid versus resident GPU benchmark](docs/benchmarks/resident_periodic_3d.md), the two paths achieved
+In our own [hybrid versus resident GPU benchmark](benchmarks/resident_periodic_3d/README.md), the two paths achieved
 very similar eigenvalue-stage times for the tested small Ritz systems.
 The dense Ritz matrix is quick to solve on CPU, so moving that step to GPU gives
 little benefit; hybrid was often faster. This is why `auto` prefers hybrid.
@@ -84,20 +84,40 @@ Then run an example: `python examples/waveguide/1d_parallel_plate_waveguide.py`.
 
 ## Viewing results
 
-Plane-wave scattering displays the incident, total and scattered fields with the
-bistatic RCS. Select the field or RCS in the shared viewer. The 2D solver uses Matplotlib. The 3D solver shows electric-field arrows and an RCS surface using VTK through
-PyVista and exports ParaView datasets with `result.export_vtk("case.vtm")`.
+Each solver has a dedicated results view in the VTK-based FEM viewer. Call
+`show()` on a result or sweep to open it.
 
-Modal and electrostatic results use the interactive viewer with component, mesh
-and material controls. Use `fem view result.h5` to open a saved result.
+```python
+result.show()
+```
+
+Use **Component** to switch between the fields and outputs available for your
+solver. The **Mesh** and **Material** toggles control overlays, and sweeps add a
+frequency selector. Reopen a saved archive with `fem view result.h5` or
+`fem.load("result.h5").show()`. For 3D scattering, use
+`result.export_vtk("case.vtm")` to export a ParaView dataset.
+
+**Copper microstrip waveguide.** The magnitude of `Ey` at 10 GHz, with the mesh
+and material regions overlaid.
+
+![Copper microstrip viewer showing Ey magnitude and the triangular mesh](shared_images/waveguide-microstrip.png)
+
+**3D copper-sphere scattering.** The bistatic radar cross section at 3 GHz.
+
+![3D scattering viewer showing the bistatic RCS surface of a copper sphere](shared_images/scattering-copper-sphere.png)
+
+**Sectoral horn antenna.** Surface current at 10 GHz, selected from the
+frequency sweep.
+
+![Antenna viewer showing surface-current arrows on a sectoral horn](shared_images/antenna-sectoral-horn.png)
 
 ## Documentation
 
 - [Getting started](docs/getting_started.md) and [conventions](docs/conventions.md)
 - [Materials and shapes](docs/materials_and_shapes.rst), [adaptivity](docs/adaptivity.rst), [CPU/GPU acceleration](docs/acceleration.md)
-- [CUDA versus SciPy benchmarks: RTX 4070 Laptop / i9](docs/benchmarks/cuda_vs_scipy_november.md)
+- [CUDA versus SciPy benchmarks: RTX 4070 Laptop / i9](benchmarks/cuda_vs_scipy/README.md)
 - API reference in [docs/api](docs/api/), [changelog](CHANGELOG.md)
-- [Contributing](CONTRIBUTING.md), [tests](tests/README.rst), [benchmark results and plots](docs/benchmarks/README.md)
+- [Contributing](CONTRIBUTING.md), [tests](tests/README.rst), [benchmarks](benchmarks/README.md)
 
 Build the HTML docs with `uv run --group docs sphinx-build -W docs docs/_build/html`.
 

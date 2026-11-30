@@ -5,6 +5,9 @@ FEM solves electrostatic, waveguide, periodic, scattering and antenna problems.
 Start with the `installation and first solve <getting_started.md>`_ or choose a
 solver below.
 
+Measured results and reproduction scripts are in the
+`benchmark catalog <../benchmarks/README.md>`_.
+
 .. list-table::
    :header-rows: 1
    :widths: 24 34 42
@@ -37,7 +40,6 @@ solver below.
    materials_and_shapes
    adaptivity
    acceleration
-   benchmarks/README
 
 .. toctree::
    :maxdepth: 2

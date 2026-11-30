@@ -362,7 +362,7 @@ def test_dielectric_coax_port_on_annulus(tmp_path):
 
 @pytest.mark.slow
 def test_discrete_port_power_and_surface_current():
-    from benchmarks.analytical.short_dipole import build_dipole
+    from benchmarks.short_dipole.short_dipole import build_dipole
 
     solver = build_dipole()
     solver.mesh(max_element_size=0.085, element_order=1)

@@ -222,16 +222,15 @@ Independent one-way Bloch verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 For leaky periodic cells, an independent verification script
-(`periodic_forward_bloch.py <../../benchmarks/periodic_forward_bloch.py>`_)
+(`periodic_forward_bloch.py <../../benchmarks/periodic_forward_bloch/periodic_forward_bloch.py>`_)
 eliminates interior cell DOFs to form a two-face transfer problem
 :math:`B^T u_{j-1} + D u_j + B u_{j+1} = 0` and solves
 :math:`B^T + D R + B R^2 = 0` via cyclic reduction for the right-decaying Bloch
 multipliers :math:`\lambda = \exp(-i\beta L)`. Run it from the repository root
-with ``python benchmarks/periodic_forward_bloch.py`` (add ``--archive`` to run
-on a saved 2D leaky-wave mesh). For the 20 GHz grounded-slab cell below, this
-agrees with an exact Floquet-harmonic radiation boundary
-(:math:`\partial_x h_m = -i k_{x,m} h_m`) to :math:`1.9 \times 10^{-6}` in
-complex effective index.
+with ``python -m benchmarks.periodic_forward_bloch.periodic_forward_bloch`` (add ``--archive`` to run
+on a saved 2D leaky-wave mesh). The
+`verification report <../../benchmarks/periodic_forward_bloch/README.md>`_
+describes the comparison with a Floquet-harmonic radiation boundary.
 
 Outputs, visualization, and persistence
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

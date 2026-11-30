@@ -122,7 +122,7 @@ def test_driven_curvature_and_bulk_loss_size_the_material_boundary():
 
 
 def test_normal_antenna_mesh_resolves_the_port_aperture():
-    from benchmarks.analytical.amr_observables import two_port_guide
+    from benchmarks.amr_observables.amr_observables import two_port_guide
     solver = two_port_guide()
     counts = []
     for settings in ({"max_element_size": .2}, {"preset": "Normal"}):
@@ -133,7 +133,7 @@ def test_normal_antenna_mesh_resolves_the_port_aperture():
 
 
 def test_cylinder_growth_feedback_retries_before_assembly():
-    from benchmarks.analytical.amr_observables import inclusion
+    from benchmarks.amr_observables.amr_observables import inclusion
     result, _, measured, exact = inclusion(None, dict(backend="cpu", max_refinements=2,
                                                      max_pml_refinements=0, adaptive_tolerance=1e-9))
     first, middle, last = result.solve_info["adaptive_history"]
@@ -435,7 +435,7 @@ def test_smooth_field_with_no_jumps_has_nonzero_volume_residuals():
 
 
 def test_manual_refinement_preserves_coax_field_accuracy():
-    from benchmarks.analytical.coaxial_waveguide_adaptivity import make_solver, field_errors, INNER_RADIUS
+    from benchmarks.coaxial_waveguide_adaptivity.coaxial_waveguide_adaptivity import make_solver, field_errors, INNER_RADIUS
     solver = make_solver()
     options = dict(num_modes=1, backend="cpu", dense_linearization_limit=4, adaptive_tolerance=1e-10)
     before = solver.solve(max_refinements=3, **options)
