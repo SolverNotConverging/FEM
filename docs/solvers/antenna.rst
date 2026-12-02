@@ -258,10 +258,10 @@ Execution, adaptivity, sweeps, and acceleration
   recomputing port modes and frequency-dependent surface impedances at each
   frequency. For wide sweeps, verify PML thickness at the lowest frequency and
   layer count at the highest.
-- **CPU and GPU backends:** ``backend="cpu"`` uses SciPy; ``backend="gpu"`` and
-  ``backend="hybrid"`` both use NVIDIA cuDSS for the 3D sparse direct solve
-  while computing 2D port modes on CPU. ``backend="auto"`` probes cuDSS and
-  falls back to SciPy with a warning if unavailable. See
+- **CPU and GPU backends:** ``backend="auto"`` tries NVIDIA cuDSS, then
+  MKL PARDISO, then SciPy. ``backend="cpu"`` tries PARDISO before SciPy.
+  ``backend="gpu"`` and ``backend="hybrid"`` use cuDSS for the 3D direct solve.
+  The 2D port modes run on CPU. See
   `CPU and GPU acceleration <../acceleration.md>`_.
 
 Outputs, visualization, and persistence

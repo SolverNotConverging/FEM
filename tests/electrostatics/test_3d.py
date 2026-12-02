@@ -18,6 +18,30 @@ def test_cross_component_permittivity_in_tetrahedral_stiffness():
     assert potential @ (matrix @ potential) == pytest.approx(expected, rel=1e-12, abs=0.)
 
 
+def test_pardiso_solves_real_potential_system(monkeypatch):
+    from fem.common import _pardiso
+
+    if not _pardiso.is_available():
+        pytest.skip("Optional oneMKL PARDISO runtime is unavailable")
+    solver = fem.ElectrostaticSolver(dim=1, outer_potential=None)
+    solver.set_potential(geometry="left", potential=0.)
+    solver.set_potential(geometry="right", potential=1.)
+    solver.mesh(max_element_size=.15)
+    solve_sparse = _pardiso.solve_sparse
+    matrices = []
+
+    def track(matrix, rhs):
+        if matrix.shape[0] > 1:
+            matrices.append(matrix.dtype)
+            assert rhs.dtype == np.float64
+        return solve_sparse(matrix, rhs)
+
+    monkeypatch.setattr(_pardiso, "solve_sparse", track)
+    result = solver.solve(backend="cpu", max_refinements=0)
+    assert matrices == [np.float64]
+    np.testing.assert_allclose(result.potential, result.coordinates[:, 0], atol=1e-12)
+
+
 @pytest.mark.parametrize("order", [1, 2])
 @pytest.mark.parametrize("backend", [
     "cpu", pytest.param("gpu", marks=pytest.mark.skipif(

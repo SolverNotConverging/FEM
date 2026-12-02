@@ -17,7 +17,7 @@ from fem.adaptivity.driven import AbsorberCheck, driven_residual
 from fem.common._mesh_sizing import mesh_preset
 from fem.common.contracts import bounds
 from fem.common.errors import ConfigurationError, GeometryError, SolverError
-from fem.common.linalg import resolve_backend
+from fem.common.linalg import DIRECT_SOLVE_METHODS, resolve_backend
 from fem.common.materials import bulk_values
 from fem.common.radiation_pml import shell_matrix
 from fem.common.progress import adaptation_samples, frequency_steps, report_system
@@ -481,6 +481,9 @@ class AntennaSolver3D(RadiationBoxSolver):
                       physical_elements=len(tags), ports=len(ports), system_unknowns=reduced.shape[0])
         if backend == "cpu":
             solutions = splu(reduced.tocsc()).solve(reduced_rhs)
+        elif backend == "pardiso":
+            from fem.common._pardiso import solve_sparse
+            solutions = solve_sparse(reduced, reduced_rhs)
         else:
             from fem.common.gpu import solve_sparse
 
@@ -568,7 +571,7 @@ class AntennaSolver3D(RadiationBoxSolver):
                 "reference_impedances": {
                     p.name: p.impedance for p in ports if isinstance(p, DiscretePort)
                 },
-                "method": "scipy-direct" if backend == "cpu" else "cudss-direct",
+                "method": DIRECT_SOLVE_METHODS[backend],
             },
             magnetic_field=magnetic,
             surface_current_vertices=current_vertices,

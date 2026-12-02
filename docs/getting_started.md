@@ -15,8 +15,8 @@ python -m pip install -e .
 If you use uv, run `uv sync --locked` from the checkout and prefix commands with
 `uv run`.
 
-See [CPU and GPU acceleration](acceleration.md) for the optional NVIDIA CUDA
-installation.
+See the acceleration guide for the optional NVIDIA CUDA and MKL PARDISO extras.
+[CPU and GPU acceleration](acceleration.md)
 
 ## First solve
 

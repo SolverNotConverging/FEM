@@ -413,10 +413,8 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
         result = replace(result, adaptive_history=tuple(history))
         return self._finish_result(result)
 
-    def _solve_once(self, tol: float, backend: str = "auto") -> ElectrostaticResult:
+    def _solve_once(self, tol: float, backend: str) -> ElectrostaticResult:
         """Assemble and solve one linear electrostatic boundary-value problem."""
-        from fem.common.linalg import resolve_backend
-        backend = resolve_backend(backend)
         tolerance = float(tol)
         if not np.isfinite(tolerance) or tolerance <= 0.0:
             raise SolverError("tol must be finite and positive.")
@@ -443,6 +441,9 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
                         # Put its pivots on a unit scale before cuDSS factorization.
                         scale = np.max(reduced.diagonal())
                         potential[free] = solve_sparse(reduced / scale, reduced_rhs / scale).real
+                    elif backend == "pardiso":
+                        from fem.common._pardiso import solve_sparse
+                        potential[free] = solve_sparse(reduced, reduced_rhs)
                     else:
                         potential[free] = spsolve(reduced, reduced_rhs)
             except Exception as exc:

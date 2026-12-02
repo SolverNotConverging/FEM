@@ -223,10 +223,10 @@ Execution, adaptivity, and acceleration
   wavelength in 2D and 5 in 3D, with material-based sizing inside dielectrics.
   Pass ``resolve_skin_depth=True`` to ``mesh()`` for bulk lossy conductors. See
   the `adaptivity guide <../adaptivity.rst>`_.
-- **CPU and GPU backends:** ``backend="cpu"`` uses SciPy; ``backend="gpu"`` and
-  ``backend="hybrid"`` both use NVIDIA cuDSS for the complex sparse direct
-  solve. ``backend="auto"`` probes cuDSS and falls back to SciPy with a warning
-  if unavailable. Assembly and NF2FF evaluation run on CPU. See
+- **CPU and GPU backends:** ``backend="cpu"`` tries native MKL PARDISO from the
+  optional ``pardiso`` extra and falls back to SciPy. ``backend="gpu"`` and
+  ``backend="hybrid"`` use NVIDIA cuDSS. ``backend="auto"`` tries cuDSS first,
+  then MKL PARDISO, then SciPy. Assembly and NF2FF evaluation run on CPU. See
   `CPU and GPU acceleration <../acceleration.md>`_.
 
 Outputs, visualization, and persistence

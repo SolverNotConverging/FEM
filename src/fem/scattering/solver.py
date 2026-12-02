@@ -13,7 +13,7 @@ from fem.common.discretization import DEFAULT_QUADRATURE_ORDER, field_orders
 from fem.adaptivity import run_adaptive
 from fem.adaptivity.driven import AbsorberCheck, driven_residual
 from fem.common.errors import ConfigurationError, GeometryError, SolverError
-from fem.common.linalg import resolve_backend
+from fem.common.linalg import DIRECT_SOLVE_METHODS, resolve_backend
 from fem.common.materials import bulk_values
 from fem.common.nf2ff import interface_facets
 from fem.common.radiation_pml import shell_matrix
@@ -252,6 +252,9 @@ class _PlaneWaveSolver(RadiationBoxSolver):
             reduced = matrix[free][:, free]
             if selected == "cpu":
                 coeff[free] = spsolve(reduced.tocsc(), rhs[free])
+            elif selected == "pardiso":
+                from fem.common._pardiso import solve_sparse
+                coeff[free] = solve_sparse(reduced, rhs[free])
             else:
                 from fem.common.gpu import solve_sparse
                 coeff[free] = solve_sparse(reduced, rhs[free])
@@ -305,7 +308,7 @@ class _PlaneWaveSolver(RadiationBoxSolver):
                                        self.mesh_data, incoming, scattered, positions, current,
                                        moment, {"backend": selected, "ndofs": basis.N,
                                                 "electric_vector": self.electric_vector.copy() if vector else None,
-                                                "method": "scipy-direct" if selected == "cpu" else "cudss-direct"},
+                                                "method": DIRECT_SOLVE_METHODS[selected]},
                                        current_facets=current_facets, surface_current_vertices=current_vertices,
                                        incident_transverse=incident_transverse, scattered_transverse=scattered_transverse,
                                        scattered_h=scattered_h)

@@ -11,6 +11,11 @@ from fem import __version__
 
 ROOT = Path(__file__).resolve().parents[1]
 
+DIRECT_BACKEND_DESCRIPTION = (
+    "'cpu' tries MKL PARDISO, then SciPy. 'gpu' and 'hybrid' use cuDSS. "
+    "'auto' tries cuDSS, then MKL PARDISO, then SciPy."
+)
+
 DESCRIPTIONS = {
     "neff": "Effective indices with shape (frequencies, modes), or a vector for a single mode.",
     "show": "Open the plot window when true.",
@@ -85,7 +90,8 @@ DESCRIPTIONS = {
     "preset": "Initial RF mesh preset, from 'Extremely coarse' through 'Normal' to 'Extremely fine'.",
     "results": "Nonempty sequence of completed periodic mode sets in sweep order.",
     "number": "Zero-based mode index.",
-    "backend": "Execution backend: 'auto' (hybrid GPU/CPU fallback), 'hybrid', 'gpu' (resident CUDA), or 'cpu' (SciPy).",
+    "backend": ("'auto' prefers hybrid GPU execution. 'gpu' uses CUDA Ritz extraction. "
+                "'cpu' uses SciPy with MKL PARDISO for sparse shift-invert when available."),
     "anisotropic": "Use a directional MMG metric from local residual gradients in nonperiodic 2D and 3D.",
     "minimum_quality": "Optional lower bound on candidate simplex mean-ratio quality.",
     "max_growth": "Optional maximum candidate-to-previous element-count ratio.",
@@ -460,7 +466,7 @@ def render_references():
                 "pml_thickness": "Exterior PML thickness per side in metres; None uses one third free-space wavelength.",
                 "pml_layers": "Number of mesh layers normal to each face of the physical box.",
                 "distance": "Inset in metres from each PML interface, or 'auto' for wavelength-based vacuum clearance.",
-                "backend": "SciPy CPU ('cpu') or NVIDIA cuDSS ('gpu' or 'hybrid'). 'auto' probes cuDSS.",
+                "backend": DIRECT_BACKEND_DESCRIPTION,
                 "quantity": "Real part, imaginary part, or magnitude.",
                 "path": "HDF5 path for save(), or .vtm path for export_vtk().",
                 "component": "Incident, total, or scattered field ('Et'/'Hz' in 2D TE, 'Ez'/'Ht' in 2D TM, 'E'/'H' in 3D, 'Total E vector'/'Total H vector'), 'RCS', or 'Surface current' (3D).",
@@ -562,7 +568,7 @@ def render_references():
                     descriptions = {}
                     if package == "fem.electrostatics":
                         descriptions["marking_fraction"] = "Fraction of squared error indicators marked for refinement."
-                        descriptions["backend"] = "SciPy CPU ('cpu') or NVIDIA cuDSS ('gpu' or 'hybrid'). 'auto' probes cuDSS."
+                        descriptions["backend"] = DIRECT_BACKEND_DESCRIPTION
                         descriptions["material"] = "Bulk dielectric Material or materials.PEC with a prescribed potential."
                         if method == "set_potential":
                             descriptions["geometry"] = "A PEC handle, a shape, or a named outer face."
@@ -648,8 +654,8 @@ def render_references():
             "unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures "
             "raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; "
             "invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).\n"
-            "- **Backends:** ``backend='auto'`` probes CUDA/cuDSS (preferring hybrid GPU Arnoldi / CPU Ritz for modal "
-            "solvers and cuDSS for direct solves) and falls back to SciPy CPU with a warning if unavailable. "
+            "- **Backends:** ``backend='auto'`` prefers hybrid GPU Arnoldi for modal solvers and cuDSS for direct solves. "
+            "On CPU, sparse solves use MKL PARDISO when available and SciPy otherwise. "
             "``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).\n"
         )
 

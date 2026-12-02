@@ -657,7 +657,7 @@ Adapt against all independent port excitations, then report their coherent super
      - ``str``
      - No
      - ``'auto'``
-     - SciPy CPU ('cpu') or NVIDIA cuDSS ('gpu' or 'hybrid'). 'auto' probes cuDSS.
+     - 'cpu' tries MKL PARDISO, then SciPy. 'gpu' and 'hybrid' use cuDSS. 'auto' tries cuDSS, then MKL PARDISO, then SciPy.
    * - ``max_refinements``
      - ``int``
      - No
@@ -723,7 +723,7 @@ Adapt at representative frequencies and evaluate all ports on the final shared m
      - ``str``
      - No
      - ``'auto'``
-     - SciPy CPU ('cpu') or NVIDIA cuDSS ('gpu' or 'hybrid'). 'auto' probes cuDSS.
+     - 'cpu' tries MKL PARDISO, then SciPy. 'gpu' and 'hybrid' use cuDSS. 'auto' tries cuDSS, then MKL PARDISO, then SciPy.
    * - ``max_refinements``
      - ``int``
      - No
@@ -1085,4 +1085,4 @@ Load any FEM result archive; the archive records which solver wrote it.
 Returns: a typed result. Waveguide and periodic sweep cases load on demand.
 
 - **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
-- **Backends:** ``backend='auto'`` probes CUDA/cuDSS (preferring hybrid GPU Arnoldi / CPU Ritz for modal solvers and cuDSS for direct solves) and falls back to SciPy CPU with a warning if unavailable. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).
+- **Backends:** ``backend='auto'`` prefers hybrid GPU Arnoldi for modal solvers and cuDSS for direct solves. On CPU, sparse solves use MKL PARDISO when available and SciPy otherwise. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

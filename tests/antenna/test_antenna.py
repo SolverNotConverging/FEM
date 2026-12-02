@@ -456,6 +456,33 @@ def test_cudss_solves_all_port_columns():
     np.testing.assert_allclose(accelerated.surface_current_vertices, reference.surface_current_vertices, atol=1e-9)
 
 
+def test_pardiso_solves_all_port_columns(monkeypatch):
+    from fem.common import _pardiso
+
+    if not _pardiso.is_available():
+        pytest.skip("Optional oneMKL PARDISO runtime is unavailable")
+    solver = guide(element_order=1, max_element_size=.18, pml_layers=2)
+    with monkeypatch.context() as baseline:
+        baseline.setattr(_pardiso, "is_available", lambda: False)
+        reference = solver.solve(backend="cpu", max_refinements=0)
+    assert reference.solve_info["method"] == "scipy-direct"
+
+    rhs_columns = []
+    solve_sparse = _pardiso.solve_sparse
+
+    def track(matrix, rhs):
+        if rhs.ndim == 2:
+            rhs_columns.append(rhs.shape[1])
+        return solve_sparse(matrix, rhs)
+
+    monkeypatch.setattr(_pardiso, "solve_sparse", track)
+    accelerated = solver.solve(backend="cpu", max_refinements=0)
+    assert accelerated.solve_info["method"] == "pardiso-direct"
+    assert rhs_columns == [2]
+    np.testing.assert_allclose(accelerated.s_parameters, reference.s_parameters, atol=1e-9)
+    np.testing.assert_allclose(accelerated.electric_field, reference.electric_field, atol=1e-8)
+
+
 @pytest.mark.slow
 def test_higher_mode_launch_and_passive_multimode_receiver():
     s = guide(higher_mode=True)

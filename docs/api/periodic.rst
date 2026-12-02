@@ -742,7 +742,7 @@ Solve and return modes with separate algebraic and adaptive controls.
      - ``str``
      - No
      - ``'auto'``
-     - Execution backend: 'auto' (hybrid GPU/CPU fallback), 'hybrid', 'gpu' (resident CUDA), or 'cpu' (SciPy).
+     - 'auto' prefers hybrid GPU execution. 'gpu' uses CUDA Ritz extraction. 'cpu' uses SciPy with MKL PARDISO for sparse shift-invert when available.
    * - ``eigensolver_tolerance``
      - ``float``
      - No
@@ -1564,7 +1564,7 @@ Solve and return modes with separate algebraic and adaptive controls.
      - ``str``
      - No
      - ``'auto'``
-     - Execution backend: 'auto' (hybrid GPU/CPU fallback), 'hybrid', 'gpu' (resident CUDA), or 'cpu' (SciPy).
+     - 'auto' prefers hybrid GPU execution. 'gpu' uses CUDA Ritz extraction. 'cpu' uses SciPy with MKL PARDISO for sparse shift-invert when available.
    * - ``eigensolver_tolerance``
      - ``float``
      - No
@@ -2037,4 +2037,4 @@ Load any FEM result archive; the archive records which solver wrote it.
 Returns: a typed result. Waveguide and periodic sweep cases load on demand.
 
 - **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
-- **Backends:** ``backend='auto'`` probes CUDA/cuDSS (preferring hybrid GPU Arnoldi / CPU Ritz for modal solvers and cuDSS for direct solves) and falls back to SciPy CPU with a warning if unavailable. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).
+- **Backends:** ``backend='auto'`` prefers hybrid GPU Arnoldi for modal solvers and cuDSS for direct solves. On CPU, sparse solves use MKL PARDISO when available and SciPy otherwise. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

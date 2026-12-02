@@ -214,9 +214,10 @@ Execution, frequency sweeps, and acceleration
 - **CPU and GPU backends:** ``backend="auto"`` selects hybrid GPU Arnoldi with
   CPU Ritz extraction when CUDA/cuDSS is available (keeping 3D periodic
   postprocessing, physical filters, and the Maxwell residual estimator on GPU),
-  and falls back to SciPy CPU with a warning otherwise. ``backend="gpu"`` uses
-  fully resident CUDA Ritz extraction as well; ``backend="cpu"`` uses SciPy.
-  Dense QZ requires CPU. See `CPU and GPU acceleration <../acceleration.md>`_.
+  and falls back to CPU with a warning otherwise. ``backend="gpu"`` uses
+  fully resident CUDA Ritz extraction. On CPU, sparse shift-invert uses MKL
+  PARDISO when available and SciPy otherwise. Dense QZ uses SciPy on CPU.
+  See `CPU and GPU acceleration <../acceleration.md>`_.
 
 Independent one-way Bloch verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~

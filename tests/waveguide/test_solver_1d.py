@@ -209,10 +209,9 @@ def test_sparse_shift_invert_retains_degenerate_te_tm_pair() -> None:
 
     k0 = 2.0 * np.pi * frequency / c
     first_order = np.sqrt(1.0 - (np.pi / (k0 * width)) ** 2)
-    assert modes.metadata["methods"] == {
-        "TE": "sparse-shift-invert",
-        "TM": "sparse-shift-invert",
-    }
+    methods = modes.metadata["methods"]
+    assert methods["TE"] == methods["TM"]
+    assert methods["TE"] in {"sparse-shift-invert", "pardiso-shift-invert"}
     assert modes[0].polarization == "TM"
     assert modes[0].neff.real == pytest.approx(1.0, abs=2e-9)
     assert {modes[1].polarization, modes[2].polarization} == {"TE", "TM"}
@@ -282,6 +281,7 @@ def test_pml_mode_solve_falls_back_cleanly_if_dense_ggev_is_unstable() -> None:
     assert set(modes.metadata["methods"].values()) <= {
         "dense-generalized",
         "sparse-shift-invert",
+        "pardiso-shift-invert",
     }
 
 

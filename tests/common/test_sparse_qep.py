@@ -7,6 +7,7 @@ from scipy import linalg
 from scipy.sparse import bmat, csr_matrix, eye
 
 import fem.waveguide.assembly as standalone
+from fem.common import _pardiso, linalg as backend_linalg
 
 
 def test_sparse_qep_elimination_handles_complex_and_singular_mass(monkeypatch):
@@ -27,7 +28,7 @@ def test_sparse_qep_elimination_handles_complex_and_singular_mass(monkeypatch):
     right = bmat(((identity, zero), (zero, a2))).toarray()
     target = 0.7 - 0.2j
     factor_shapes = []
-    original_splu = standalone.splu
+    original_splu = backend_linalg.splu
     original_eigs = standalone.eigs
 
     def factor(matrix):
@@ -44,7 +45,8 @@ def test_sparse_qep_elimination_handles_complex_and_singular_mass(monkeypatch):
         np.testing.assert_allclose(actual, expected, rtol=1e-11, atol=1e-11)
         return original_eigs(operator, **kwargs)
 
-    monkeypatch.setattr(standalone, "splu", factor)
+    monkeypatch.setattr(_pardiso, "is_available", lambda: False)
+    monkeypatch.setattr(backend_linalg, "splu", factor)
     monkeypatch.setattr(standalone, "eigs", iterate)
     values, vectors, method = standalone.solve_qep_candidates(
         system, target=target, candidate_count=3,

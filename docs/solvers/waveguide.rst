@@ -203,9 +203,10 @@ Execution, frequency sweeps, and acceleration
   all frequencies. ``sweep.frequencies`` lists the frequencies in ascending
   order and ``sweep.neff`` contains one index array per frequency.
 - **CPU and GPU backends:** ``backend="auto"`` selects hybrid GPU Arnoldi with
-  CPU Ritz extraction when CUDA/cuDSS is available and falls back to SciPy CPU
+  CPU Ritz extraction when CUDA/cuDSS is available and falls back to CPU
   with a warning otherwise. ``backend="gpu"`` requires resident CUDA Ritz
-  extraction; ``backend="cpu"`` uses SciPy directly. See
+  extraction. On CPU, sparse shift-invert uses MKL PARDISO when available and
+  SciPy otherwise. See
   `CPU and GPU acceleration <../acceleration.md>`_.
 
 Symmetry identification and mode tracking in 2D

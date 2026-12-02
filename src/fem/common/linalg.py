@@ -10,6 +10,11 @@ from .errors import BackendCapabilityError, ConfigurationError, SolverError
 from .validation import finite_complex, positive_integer, positive_real
 
 
+DIRECT_SOLVE_METHODS = {"cpu": "scipy-direct", "pardiso": "pardiso-direct",
+                        "hybrid": "cudss-direct", "gpu": "cudss-direct"}
+_GPU_SHIFT_INVERT_METHODS = {"hybrid": "cudss-hybrid-shift-invert", "gpu": "cudss-shift-invert"}
+
+
 def validate_backend(backend):
     """Validate the public execution backend."""
     if not isinstance(backend, str) or backend not in ("auto", "cpu", "hybrid", "gpu"):
@@ -25,19 +30,31 @@ def _cpu_fallback(reason):
     return "cpu"
 
 
-def resolve_backend(backend="auto"):
-    """Select a working CUDA/cuDSS runtime; warn on automatic CPU fallback."""
+def _available_backend(backend):
     validate_backend(backend)
     if backend == "cpu":
         return "cpu"
     from .gpu import is_available, require_available
     if backend == "auto":
-        return "hybrid" if is_available() else _cpu_fallback("the CUDA/cuDSS runtime is unavailable")
+        return "hybrid" if is_available() else None
     try:
         require_available()
     except Exception as exc:
         raise BackendCapabilityError(f"backend='{backend}' requested but CUDA/cuDSS is unavailable: {exc}") from exc
     return backend
+
+
+def resolve_backend(backend="auto"):
+    """Select the available direct solver in CUDA, PARDISO, SciPy order."""
+    selected = _available_backend(backend)
+    if selected in ("hybrid", "gpu"):
+        return selected
+    from . import _pardiso
+    if _pardiso.is_available():
+        return "pardiso"
+    if selected is None:
+        return _cpu_fallback("CUDA/cuDSS and MKL PARDISO are unavailable")
+    return selected
 
 
 def resolve_eigen_backend(backend="auto"):
@@ -46,7 +63,9 @@ def resolve_eigen_backend(backend="auto"):
     Availability failures may select CPU only for auto. Numerical calls after
     selection propagate their errors without switching implementations.
     """
-    selected = resolve_backend(backend)
+    selected = _available_backend(backend)
+    if selected is None:
+        return _cpu_fallback("the CUDA/cuDSS runtime is unavailable")
     if selected == "cpu":
         return selected
     from ._gpu_resident_arnoldi import probe_resident_available
@@ -62,15 +81,26 @@ def resolve_eigen_backend(backend="auto"):
 
 
 @contextmanager
+def cpu_sparse_factor(matrix):
+    """Keep a CPU factorization available for repeated shift-invert solves."""
+    from . import _pardiso
+    if _pardiso.is_available():
+        with _pardiso.factorized(matrix) as solve:
+            yield solve, "pardiso-shift-invert"
+    else:
+        yield splu(csc_matrix(matrix)).solve, "sparse-shift-invert"
+
+
+@contextmanager
 def _generalized_operator(a, b, shift, backend):
     if backend in ("gpu", "hybrid"):
         from .gpu import generalized_operator
         with generalized_operator(a, b, shift) as operator:
             operator.backend = backend
-            yield operator
+            yield operator, _GPU_SHIFT_INVERT_METHODS[backend]
     else:
-        factor = splu(csc_matrix(a - shift * b))
-        yield LinearOperator(a.shape, matvec=lambda v: factor.solve(b @ v), dtype=complex)
+        with cpu_sparse_factor(a - shift * b) as (solve, method):
+            yield LinearOperator(a.shape, matvec=lambda v: solve(b @ v), dtype=complex), method
 
 
 @contextmanager
@@ -79,17 +109,16 @@ def _quadratic_operator(a0, a1, a2, shift, backend, *, normwise=False):
         from .gpu import quadratic_operator
         with quadratic_operator(a0, a1, a2, shift, normwise=normwise) as operator:
             operator.backend = backend
-            yield operator
+            yield operator, _GPU_SHIFT_INVERT_METHODS[backend]
     else:
         n = a0.shape[0]
-        factor = splu(csc_matrix(a0 + shift * a1 + shift**2 * a2))
         coupling = a1 + shift * a2
+        with cpu_sparse_factor(a0 + shift * a1 + shift**2 * a2) as (solve, method):
+            def apply(v):
+                first = solve(-(coupling @ v[:n] + a2 @ v[n:]))
+                return np.concatenate((first, v[:n] + shift * first))
 
-        def apply(v):
-            first = factor.solve(-(coupling @ v[:n] + a2 @ v[n:]))
-            return np.concatenate((first, v[:n] + shift * first))
-
-        yield LinearOperator((2 * n, 2 * n), matvec=apply, dtype=complex)
+            yield LinearOperator((2 * n, 2 * n), matvec=apply, dtype=complex), method
 
 
 def _iterate(operator, target, shift, count, tolerance, ncv, max_iterations, random_seed,
@@ -139,10 +168,10 @@ def generalized_eigenpairs(a, b, *, target, count, tolerance=1e-10, backend="aut
     if a.shape != b.shape or a.shape[0] != a.shape[1]:
         raise ConfigurationError("A and B must be square matrices with matching shapes.")
     shift = target + 1e-6j * max(1.0, abs(target))
-    with _generalized_operator(a, b, shift, backend) as operator:
+    with _generalized_operator(a, b, shift, backend) as (operator, method):
         values, vectors = _iterate(operator, target, shift, count, tolerance,
                                    ncv, max_iterations, random_seed)
-    return values, vectors, "cudss-hybrid-shift-invert" if backend == "hybrid" else "cudss-shift-invert" if backend == "gpu" else "sparse-shift-invert"
+    return values, vectors, method
 
 
 def quadratic_eigenpairs(a0, a1, a2, *, target, count, tolerance=1e-10, backend="auto",
@@ -161,7 +190,7 @@ def quadratic_eigenpairs(a0, a1, a2, *, target, count, tolerance=1e-10, backend=
     if a0.shape != a1.shape or a0.shape != a2.shape or a0.shape[0] != a0.shape[1]:
         raise ConfigurationError("Quadratic coefficient matrices must be square with matching shapes.")
     shift = target + 1e-6j * max(1.0, abs(target))
-    with _quadratic_operator(a0, a1, a2, shift, backend, normwise=normwise) as operator:
+    with _quadratic_operator(a0, a1, a2, shift, backend, normwise=normwise) as (operator, method):
         values, vectors = _iterate(operator, target, shift, count, tolerance,
                                    ncv, max_iterations, random_seed, vector_rows=a0.shape[0])
-    return values, vectors[:a0.shape[0]], "cudss-hybrid-shift-invert" if backend == "hybrid" else "cudss-shift-invert" if backend == "gpu" else "sparse-shift-invert"
+    return values, vectors[:a0.shape[0]], method

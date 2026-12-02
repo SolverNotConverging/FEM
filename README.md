@@ -41,46 +41,33 @@ dielectric plus copper loss.
 
 ## Install
 
-**CUDA is completely optional.** The standard installation supports all solvers
-on the CPU and requires no NVIDIA GPU, CUDA toolkit, CuPy or cuDSS:
+Install FEM from the GitHub checkout. CUDA and PyPardiso are completely optional.
+The standard installation runs all solvers on the CPU with SciPy.
 
 ```sh
-python -m pip install electromagnetics-fem
+git clone https://github.com/SolverNotConverging/FEM.git
+cd FEM
+python -m pip install -e .
 ```
 
-Only if you want NVIDIA GPU acceleration, install **one** optional CUDA extra:
+For GPU acceleration, choose one CUDA extra to match your NVIDIA runtime. Both
+install CuPy and cuDSS and require a compatible GPU and driver. The `pardiso`
+extra installs PyPardiso and Intel oneMKL for sparse CPU solves on x86-64 Windows
+and Linux.
 
 ```sh
-python -m pip install "electromagnetics-fem[cuda12]"  # optional CUDA 12 support
-python -m pip install "electromagnetics-fem[cuda13]"  # optional CUDA 13 support
+python -m pip install -e ".[cuda12]"  # CUDA 12
+python -m pip install -e ".[cuda13]"  # CUDA 13
+python -m pip install -e ".[pardiso]"
 ```
 
-Choose the extra matching your NVIDIA CUDA environment. Both extras install
-CuPy and NVIDIA cuDSS for custom GPU-accelerated eigenvalue solving and accelerated
-direct solves. The universal `py3-none-any` wheel includes the custom CUDA kernel
-source; CuPy compiles it on first GPU use. A CPU installation needs no CUDA
-dependencies or compiler. CUDA execution requires a compatible NVIDIA GPU and
-driver; see [CPU/GPU acceleration](docs/acceleration.md) for requirements.
+For sparse solves, `backend="auto"` prefers CuPy/cuDSS. The CPU path tries MKL
+PARDISO first and falls back to SciPy. Modal solves use PARDISO for shift-invert
+factorization and substitution inside SciPy ARPACK.
+[CPU/GPU acceleration guide](docs/acceleration.md)
 
-Select `backend="hybrid"` for GPU sparse factorization/Arnoldi and CPU Ritz
-extraction, or `backend="gpu"` for resident CUDA Ritz extraction as well.
-`backend="auto"` tries hybrid, then warns and falls back to CPU if unavailable.
-The resident GPU eigensolver is used only when explicitly requested. Unavailable
-explicit `hybrid` or `gpu` requests raise an error; `backend="cpu"` uses SciPy.
-For scattering and antenna direct solves, both `gpu` and `hybrid` use cuDSS.
-The antenna solver computes its 2D port modes on the CPU.
-
-In our own [hybrid versus resident GPU benchmark](benchmarks/resident_periodic_3d/README.md), the two paths achieved
-very similar eigenvalue-stage times for the tested small Ritz systems.
-The dense Ritz matrix is quick to solve on CPU, so moving that step to GPU gives
-little benefit; hybrid was often faster. This is why `auto` prefers hybrid.
-Results depend on the problem, subspace size and hardware.
-
-For a source checkout, use `python -m pip install -e .` or
-`python -m pip install -e ".[cuda12]"` (alternatively `cuda13`). Supported Python
-versions are 3.11–3.13 on Windows, Linux and macOS; CUDA support is platform dependent.
-
-Then run an example: `python examples/waveguide/1d_parallel_plate_waveguide.py`.
+FEM supports Python 3.11–3.13 on Windows, Linux and macOS.
+Try `python examples/waveguide/1d_parallel_plate_waveguide.py`.
 
 ## Viewing results
 

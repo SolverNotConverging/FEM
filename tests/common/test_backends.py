@@ -2,26 +2,32 @@
 import numpy as np
 import pytest
 from scipy.sparse import diags, eye
-from fem.common import gpu
+from fem.common import _pardiso, gpu
 from fem.common.linalg import resolve_backend, resolve_eigen_backend, generalized_eigenpairs
 from fem.common.errors import BackendCapabilityError, ConfigurationError
 
 _REAL_IS_AVAILABLE = gpu.is_available
 
-@pytest.mark.parametrize("available, expected", [(True, "hybrid"), (False, "cpu")])
-def test_auto_selects_runtime(monkeypatch, available, expected):
-    monkeypatch.setattr(gpu, "is_available", lambda: available)
-    if available:
+@pytest.mark.parametrize("has_cuda, has_pardiso, expected", [
+    (True, True, "hybrid"), (False, True, "pardiso"), (False, False, "cpu"),
+])
+def test_auto_selects_runtime(monkeypatch, has_cuda, has_pardiso, expected):
+    monkeypatch.setattr(gpu, "is_available", lambda: has_cuda)
+    monkeypatch.setattr(_pardiso, "is_available", lambda: has_pardiso)
+    if expected != "cpu":
         assert resolve_backend() == expected
     else:
         with pytest.warns(RuntimeWarning, match="falling back to CPU"):
             assert resolve_backend() == expected
 
-def test_explicit_cpu_does_not_probe(monkeypatch):
+@pytest.mark.parametrize("has_pardiso, expected", [(True, "pardiso"), (False, "cpu")])
+def test_explicit_cpu_does_not_probe_cuda(monkeypatch, has_pardiso, expected):
     def unexpected():
         raise AssertionError("CPU must not probe CUDA")
     monkeypatch.setattr(gpu, "require_available", unexpected)
-    assert resolve_backend("cpu") == "cpu"
+    monkeypatch.setattr(gpu, "is_available", unexpected)
+    monkeypatch.setattr(_pardiso, "is_available", lambda: has_pardiso)
+    assert resolve_backend("cpu") == expected
 
 
 def test_explicit_gpu_requires_runtime(monkeypatch):
@@ -41,6 +47,7 @@ def test_unavailable_runtime_falls_back_to_scipy(monkeypatch):
     def missing(*args):
         raise ImportError("cuDSS unavailable")
     monkeypatch.setattr(gpu, "solve_sparse", missing)
+    monkeypatch.setattr(_pardiso, "is_available", lambda: False)
     monkeypatch.setattr(gpu, "is_available", _REAL_IS_AVAILABLE)
     assert not gpu.is_available()
     with pytest.warns(RuntimeWarning, match="falling back to CPU"):

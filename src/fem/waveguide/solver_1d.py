@@ -32,11 +32,12 @@ from fem.common._cell_material import CellMaterial
 from fem.adaptivity._budget import check_candidate
 from numpy.typing import NDArray
 from scipy import linalg
-from scipy.sparse import coo_matrix, csc_matrix, csr_matrix
-from scipy.sparse.linalg import ArpackNoConvergence, LinearOperator, eigs, splu
+from scipy.sparse import coo_matrix, csr_matrix
+from scipy.sparse.linalg import ArpackNoConvergence, LinearOperator, eigs
 
 from fem.common._mesh_sizing import preset_edge
 from fem.common.constants import C_0, EPSILON_0, MU_0
+from fem.common.linalg import cpu_sparse_factor
 from .exceptions import (
     BackendCapabilityError,
     ConfigurationError,
@@ -485,24 +486,21 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
             rng = np.random.default_rng(20260828)
             initial = rng.standard_normal(size) + 1j * rng.standard_normal(size)
             try:
-                factor = splu(csc_matrix(system.A - shift * system.B))
+                with cpu_sparse_factor(system.A - shift * system.B) as (solve, method):
+                    def apply_shift_invert(vector: ComplexArray) -> ComplexArray:
+                        return np.asarray(solve(system.B @ vector), dtype=np.complex128)
 
-                def apply_shift_invert(vector: ComplexArray) -> ComplexArray:
-                    return np.asarray(
-                        factor.solve(system.B @ vector), dtype=np.complex128
+                    operator = LinearOperator(
+                        (size, size), matvec=apply_shift_invert, dtype=np.complex128
                     )
-
-                operator = LinearOperator(
-                    (size, size), matvec=apply_shift_invert, dtype=np.complex128
-                )
-                theta, vectors = eigs(
-                    operator,
-                    k=count,
-                    which="LM",
-                    v0=initial,
-                    tol=tolerance,
-                    maxiter=max(3000, 20 * size),
-                )
+                    theta, vectors = eigs(
+                        operator,
+                        k=count,
+                        which="LM",
+                        v0=initial,
+                        tol=tolerance,
+                        maxiter=max(3000, 20 * size),
+                    )
             except ArpackNoConvergence as exc:
                 if exc.eigenvalues is None or exc.eigenvectors is None:
                     raise SolverError(
@@ -510,14 +508,13 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
                     ) from exc
                 theta = exc.eigenvalues
                 vectors = exc.eigenvectors
-            except (RuntimeError, ValueError) as exc:
+            except (RuntimeError, ValueError, SolverError) as exc:
                 raise SolverError(
                     f"Sparse {system.polarization} eigenproblem failed near neff**2={sigma!r}."
                 ) from exc
             valid = np.abs(theta) > np.finfo(float).eps
             values = shift + 1.0 / theta[valid]
             vectors = vectors[:, valid]
-            method = "sparse-shift-invert"
 
         finite = np.isfinite(values)
         values = np.asarray(values[finite], dtype=np.complex128)

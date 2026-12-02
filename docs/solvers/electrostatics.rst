@@ -184,9 +184,9 @@ Execution, adaptivity, and acceleration
   relative error indicator meets ``adaptive_tolerance`` (default 0.05) or a
   configured goal observable converges. See the `adaptivity guide <../adaptivity.rst>`_
   for anisotropic MMG remeshing and marking rules.
-- **CPU and GPU backends.** ``backend="auto"`` uses NVIDIA cuDSS when available
-  and warns before falling back to SciPy. Pass ``backend="cpu"`` to use SciPy
-  directly. Both ``"hybrid"`` and ``"gpu"`` require cuDSS for the sparse linear
+- **CPU and GPU backends.** ``backend="auto"`` tries NVIDIA cuDSS, then
+  MKL PARDISO, then SciPy. ``backend="cpu"`` tries PARDISO before SciPy.
+  Both ``"hybrid"`` and ``"gpu"`` require cuDSS for the sparse linear
   solve. Meshing, assembly, and refinement run on CPU. See
   `CPU and GPU acceleration <../acceleration.md>`_.
 

@@ -16,6 +16,7 @@ longitudinal component with edge degrees of freedom.
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass
 from typing import TypeAlias
 
@@ -30,13 +31,13 @@ from scipy.sparse.linalg import (
     LinearOperator,
     eigs,
     norm as sparse_norm,
-    splu,
 )
 from skfem import Basis, BilinearForm, FacetBasis, MeshTri, asm
 from skfem.element import ElementComposite, ElementTriN1, ElementTriN2, ElementTriP1, ElementTriP2
 
 from .boundaries import validate_surface_impedance
 from fem.common.constants import ETA_0
+from fem.common.linalg import cpu_sparse_factor
 from .exceptions import ConfigurationError, SolverError
 
 
@@ -582,46 +583,45 @@ def solve_qep_candidates(
     shift = complex(target)
     perturbation = 1e-6j * max(1.0, abs(shift))
     shifted = shift + perturbation
-    try:
-        factor = splu(csc_matrix(system.polynomial(shifted)))
-    except RuntimeError as exc:
-        raise SolverError(
-            f"The linearized FEM pencil could not be factorized near neff={target!r}."
-        ) from exc
-
     # Block elimination applies (L - s R)^-1 R using a factorization of
     # Q(s), with n rows instead of the 2n-row companion pencil.  It also
     # works when A2 is singular; no inverse of the mass block is needed.
     coupling = system.A1 + shifted * system.A2
 
-    def apply_shift_invert(vector: ComplexArray) -> ComplexArray:
-        first = factor.solve(-(coupling @ vector[:n] + system.A2 @ vector[n:]))
-        return np.concatenate((first, vector[:n] + shifted * first))
-
-    operator = LinearOperator(
-        (size, size), matvec=apply_shift_invert, dtype=np.complex128
-    )
     rng = np.random.default_rng(20260828)
     initial = rng.standard_normal(size) + 1j * rng.standard_normal(size)
-    try:
-        theta, eigenvectors = eigs(
-            operator,
-            k=requested,
-            which="LM",
-            v0=initial,
-            tol=tolerance,
-            maxiter=max(3000, 20 * size),
-        )
-    except ArpackNoConvergence as exc:
-        if exc.eigenvalues is None or exc.eigenvectors is None:
-            raise SolverError("Sparse FEM mode iteration did not converge.") from exc
-        theta = exc.eigenvalues
-        eigenvectors = exc.eigenvectors
+    with ExitStack() as factors:
+        try:
+            solve, method = factors.enter_context(cpu_sparse_factor(system.polynomial(shifted)))
+        except (RuntimeError, SolverError) as exc:
+            raise SolverError(
+                f"The linearized FEM pencil could not be factorized near neff={target!r}."
+            ) from exc
+
+        def apply_shift_invert(vector: ComplexArray) -> ComplexArray:
+            first = solve(-(coupling @ vector[:n] + system.A2 @ vector[n:]))
+            return np.concatenate((first, vector[:n] + shifted * first))
+
+        operator = LinearOperator((size, size), matvec=apply_shift_invert, dtype=np.complex128)
+        try:
+            theta, eigenvectors = eigs(
+                operator,
+                k=requested,
+                which="LM",
+                v0=initial,
+                tol=tolerance,
+                maxiter=max(3000, 20 * size),
+            )
+        except ArpackNoConvergence as exc:
+            if exc.eigenvalues is None or exc.eigenvectors is None:
+                raise SolverError("Sparse FEM mode iteration did not converge.") from exc
+            theta = exc.eigenvalues
+            eigenvectors = exc.eigenvectors
     valid = np.abs(theta) > np.finfo(float).eps
     values = np.asarray(shifted + 1.0 / theta[valid], dtype=np.complex128)
     vectors = np.asarray(eigenvectors[:n, valid], dtype=np.complex128)
     order = np.argsort(np.abs(values - target))
-    return values[order], vectors[:, order], "sparse-shift-invert"
+    return values[order], vectors[:, order], method
 
 
 __all__ = [

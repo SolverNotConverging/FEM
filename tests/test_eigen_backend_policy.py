@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 from scipy.constants import c
 
-from fem.common import gpu, _gpu_arnoldi as hybrid
+from fem.common import _pardiso, gpu, _gpu_arnoldi as hybrid
 from fem.common.errors import BackendCapabilityError
 
 
@@ -67,3 +67,41 @@ def test_auto_warns_and_completes_cpu_eigenproblem(monkeypatch, family, missing)
     assert selected == 'cpu'
     assert len(result) == 1 and np.isfinite(result[0].neff)
     assert result[0].residual < 1e-8
+
+
+@pytest.mark.parametrize('family', FAMILIES)
+def test_pardiso_sparse_modes_match_scipy_and_reuse_factors(monkeypatch, family):
+    if not _pardiso.is_available():
+        pytest.skip('Optional oneMKL PARDISO runtime is unavailable')
+    _, solve, options = make_solver(family, mesh=True)
+    if family == 'waveguide_1d':
+        options['dense_limit'] = 4
+    elif family == 'waveguide_2d':
+        options['dense_linearization_limit'] = 4
+    else:
+        options['eigensolver'] = 'sparse'
+
+    with monkeypatch.context() as baseline:
+        baseline.setattr(_pardiso, 'is_available', lambda: False)
+        reference = solve(backend='cpu', **options)
+
+    calls = {}
+    execute = _pardiso._PardisoSystem.execute
+
+    def track(system, phase, *args, **kwargs):
+        calls.setdefault(system, []).append(phase)
+        return execute(system, phase, *args, **kwargs)
+
+    monkeypatch.setattr(_pardiso._PardisoSystem, 'execute', track)
+    accelerated = solve(backend='cpu', **options)
+    if family == 'waveguide_1d':
+        assert set(accelerated.metadata['methods'].values()) == {'pardiso-shift-invert'}
+    else:
+        assert accelerated[0].metadata['eigensolver'] == 'pardiso-shift-invert'
+    factors = [phases for phases in calls.values() if 12 in phases]
+    assert len(factors) == (2 if family == 'waveguide_1d' else 1)
+    for phases in factors:
+        assert phases[0] == 12 and phases[-1] == -1
+        assert len(phases[1:-1]) > 1 and set(phases[1:-1]) == {33}
+    assert accelerated[0].neff == pytest.approx(reference[0].neff, abs=1e-8)
+    assert accelerated[0].residual < 1e-8

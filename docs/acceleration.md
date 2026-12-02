@@ -1,17 +1,17 @@
 # CPU and GPU acceleration
 
-Pass `backend` to `solve()` or a supported `sweep()`. Choose `"cpu"` for SciPy
+Pass `backend` to `solve()` or a supported `sweep()`. Choose `"cpu"` for CPU execution
 or leave the default `"auto"` to use CUDA when available.
 
 | Backend | Electrostatics, scattering and antenna | Waveguide and periodic modes |
 |---|---|---|
-| `cpu` | SciPy sparse solve | SciPy eigensolver |
+| `cpu` | MKL PARDISO → SciPy | CPU eigensolver using MKL PARDISO or SciPy for sparse shift-invert |
 | `hybrid` | NVIDIA cuDSS sparse solve | GPU Arnoldi and CPU Ritz extraction |
 | `gpu` | NVIDIA cuDSS sparse solve | GPU Arnoldi and CUDA Ritz extraction |
-| `auto` (default) | cuDSS if ready, otherwise SciPy | Hybrid if ready, otherwise SciPy |
+| `auto` (default) | cuDSS → MKL PARDISO → SciPy | Hybrid GPU eigensolver → CPU eigensolver |
 
-The automatic backend probes cuDSS and emits a `RuntimeWarning` before CPU
-fallback. Sparse modal solves also check the hybrid eigensolver. Explicit
+For direct solves, `auto` emits a `RuntimeWarning` when it falls back to SciPy.
+For modal solves, it warns when the hybrid eigensolver is unavailable. Explicit
 `"hybrid"` and `"gpu"` requests raise `BackendCapabilityError` when the required
 CUDA facilities are unavailable. Once a backend is selected, it reports
 numerical failures directly. `backend="cpu"` skips CUDA probing.
@@ -29,7 +29,23 @@ python -m pip install -e ".[cuda12]"  # For CUDA 13, use ".[cuda13]".
 FEM locates the installed cuDSS wheel automatically. To select a custom
 library, set `CUDSS_LIBRARY` to the path to `libcudss.so` or `cudss64_0.dll`.
 
+## Install PARDISO support
+
+Install the `pardiso` extra from a checkout on x86-64 Linux or Windows.
+
+```sh
+python -m pip install -e ".[pardiso]"
+```
+
+The extra installs PyPardiso and the Intel oneMKL runtime. FEM calls oneMKL
+through Python's `ctypes` for real and complex sparse solves.
+
 ## Modal eigensolvers
+
+On CPU, SciPy ARPACK runs the sparse shift-invert iteration. PARDISO factors
+the shifted matrix once and reuses the factors for each solve in that iteration.
+SciPy SuperLU handles the factorization when PARDISO is unavailable. Dense CPU
+eigensolves use SciPy LAPACK.
 
 Hybrid retains the large Arnoldi basis, sparse products, orthogonalization,
 normalization and original-pencil residual evaluation on GPU. Each Arnoldi step
@@ -98,10 +114,12 @@ physical modes and include the adaptive estimate with zero refinements.
 
 ## Direct linear solves
 
-For electrostatics, scattering and antennas, cuDSS accelerates sparse
-factorization and substitution. Assembly and field reconstruction run on
-CPU. Antenna waveguide port modes and angular RCS evaluation also use CPU.
-For scattering, inspect `result.solve_info["method"]` for the direct solver.
+cuDSS and PARDISO accelerate factorization and substitution for electrostatics,
+scattering and antennas. PARDISO factors the antenna system once for all port
+excitations. Assembly and field reconstruction run on CPU, along with antenna
+port modes and angular RCS evaluation.
+For scattering and antennas, `result.solve_info["method"]` reports `cudss-direct`,
+`pardiso-direct`, or `scipy-direct`.
 The [scattering benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/scattering_cudss/README.md) compares CPU and
 GPU fields, RCS and timings on the same mesh.
 
@@ -124,8 +142,8 @@ install the matching CuPy, CUDA toolkit and cuDSS build on each machine.
 
 Check that the chosen toolkit, driver and cuDSS build support your GPU model.
 FEM rejects pre-Pascal devices and Pascal/Volta with CUDA 13 before GPU allocation.
-`backend="auto"` selects hybrid, or warns and falls back to SciPy CPU if its readiness probe
-fails. Explicit `hybrid` or `gpu` reports an error. Only `gpu` requires the
+`backend="auto"` selects hybrid when the GPU readiness checks pass. Explicit
+`hybrid` or `gpu` reports an error if a required check fails. Only `gpu` requires the
 resident Ritz readiness check. macOS uses CPU.
 
 ## Verify a GPU installation
