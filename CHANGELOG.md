@@ -1,5 +1,15 @@
 # Changelog
 
+## 2.2.1 — 2026-12-02
+
+- Add optional Intel MKL PARDISO support for sparse CPU solves in every solver
+  family. `backend="auto"` prefers cuDSS. Sparse CPU solves try PARDISO before
+  SciPy.
+- Reuse PARDISO factors across antenna port excitations and throughout each
+  ARPACK shift-invert eigensolve.
+- Add modal PML convergence checks, frequency sweeps, and interactive field
+  views. Refresh the solver examples and organize the benchmark studies.
+
 ## 2.2.0 — 2026-11-29
 
 - Replace the CST-calibrated RF mesh defaults with nine COMSOL-style size

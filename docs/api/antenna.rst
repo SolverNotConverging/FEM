@@ -5,7 +5,7 @@ fem.antenna API reference
    :local:
    :depth: 2
 
-Version 2.2.0. For guided walkthroughs and complete examples, see the `antenna solver guide <../solvers/antenna.rst>`_. Shared materials, shapes, constants, and errors are documented in the `common API <common.rst>`_, and adaptive refinement options in the `adaptivity API <adaptivity.rst>`_.
+Version 2.2.1. For guided walkthroughs and complete examples, see the `antenna solver guide <../solvers/antenna.rst>`_. Shared materials, shapes, constants, and errors are documented in the `common API <common.rst>`_, and adaptive refinement options in the `adaptivity API <adaptivity.rst>`_.
 
 Overview and conventions
 ------------------------

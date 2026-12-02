@@ -1,2 +1,2 @@
 """Package version consumed by Hatch and runtime imports."""
-__version__ = "2.2.0"
+__version__ = "2.2.1"
