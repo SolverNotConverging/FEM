@@ -4,10 +4,13 @@ from contextlib import nullcontext
 
 import numpy as np
 import pytest
+
 from scipy.sparse.linalg import spsolve
 
 import fem
 from fem.common import _pardiso, gpu
+
+pytestmark = pytest.mark.usefixtures("x86_runtime")
 
 
 @pytest.fixture

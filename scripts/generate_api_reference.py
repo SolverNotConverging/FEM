@@ -12,8 +12,8 @@ from fem import __version__
 ROOT = Path(__file__).resolve().parents[1]
 
 DIRECT_BACKEND_DESCRIPTION = (
-    "'cpu' tries MKL PARDISO, then SciPy. 'gpu' and 'hybrid' use cuDSS. "
-    "'auto' tries cuDSS, then MKL PARDISO, then SciPy."
+    "'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. "
+    "'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA."
 )
 
 DESCRIPTIONS = {
@@ -90,8 +90,7 @@ DESCRIPTIONS = {
     "preset": "Initial RF mesh preset, from 'Extremely coarse' through 'Normal' to 'Extremely fine'.",
     "results": "Nonempty sequence of completed periodic mode sets in sweep order.",
     "number": "Zero-based mode index.",
-    "backend": ("'auto' prefers hybrid GPU execution. 'gpu' uses CUDA Ritz extraction. "
-                "'cpu' uses SciPy with MKL PARDISO for sparse shift-invert when available."),
+    "backend": DIRECT_BACKEND_DESCRIPTION,
     "anisotropic": "Use a directional MMG metric from local residual gradients in nonperiodic 2D and 3D.",
     "minimum_quality": "Optional lower bound on candidate simplex mean-ratio quality.",
     "max_growth": "Optional maximum candidate-to-previous element-count ratio.",
@@ -654,8 +653,8 @@ def render_references():
             "unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures "
             "raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; "
             "invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).\n"
-            "- **Backends:** ``backend='auto'`` prefers hybrid GPU Arnoldi for modal solvers and cuDSS for direct solves. "
-            "On CPU, sparse solves use MKL PARDISO when available and SciPy otherwise. "
+            "- **Backends:** ``backend='auto'`` tries the compatible GPU, then the accelerated CPU, then SciPy. "
+            "SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. "
             "``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).\n"
         )
 

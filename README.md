@@ -41,7 +41,7 @@ dielectric plus copper loss.
 
 ## Install
 
-Install FEM from the GitHub checkout. CUDA and PyPardiso are completely optional.
+Install FEM from the GitHub checkout. SPARTA, CUDA and PyPardiso are completely optional.
 The standard installation runs all solvers on the CPU with SciPy.
 
 ```sh
@@ -59,11 +59,12 @@ and Linux.
 python -m pip install -e ".[cuda12]"  # CUDA 12
 python -m pip install -e ".[cuda13]"  # CUDA 13
 python -m pip install -e ".[pardiso]"
+python -m pip install -e ".[sparta]"  # ARM64 CPU and Apple Metal
 ```
 
-For sparse solves, `backend="auto"` prefers CuPy/cuDSS. The CPU path tries MKL
-PARDISO first and falls back to SciPy. Modal solves use PARDISO for shift-invert
-factorization and substitution inside SciPy ARPACK.
+For sparse solves, `backend="auto"` tries the device GPU, then the accelerated CPU,
+then SciPy. Apple Silicon uses SPARTA Metal and SPARTA CPU. NVIDIA GPUs use
+CUDA/cuDSS. ARM64 CPUs use SPARTA, and x86-64 CPUs use PARDISO when available.
 [CPU/GPU acceleration guide](docs/acceleration.md)
 
 FEM supports Python 3.11–3.13 on Windows, Linux and macOS.

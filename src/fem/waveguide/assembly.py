@@ -37,7 +37,7 @@ from skfem.element import ElementComposite, ElementTriN1, ElementTriN2, ElementT
 
 from .boundaries import validate_surface_impedance
 from fem.common.constants import ETA_0
-from fem.common.linalg import cpu_sparse_factor
+from fem.common.linalg import sparse_factor
 from .exceptions import ConfigurationError, SolverError
 
 
@@ -546,7 +546,7 @@ def solve_qep_candidates(
     n = system.ndofs
     size = 2 * n
 
-    if backend in ("gpu", "hybrid"):
+    if backend in ("gpu", "hybrid") or (backend in ("sparta-metal", "sparta-cpu") and size >= 3):
         from fem.common.linalg import quadratic_eigenpairs
         return quadratic_eigenpairs(system.A0, system.A1, system.A2, target=target,
             count=max(2*candidate_count, 8), tolerance=tolerance, backend=backend, normwise=True)
@@ -592,7 +592,7 @@ def solve_qep_candidates(
     initial = rng.standard_normal(size) + 1j * rng.standard_normal(size)
     with ExitStack() as factors:
         try:
-            solve, method = factors.enter_context(cpu_sparse_factor(system.polynomial(shifted)))
+            solve, method = factors.enter_context(sparse_factor(system.polynomial(shifted), backend))
         except (RuntimeError, SolverError) as exc:
             raise SolverError(
                 f"The linearized FEM pencil could not be factorized near neff={target!r}."

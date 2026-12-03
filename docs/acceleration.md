@@ -1,20 +1,28 @@
 # CPU and GPU acceleration
 
-Pass `backend` to `solve()` or a supported `sweep()`. Choose `"cpu"` for CPU execution
-or leave the default `"auto"` to use CUDA when available.
+Pass `backend` to `solve()` or a supported `sweep()`. The table gives the
+readiness order for sparse direct and shift-invert solves.
 
-| Backend | Electrostatics, scattering and antenna | Waveguide and periodic modes |
-|---|---|---|
-| `cpu` | MKL PARDISO → SciPy | CPU eigensolver using MKL PARDISO or SciPy for sparse shift-invert |
-| `hybrid` | NVIDIA cuDSS sparse solve | GPU Arnoldi and CPU Ritz extraction |
-| `gpu` | NVIDIA cuDSS sparse solve | GPU Arnoldi and CUDA Ritz extraction |
-| `auto` (default) | cuDSS → MKL PARDISO → SciPy | Hybrid GPU eigensolver → CPU eigensolver |
+| Backend | Apple Silicon | Other ARM64 | x86-64 |
+|---|---|---|---|
+| `cpu` | SPARTA CPU → SciPy | SPARTA CPU → SciPy | PARDISO → SciPy |
+| `gpu` | SPARTA Metal → SciPy | CUDA → SciPy | CUDA → SciPy |
+| `auto` (default) | SPARTA Metal → SPARTA CPU → SciPy | CUDA → SPARTA CPU → SciPy | CUDA → PARDISO → SciPy |
 
-For direct solves, `auto` emits a `RuntimeWarning` when it falls back to SciPy.
-For modal solves, it warns when the hybrid eigensolver is unavailable. Explicit
-`"hybrid"` and `"gpu"` requests raise `BackendCapabilityError` when the required
-CUDA facilities are unavailable. Once a backend is selected, it reports
-numerical failures directly. `backend="cpu"` skips CUDA probing.
+CUDA requires a compatible NVIDIA GPU. For CUDA modal solves, `auto` uses
+hybrid Arnoldi and `gpu` uses resident Arnoldi. Explicit `hybrid` requires
+CUDA/cuDSS and raises `BackendCapabilityError` when unavailable. A fallback
+from `auto` or `gpu` to SciPy emits a `RuntimeWarning`. Numerical failures
+after selection propagate to the caller.
+
+## Install SPARTA support
+
+On ARM64, install the optional extra with `python -m pip install -e ".[sparta]"`.
+SPARTA accelerates the main electrostatic, scattering and antenna systems.
+For multiport antennas it reuses one factorization across the excitation columns.
+For waveguide and periodic modes it factors the shifted matrix once per shift.
+SciPy ARPACK applies the inverse repeatedly through SPARTA while the Arnoldi
+basis and field processing stay on the host. Explicit dense eigensolves use SciPy.
 
 ## Install CUDA support
 
@@ -42,7 +50,7 @@ through Python's `ctypes` for real and complex sparse solves.
 
 ## Modal eigensolvers
 
-On CPU, SciPy ARPACK runs the sparse shift-invert iteration. PARDISO factors
+On the PARDISO and SciPy paths, SciPy ARPACK runs the sparse shift-invert iteration. PARDISO factors
 the shifted matrix once and reuses the factors for each solve in that iteration.
 SciPy SuperLU handles the factorization when PARDISO is unavailable. Dense CPU
 eigensolves use SciPy LAPACK.
@@ -57,7 +65,7 @@ converged eigenpairs for family-specific processing.
 
 These paths serve 1D and 2D waveguides and 2D and 3D periodic modes. Periodic
 dense QZ uses CPU. Mesh assembly also runs on CPU. For 3D periodic modes,
-both accelerated backends additionally perform physical filtering and field
+both CUDA backends additionally perform physical filtering and field
 reconstruction on the GPU.
 
 Quadratic problems factor the physical-size `Q(shift)` matrix through block
@@ -72,7 +80,7 @@ pass the independent original-pencil checks.
 
 ## Resident 3D periodic solve
 
-For `PeriodicModeSolver3D`, both accelerated backends preserve GPU physical filters,
+For `PeriodicModeSolver3D`, both CUDA backends preserve GPU physical filters,
 fields, normalization and the Maxwell residual estimator. Explicit `gpu` uses CUDA Ritz;
 `hybrid` and `auto` use CPU Ritz extraction:
 
@@ -114,12 +122,12 @@ physical modes and include the adaptive estimate with zero refinements.
 
 ## Direct linear solves
 
-cuDSS and PARDISO accelerate factorization and substitution for electrostatics,
-scattering and antennas. PARDISO factors the antenna system once for all port
+SPARTA, cuDSS and PARDISO accelerate factorization and substitution for electrostatics,
+scattering and antennas. SPARTA and PARDISO factor the antenna system once for all port
 excitations. Assembly and field reconstruction run on CPU, along with antenna
-port modes and angular RCS evaluation.
+port modes on CUDA and angular RCS evaluation. SPARTA also handles sparse port modes and scattering trace projections.
 For scattering and antennas, `result.solve_info["method"]` reports `cudss-direct`,
-`pardiso-direct`, or `scipy-direct`.
+`sparta-metal-direct`, `sparta-cpu-direct`, `pardiso-direct`, or `scipy-direct`.
 The [scattering benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/scattering_cudss/README.md) compares CPU and
 GPU fields, RCS and timings on the same mesh.
 
@@ -143,8 +151,8 @@ install the matching CuPy, CUDA toolkit and cuDSS build on each machine.
 Check that the chosen toolkit, driver and cuDSS build support your GPU model.
 FEM rejects pre-Pascal devices and Pascal/Volta with CUDA 13 before GPU allocation.
 `backend="auto"` selects hybrid when the GPU readiness checks pass. Explicit
-`hybrid` or `gpu` reports an error if a required check fails. Only `gpu` requires the
-resident Ritz readiness check. macOS uses CPU.
+`hybrid` reports an error if a required check fails. Only the CUDA `gpu` path requires the
+resident Ritz readiness check.
 
 ## Verify a GPU installation
 

@@ -13,7 +13,7 @@ from fem.common.discretization import DEFAULT_QUADRATURE_ORDER, field_orders
 from fem.adaptivity import run_adaptive
 from fem.adaptivity.driven import AbsorberCheck, driven_residual
 from fem.common.errors import ConfigurationError, GeometryError, SolverError
-from fem.common.linalg import DIRECT_SOLVE_METHODS, resolve_backend
+from fem.common.linalg import DIRECT_SOLVE_METHODS, accelerated_solve, resolve_backend
 from fem.common.materials import bulk_values
 from fem.common.nf2ff import interface_facets
 from fem.common.radiation_pml import shell_matrix
@@ -32,7 +32,13 @@ def _unit(vector, dimension, name):
     return vector / np.linalg.norm(vector)
 
 
-def _monitor_sources(basis, box, coefficients, k, quadrature_order):
+def _solve_trace(matrix, rhs, backend):
+    if backend in ("sparta-cpu", "sparta-metal"):
+        return accelerated_solve(matrix, rhs, backend)
+    return spsolve(matrix.tocsc(), rhs)
+
+
+def _monitor_sources(basis, box, coefficients, k, quadrature_order, backend):
     """Recover outward flux by testing the exterior vacuum cells against the surface DOFs."""
     mesh, element = basis.mesh, basis.elem
     vector = mesh.dim() == 3
@@ -61,7 +67,7 @@ def _monitor_sources(basis, box, coefficients, k, quadrature_order):
 
     mass = asm(trace_mass, face)[dofs][:, dofs]
     density = np.zeros(basis.N, dtype=complex)
-    density[dofs] = spsolve(mass.tocsc(), rhs)
+    density[dofs] = _solve_trace(mass, rhs, backend)
     # FacetBasis takes its normal from side zero. Orient it out of the monitor.
     normal = face.normals * np.where(inside_first, 1., -1.)[None, :, None]
     trace = face.interpolate(coefficients)
@@ -243,7 +249,7 @@ class _PlaneWaveSolver(RadiationBoxSolver):
                 return -dot(u, v) + dot(u, w.n) * dot(v, w.n)
 
             mass = asm(trace_mass, face)[trace_dofs][:, trace_dofs]
-            coeff[trace_dofs] = spsolve(mass.tocsc(), asm(trace_load, face)[trace_dofs])
+            coeff[trace_dofs] = _solve_trace(mass, asm(trace_load, face)[trace_dofs], selected)
         free = basis.complement_dofs(prescribed)
         report_system(self, mesh, quadrature, basis.N, free.size, selected,
                       frequency=self.frequency, polarization=self.polarization, physical_elements=len(tags))
@@ -252,12 +258,8 @@ class _PlaneWaveSolver(RadiationBoxSolver):
             reduced = matrix[free][:, free]
             if selected == "cpu":
                 coeff[free] = spsolve(reduced.tocsc(), rhs[free])
-            elif selected == "pardiso":
-                from fem.common._pardiso import solve_sparse
-                coeff[free] = solve_sparse(reduced, rhs[free])
             else:
-                from fem.common.gpu import solve_sparse
-                coeff[free] = solve_sparse(reduced, rhs[free])
+                coeff[free] = accelerated_solve(reduced, rhs[free], selected)
         if not np.isfinite(coeff).all():
             raise SolverError("The plane-wave linear solve returned nonfinite coefficients.")
 
@@ -265,7 +267,7 @@ class _PlaneWaveSolver(RadiationBoxSolver):
                                          incident, incident_derivative, walls=natural_walls,
                                          absorber=(self._physical_ranges(self._pml_profiles), self._pml_profiles),
                                          marking_weights=self._marking_weights)
-        positions, current, moment = _monitor_sources(basis, self._surface, coeff, k, quadrature)
+        positions, current, moment = _monitor_sources(basis, self._surface, coeff, k, quadrature, selected)
         incident_transverse = scattered_transverse = None
         scattered_h = None
         if vector:

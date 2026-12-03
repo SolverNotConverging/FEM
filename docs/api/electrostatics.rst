@@ -759,7 +759,7 @@ Solve with bounded, solution-driven local refinement by default.
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries MKL PARDISO, then SciPy. 'gpu' and 'hybrid' use cuDSS. 'auto' tries cuDSS, then MKL PARDISO, then SciPy.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
 
 Returns: the typed result stored in ``result``.
 
@@ -952,4 +952,4 @@ Load any FEM result archive; the archive records which solver wrote it.
 Returns: a typed result. Waveguide and periodic sweep cases load on demand.
 
 - **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
-- **Backends:** ``backend='auto'`` prefers hybrid GPU Arnoldi for modal solvers and cuDSS for direct solves. On CPU, sparse solves use MKL PARDISO when available and SciPy otherwise. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).
+- **Backends:** ``backend='auto'`` tries the compatible GPU, then the accelerated CPU, then SciPy. SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

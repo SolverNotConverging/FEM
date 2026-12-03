@@ -351,7 +351,7 @@ Returns: None.
 
 .. code-block:: python
 
-    AntennaSolver3D.solve_port_modes(*, port, frequency=None)
+    AntennaSolver3D.solve_port_modes(*, port, frequency=None, backend='cpu')
 
 Compute the selected port's 2D ModeSet for inspection before a driven solve.
 
@@ -374,6 +374,11 @@ Compute the selected port's 2D ModeSet for inspection before a driven solve.
      - No
      - ``None``
      - Operating frequency in hertz; finite and positive.
+   * - ``backend``
+     - ``str``
+     - No
+     - ``'cpu'``
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
 
 Returns: a 2D waveguide ``ModeSet``.
 
@@ -657,7 +662,7 @@ Adapt against all independent port excitations, then report their coherent super
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries MKL PARDISO, then SciPy. 'gpu' and 'hybrid' use cuDSS. 'auto' tries cuDSS, then MKL PARDISO, then SciPy.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
    * - ``max_refinements``
      - ``int``
      - No
@@ -723,7 +728,7 @@ Adapt at representative frequencies and evaluate all ports on the final shared m
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries MKL PARDISO, then SciPy. 'gpu' and 'hybrid' use cuDSS. 'auto' tries cuDSS, then MKL PARDISO, then SciPy.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
    * - ``max_refinements``
      - ``int``
      - No
@@ -1085,4 +1090,4 @@ Load any FEM result archive; the archive records which solver wrote it.
 Returns: a typed result. Waveguide and periodic sweep cases load on demand.
 
 - **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
-- **Backends:** ``backend='auto'`` prefers hybrid GPU Arnoldi for modal solvers and cuDSS for direct solves. On CPU, sparse solves use MKL PARDISO when available and SciPy otherwise. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).
+- **Backends:** ``backend='auto'`` tries the compatible GPU, then the accelerated CPU, then SciPy. SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

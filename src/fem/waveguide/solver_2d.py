@@ -427,7 +427,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             impedance_boundaries=impedance_boundaries,
         )
 
-    def _solve_cross_section(self, mesh_data, material_at, num_modes, target, impedance_boundaries, quadrature_order):
+    def _solve_cross_section(self, mesh_data, material_at, num_modes, target, impedance_boundaries, quadrature_order, backend):
         """Solve on an existing conforming port mesh without remeshing its trace."""
         self._mesh_data = mesh_data
         self._discretized_revision = self.geometry.revision
@@ -436,7 +436,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             pec_facets=mesh_data.boundary_facets["pec"], impedance_boundaries=impedance_boundaries,
             element_order=mesh_data.info.element_order, quadrature_order=quadrature_order,
         )
-        return self._solve_once(neff_guess=target, num_modes=num_modes, backend="cpu",
+        return self._solve_once(neff_guess=target, num_modes=num_modes, backend=backend,
                                 dense_linearization_limit=120)
 
     def refine(self, factor: float = 2.0) -> FEMMesh2D:

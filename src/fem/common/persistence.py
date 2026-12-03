@@ -96,7 +96,7 @@ def write_value(parent, name, value):
     if value is None:
         group.attrs["type"] = "none"
     elif isinstance(value, (str, bytes)):
-        group.attrs.update(type="text", value=value.decode() if isinstance(value, bytes) else value)
+        group.attrs.update(type="text", value=value.decode() if isinstance(value, bytes) else str(value))
     elif isinstance(value, (bool, int, float, complex, np.number, np.ndarray)):
         array = np.asarray(value)
         if array.dtype.kind not in "biufc":

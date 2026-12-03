@@ -37,7 +37,7 @@ from scipy.sparse.linalg import ArpackNoConvergence, LinearOperator, eigs
 
 from fem.common._mesh_sizing import preset_edge
 from fem.common.constants import C_0, EPSILON_0, MU_0
-from fem.common.linalg import cpu_sparse_factor
+from fem.common.linalg import sparse_factor
 from .exceptions import (
     BackendCapabilityError,
     ConfigurationError,
@@ -451,7 +451,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
     ) -> tuple[ComplexArray, ComplexArray, str]:
         size = system.A.shape[0]
         candidate_count = min(size, max(2 * requested + 6, 10))
-        if backend in ("gpu", "hybrid"):
+        if backend in ("gpu", "hybrid") or (backend in ("sparta-metal", "sparta-cpu") and requested <= size - 2):
             from fem.common.linalg import generalized_eigenpairs
             return generalized_eigenpairs(system.A, system.B, target=sigma,
                 count=candidate_count, tolerance=tolerance, backend=backend)
@@ -486,7 +486,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
             rng = np.random.default_rng(20260828)
             initial = rng.standard_normal(size) + 1j * rng.standard_normal(size)
             try:
-                with cpu_sparse_factor(system.A - shift * system.B) as (solve, method):
+                with sparse_factor(system.A - shift * system.B, backend) as (solve, method):
                     def apply_shift_invert(vector: ComplexArray) -> ComplexArray:
                         return np.asarray(solve(system.B @ vector), dtype=np.complex128)
 

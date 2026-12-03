@@ -281,12 +281,13 @@ def solve_qep_candidates(
     method = str(eigensolver).strip().lower()
     if method not in ("auto", "dense", "sparse"):
         raise ConfigurationError("eigensolver must be 'auto', 'dense', or 'sparse'.")
-    backend = str(backend).strip().lower()
     from fem.common.linalg import resolve_eigen_backend
+    if type(backend) is str:
+        backend = backend.strip().lower()
     backend = resolve_eigen_backend(backend)
     size = 2 * system.ndofs
     if method == "auto":
-        method = "dense" if backend == "cpu" and size <= int(dense_linearization_limit) else "sparse"
+        method = "dense" if backend in ("cpu", "pardiso") and size <= int(dense_linearization_limit) else "sparse"
     if method == "dense" and backend in ("gpu", "hybrid"):
         raise ConfigurationError("The gpu backend supports sparse eigensolving; choose eigensolver='sparse' or 'auto'.")
     if method == "dense":

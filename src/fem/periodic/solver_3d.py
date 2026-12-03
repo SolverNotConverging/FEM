@@ -458,7 +458,6 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         method = str(eigensolver).strip().lower()
         if method not in ("auto", "dense", "sparse"):
             raise ConfigurationError("eigensolver must be 'auto', 'dense', or 'sparse'.")
-        backend = str(backend).strip().lower()
         from fem.common.linalg import resolve_eigen_backend
         backend = resolve_eigen_backend(backend)
         for value, name in (
@@ -494,7 +493,7 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
                       frequency=self.frequency, direction=direction, requested_modes=requested)
         resolved_method = method
         if method == "auto":
-            resolved_method = "dense" if backend == "cpu" and 2 * system.ndofs <= int(dense_linearization_limit) else "sparse"
+            resolved_method = "dense" if backend in ("cpu", "pardiso") and 2 * system.ndofs <= int(dense_linearization_limit) else "sparse"
         if resolved_method == "dense" and backend in ("gpu", "hybrid"):
             raise ConfigurationError("The gpu backend supports sparse eigensolving; choose eigensolver='sparse' or 'auto'.")
         if backend in ('gpu', 'hybrid'):

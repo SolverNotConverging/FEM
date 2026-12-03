@@ -441,9 +441,9 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
                         # Put its pivots on a unit scale before cuDSS factorization.
                         scale = np.max(reduced.diagonal())
                         potential[free] = solve_sparse(reduced / scale, reduced_rhs / scale).real
-                    elif backend == "pardiso":
-                        from fem.common._pardiso import solve_sparse
-                        potential[free] = solve_sparse(reduced, reduced_rhs)
+                    elif backend != "cpu":
+                        from fem.common.linalg import accelerated_solve
+                        potential[free] = accelerated_solve(reduced, reduced_rhs, backend)
                     else:
                         potential[free] = spsolve(reduced, reduced_rhs)
             except Exception as exc:

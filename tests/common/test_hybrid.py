@@ -2,14 +2,18 @@
 import os
 import numpy as np
 import pytest
+
 from scipy.sparse import diags, eye
 
-from fem.common import gpu, _gpu_arnoldi as hybrid, _gpu_resident_arnoldi as resident
+from fem.common import _pardiso, gpu, _gpu_arnoldi as hybrid, _gpu_resident_arnoldi as resident
 from fem.common.errors import BackendCapabilityError, SolverError
 from fem.common.linalg import resolve_eigen_backend, generalized_eigenpairs, quadratic_eigenpairs
 
+pytestmark = pytest.mark.usefixtures("x86_runtime")
+
 
 def test_auto_never_tries_resident_when_hybrid_is_missing(monkeypatch):
+    monkeypatch.setattr(_pardiso, 'is_available', lambda: False)
     monkeypatch.setattr(gpu, 'is_available', lambda: True)
     monkeypatch.setattr(gpu, 'require_available', lambda: None)
     def missing():

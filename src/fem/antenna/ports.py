@@ -83,7 +83,7 @@ class PortSection:
     wall_facets: dict
     quadrature_order: int
 
-    def solve_modes(self, frequency, props):
+    def solve_modes(self, frequency, props, backend):
         data = self.mesh_data
         tri = data.mesh
         eps, mu = np.asarray(props, dtype=complex)[data.element_tags].T
@@ -103,7 +103,7 @@ class PortSection:
         ]
         modes = solver._solve_cross_section(
             data, material_at, self.port.num_modes, np.sqrt(np.max(np.abs(eps * mu))) * 1.001, walls,
-            self.quadrature_order,
+            self.quadrature_order, backend,
         )
 
         def order(m):

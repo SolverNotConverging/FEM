@@ -1,5 +1,7 @@
 """CPU ARPACK, hybrid GPU Arnoldi/CPU Ritz, or explicit resident GPU Arnoldi."""
 from contextlib import contextmanager
+from enum import StrEnum
+from platform import machine, system
 import warnings
 
 import numpy as np
@@ -11,6 +13,7 @@ from .validation import finite_complex, positive_integer, positive_real
 
 
 DIRECT_SOLVE_METHODS = {"cpu": "scipy-direct", "pardiso": "pardiso-direct",
+                        "sparta-metal": "sparta-metal-direct", "sparta-cpu": "sparta-cpu-direct",
                         "hybrid": "cudss-direct", "gpu": "cudss-direct"}
 _GPU_SHIFT_INVERT_METHODS = {"hybrid": "cudss-hybrid-shift-invert", "gpu": "cudss-shift-invert"}
 
@@ -22,73 +25,105 @@ def validate_backend(backend):
     return backend
 
 
-def _cpu_fallback(reason):
-    warnings.warn(
-        f"backend='auto' is falling back to CPU: {reason}. "
-        "Select backend='cpu' to request CPU execution explicitly.",
-        RuntimeWarning, stacklevel=3)
-    return "cpu"
+class _Backend(StrEnum):
+    SCIPY = "cpu"
+    PARDISO = "pardiso"
+    SPARTA_CPU = "sparta-cpu"
+    METAL = "sparta-metal"
+    CUDA = "gpu"
+    HYBRID = "hybrid"
 
 
-def _available_backend(backend):
-    validate_backend(backend)
-    if backend == "cpu":
-        return "cpu"
-    from .gpu import is_available, require_available
-    if backend == "auto":
-        return "hybrid" if is_available() else None
-    try:
-        require_available()
-    except Exception as exc:
-        raise BackendCapabilityError(f"backend='{backend}' requested but CUDA/cuDSS is unavailable: {exc}") from exc
-    return backend
+def _probe_cuda(request, eigen):
+    from . import gpu
+
+    if request == "auto":
+        if not gpu.is_available():
+            raise BackendCapabilityError("CUDA/cuDSS is unavailable")
+    else:
+        gpu.require_available()
+    selected = _Backend.CUDA if request == "gpu" else _Backend.HYBRID
+    if eigen:
+        if selected == _Backend.CUDA:
+            from ._gpu_resident_arnoldi import probe_resident_available
+            probe_resident_available()
+        else:
+            from ._gpu_arnoldi import probe_hybrid_available
+            probe_hybrid_available()
+    return selected
+
+
+def _select_backend(request, *, eigen):
+    from . import _pardiso, _sparta
+
+    # Adaptive solves pass the selected backend through nested solver calls.
+    # In particular a GPU-to-SciPy fallback must stay on SciPy.
+    if isinstance(request, _Backend):
+        return request
+    validate_backend(request)
+    arch = machine().lower()
+    arm = arch in ("arm64", "aarch64")
+    reason = "SPARTA Metal is unavailable"
+    if request != "cpu":
+        if arm and system() == "Darwin" and request != "hybrid":
+            if _sparta.is_available(_Backend.METAL):
+                return _Backend.METAL
+        else:
+            try:
+                return _probe_cuda(request, eigen)
+            except Exception as exc:
+                if request == "hybrid":
+                    raise BackendCapabilityError(f"backend='hybrid' requested but unavailable: {exc}") from exc
+                reason = str(exc)
+    if request != "gpu":
+        if arm and _sparta.is_available(_Backend.SPARTA_CPU):
+            return _Backend.SPARTA_CPU
+        if arch in ("amd64", "x86_64") and _pardiso.is_available():
+            return _Backend.PARDISO
+    if request != "cpu":
+        warnings.warn(f"backend='{request}' is falling back to CPU (SciPy): {reason}.",
+                      RuntimeWarning, stacklevel=3)
+    return _Backend.SCIPY
 
 
 def resolve_backend(backend="auto"):
-    """Select the available direct solver in CUDA, PARDISO, SciPy order."""
-    selected = _available_backend(backend)
-    if selected in ("hybrid", "gpu"):
-        return selected
-    from . import _pardiso
-    if _pardiso.is_available():
-        return "pardiso"
-    if selected is None:
-        return _cpu_fallback("CUDA/cuDSS and MKL PARDISO are unavailable")
-    return selected
+    """Select a sparse direct backend for the local CPU or GPU."""
+    return _select_backend(backend, eigen=False)
 
 
 def resolve_eigen_backend(backend="auto"):
-    """Select hybrid for auto; require resident CUDA Ritz only for explicit gpu.
+    """Select a sparse modal backend and check the required CUDA Ritz facilities."""
+    return _select_backend(backend, eigen=True)
 
-    Availability failures may select CPU only for auto. Numerical calls after
-    selection propagate their errors without switching implementations.
-    """
-    selected = _available_backend(backend)
-    if selected is None:
-        return _cpu_fallback("the CUDA/cuDSS runtime is unavailable")
-    if selected == "cpu":
-        return selected
-    from ._gpu_resident_arnoldi import probe_resident_available
-    from ._gpu_arnoldi import probe_hybrid_available
-    try:
-        (probe_resident_available if selected == "gpu" else probe_hybrid_available)()
-    except Exception as exc:
-        reason = f"the {'resident CUDA' if selected == 'gpu' else 'hybrid'} eigensolver is unavailable: {exc}"
-        if backend == "auto":
-            return _cpu_fallback(reason)
-        raise BackendCapabilityError(f"backend='{backend}' requested but {reason}") from exc
-    return selected
+
+def accelerated_solve(matrix, rhs, backend):
+    if backend in (_Backend.SPARTA_CPU, _Backend.METAL):
+        from . import _sparta
+        return _sparta.solve_sparse(matrix, rhs, backend)
+    if backend == _Backend.PARDISO:
+        from ._pardiso import solve_sparse
+    else:
+        from .gpu import solve_sparse
+    return solve_sparse(matrix, rhs)
 
 
 @contextmanager
-def cpu_sparse_factor(matrix):
-    """Keep a CPU factorization available for repeated shift-invert solves."""
-    from . import _pardiso
-    if _pardiso.is_available():
+def sparse_factor(matrix, backend):
+    """Reuse the selected factor for every host-side shift-invert iteration."""
+    from . import _pardiso, _sparta
+    if backend in (_Backend.SPARTA_CPU, _Backend.METAL):
+        with _sparta.factorized(matrix, backend) as solve:
+            yield solve, f"{backend}-shift-invert"
+    elif backend == _Backend.PARDISO:
         with _pardiso.factorized(matrix) as solve:
             yield solve, "pardiso-shift-invert"
     else:
         yield splu(csc_matrix(matrix)).solve, "sparse-shift-invert"
+
+
+def cpu_sparse_factor(matrix):
+    """Keep a CPU factorization available for repeated shift-invert solves."""
+    return sparse_factor(matrix, resolve_backend("cpu"))
 
 
 @contextmanager
@@ -99,7 +134,7 @@ def _generalized_operator(a, b, shift, backend):
             operator.backend = backend
             yield operator, _GPU_SHIFT_INVERT_METHODS[backend]
     else:
-        with cpu_sparse_factor(a - shift * b) as (solve, method):
+        with sparse_factor(a - shift * b, backend) as (solve, method):
             yield LinearOperator(a.shape, matvec=lambda v: solve(b @ v), dtype=complex), method
 
 
@@ -113,7 +148,7 @@ def _quadratic_operator(a0, a1, a2, shift, backend, *, normwise=False):
     else:
         n = a0.shape[0]
         coupling = a1 + shift * a2
-        with cpu_sparse_factor(a0 + shift * a1 + shift**2 * a2) as (solve, method):
+        with sparse_factor(a0 + shift * a1 + shift**2 * a2, backend) as (solve, method):
             def apply(v):
                 first = solve(-(coupling @ v[:n] + a2 @ v[n:]))
                 return np.concatenate((first, v[:n] + shift * first))

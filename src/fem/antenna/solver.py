@@ -17,7 +17,7 @@ from fem.adaptivity.driven import AbsorberCheck, driven_residual
 from fem.common._mesh_sizing import mesh_preset
 from fem.common.contracts import bounds
 from fem.common.errors import ConfigurationError, GeometryError, SolverError
-from fem.common.linalg import DIRECT_SOLVE_METHODS, resolve_backend
+from fem.common.linalg import DIRECT_SOLVE_METHODS, accelerated_solve, resolve_backend
 from fem.common.materials import bulk_values
 from fem.common.radiation_pml import shell_matrix
 from fem.common.progress import adaptation_samples, frequency_steps, report_system
@@ -169,13 +169,14 @@ class AntennaSolver3D(RadiationBoxSolver):
         self._ports[name] = port
         self._mesh = self.mesh_data = self.result = None
 
-    def solve_port_modes(self, *, port, frequency=None):
+    def solve_port_modes(self, *, port, frequency=None, backend="cpu"):
         """Compute the selected port's 2D ModeSet for inspection before a driven solve."""
         if not isinstance(self._ports.get(port), WaveguidePort):
             raise ConfigurationError(f"Expected a waveguide port, got {port!r}.")
         f = self.frequency if frequency is None else positive_real(frequency, "frequency")
         _, _, sections, _ = self._prepare(f)
-        return sections[port].solve_modes(f, self._properties())
+        from fem.common.linalg import resolve_eigen_backend
+        return sections[port].solve_modes(f, self._properties(), resolve_eigen_backend(backend))
 
     def set_excitation(self, *, port, amplitude, phase_deg=0.0):
         """Set the incident power-wave magnitude in sqrt(W) and phase in degrees."""
@@ -443,7 +444,8 @@ class AntennaSolver3D(RadiationBoxSolver):
                 rhs[:, col] = (2 * factor * scale / port.impedance) * voltage.toarray().ravel()
                 outputs[port.name, port.mode] = voltage.T / scale
                 continue
-            modes = section.solve_modes(frequency, props)
+            port_backend = "cpu" if backend in ("hybrid", "gpu") else backend
+            modes = section.solve_modes(frequency, props, port_backend)
             if modes[port.mode - 1].metadata["classification"] != "propagating":
                 raise ConfigurationError(
                     f"{port.name} mode {port.mode} is below cutoff at {frequency:g} Hz."
@@ -481,13 +483,8 @@ class AntennaSolver3D(RadiationBoxSolver):
                       physical_elements=len(tags), ports=len(ports), system_unknowns=reduced.shape[0])
         if backend == "cpu":
             solutions = splu(reduced.tocsc()).solve(reduced_rhs)
-        elif backend == "pardiso":
-            from fem.common._pardiso import solve_sparse
-            solutions = solve_sparse(reduced, reduced_rhs)
         else:
-            from fem.common.gpu import solve_sparse
-
-            solutions = solve_sparse(reduced, reduced_rhs)
+            solutions = accelerated_solve(reduced, reduced_rhs, backend)
         if not np.isfinite(solutions).all():
             raise SolverError(f"Nonfinite antenna solution at {frequency:g} Hz.")
         solutions = solutions[:len(free)]

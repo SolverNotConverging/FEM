@@ -23,6 +23,7 @@ Repository = "https://github.com/SolverNotConverging/Electromagnetics-FEM"
 # GPU factorization with NVIDIA cuDSS (pick the extra matching your CUDA runtime).
 cuda12 = ["cupy-cuda12x>=13.6,<15", "nvidia-cudss-cu12>=0.8,<0.9"]
 cuda13 = ["cupy-cuda13x>=14,<15", "nvidia-cudss-cu13>=0.8,<0.9"]
+sparta = ["sparta-solver>=0.3.9,<0.4; platform_machine == 'arm64' or platform_machine == 'aarch64' or platform_machine == 'ARM64'"]
 pardiso = [
   "pypardiso>=0.4.7,<0.5; (sys_platform == 'linux' and platform_machine == 'x86_64') or (sys_platform == 'win32' and platform_machine == 'AMD64')",
 ]

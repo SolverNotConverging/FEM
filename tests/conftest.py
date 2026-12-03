@@ -30,8 +30,15 @@ def drag_to_rotate():
 
 @pytest.fixture(autouse=True, scope="session")
 def cpu_regression_environment():
-    from fem.common import gpu
+    from fem.common import _sparta, gpu
     with pytest.MonkeyPatch.context() as patch:
         if os.environ.get("FEM_TEST_CUDA") != "1":
             patch.setattr(gpu, "is_available", lambda: False)
+        patch.setattr(_sparta, "is_available", lambda backend: False)
         yield
+
+
+@pytest.fixture
+def x86_runtime(monkeypatch):
+    from fem.common import linalg
+    monkeypatch.setattr(linalg, "machine", lambda: "x86_64")

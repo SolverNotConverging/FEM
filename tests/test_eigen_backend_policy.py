@@ -1,11 +1,10 @@
-"""Public eigenvalue APIs consistently warn on auto fallback and reject unavailable GPU."""
+"""Public eigenvalue APIs use the selected shift-invert factor and fall back on readiness failures."""
 import numpy as np
 import pytest
+
 from scipy.constants import c
 
 from fem.common import _pardiso, gpu, _gpu_arnoldi as hybrid
-from fem.common.errors import BackendCapabilityError
-
 
 FAMILIES = ['waveguide_1d', 'waveguide_2d', 'periodic_te', 'periodic_tm', 'periodic_3d']
 
@@ -36,6 +35,9 @@ def make_solver(family, mesh):
 
 
 def unavailable(monkeypatch, missing):
+    monkeypatch.setattr("fem.common.linalg.machine", lambda: "x86_64")
+    monkeypatch.setattr(_pardiso, "is_available", lambda: False)
+
     def failure():
         raise ImportError(missing)
     monkeypatch.setattr(gpu, 'is_available', lambda: missing != 'cuDSS')
@@ -47,21 +49,12 @@ def unavailable(monkeypatch, missing):
 
 @pytest.mark.parametrize('family', FAMILIES)
 @pytest.mark.parametrize('missing', ['cuDSS', 'kernel compilation'])
-def test_explicit_gpu_fails_before_meshing_or_cpu_calculation(monkeypatch, family, missing):
-    unavailable(monkeypatch, missing)
-    solver, solve, options = make_solver(family, mesh=False)
-    with pytest.raises(BackendCapabilityError, match="backend='gpu'"):
-        solve(backend='gpu', **options)
-    assert solver.mesh_data is None
-
-
-@pytest.mark.parametrize('family', FAMILIES)
-@pytest.mark.parametrize('missing', ['cuDSS', 'kernel compilation'])
-def test_auto_warns_and_completes_cpu_eigenproblem(monkeypatch, family, missing):
+@pytest.mark.parametrize('request_name', ['auto', 'gpu'])
+def test_unavailable_cuda_completes_scipy_eigenproblem(monkeypatch, family, missing, request_name):
     unavailable(monkeypatch, missing)
     solver, solve, options = make_solver(family, mesh=True)
     with pytest.warns(RuntimeWarning, match='falling back to CPU') as captured:
-        result = solve(backend='auto', **options)
+        result = solve(backend=request_name, **options)
     assert len(captured) == 1
     selected = (result.metadata['backend'] if family.startswith('periodic') else result.backend)
     assert selected == 'cpu'
@@ -105,3 +98,34 @@ def test_pardiso_sparse_modes_match_scipy_and_reuse_factors(monkeypatch, family)
         assert len(phases[1:-1]) > 1 and set(phases[1:-1]) == {33}
     assert accelerated[0].neff == pytest.approx(reference[0].neff, abs=1e-8)
     assert accelerated[0].residual < 1e-8
+
+@pytest.mark.parametrize('family', FAMILIES)
+@pytest.mark.parametrize('request_name, expected', [('cpu', 'sparta-cpu'), ('gpu', 'sparta-metal')])
+def test_modal_families_reuse_selected_sparta_factors(monkeypatch, family, request_name, expected):
+    from contextlib import contextmanager
+    from scipy.sparse.linalg import splu
+    from fem.common import _sparta, linalg
+
+    monkeypatch.setattr(linalg, "machine", lambda: "arm64")
+    monkeypatch.setattr(linalg, "system", lambda: "Darwin")
+    monkeypatch.setattr(_sparta, "is_available", lambda backend: True)
+    solves_per_factor = []
+
+    @contextmanager
+    def factorized(matrix, backend):
+        assert backend == expected
+        factor = splu(matrix.tocsc())
+        solves_per_factor.append(0)
+
+        def solve(rhs):
+            solves_per_factor[-1] += 1
+            return factor.solve(rhs)
+
+        yield solve
+
+    monkeypatch.setattr(_sparta, "factorized", factorized)
+    _, solve, options = make_solver(family, mesh=True)
+    result = solve(backend=request_name, **options)
+    assert len(solves_per_factor) == (2 if family == 'waveguide_1d' else 1)
+    assert min(solves_per_factor) > 1
+    assert result[0].residual < 1e-8

@@ -1,10 +1,13 @@
 """Automatic selection and explicit backend behavior."""
 import numpy as np
 import pytest
+
 from scipy.sparse import diags, eye
 from fem.common import _pardiso, gpu
 from fem.common.linalg import resolve_backend, resolve_eigen_backend, generalized_eigenpairs
-from fem.common.errors import BackendCapabilityError, ConfigurationError
+from fem.common.errors import ConfigurationError
+
+pytestmark = pytest.mark.usefixtures("x86_runtime")
 
 _REAL_IS_AVAILABLE = gpu.is_available
 
@@ -30,12 +33,12 @@ def test_explicit_cpu_does_not_probe_cuda(monkeypatch, has_pardiso, expected):
     assert resolve_backend("cpu") == expected
 
 
-def test_explicit_gpu_requires_runtime(monkeypatch):
+def test_explicit_gpu_falls_back_to_scipy(monkeypatch):
     def missing():
         raise ImportError("cuDSS unavailable")
     monkeypatch.setattr(gpu, "require_available", missing)
-    with pytest.raises(BackendCapabilityError, match="backend='gpu'.*cuDSS unavailable"):
-        resolve_backend("gpu")
+    with pytest.warns(RuntimeWarning, match="backend='gpu'.*cuDSS unavailable"):
+        assert resolve_backend("gpu") == "cpu"
 
 
 @pytest.mark.parametrize("backend", ["cuda", "python", "cython", None, "GPU"])
@@ -74,7 +77,7 @@ def test_auto_does_not_hide_numerical_failure(monkeypatch):
 
 
 @pytest.mark.parametrize('failure', ['CUDA geev unavailable', 'CUDA SVD unavailable', 'NVRTC compilation failed'])
-def test_missing_resident_step_uses_hybrid_for_auto_and_errors_for_gpu(monkeypatch, failure):
+def test_missing_resident_step_uses_hybrid_for_auto_and_falls_back_for_gpu(monkeypatch, failure):
     from fem.common import _gpu_resident_arnoldi as resident
     monkeypatch.setattr(gpu, 'is_available', lambda: True)
     monkeypatch.setattr(gpu, 'require_available', lambda: None)
@@ -84,11 +87,11 @@ def test_missing_resident_step_uses_hybrid_for_auto_and_errors_for_gpu(monkeypat
     from fem.common import _gpu_arnoldi as hybrid
     monkeypatch.setattr(hybrid, 'probe_hybrid_available', lambda: None)
     assert resolve_eigen_backend('auto') == 'hybrid'
-    with pytest.raises(BackendCapabilityError, match=failure):
-        resolve_eigen_backend('gpu')
+    with pytest.warns(RuntimeWarning, match=failure):
+        assert resolve_eigen_backend('gpu') == 'cpu'
 
 
-def test_unsupported_cuda_geev_key_uses_hybrid_for_auto_and_errors_for_gpu(monkeypatch):
+def test_unsupported_cuda_geev_key_uses_hybrid_for_auto_and_falls_back_for_gpu(monkeypatch):
     import sys
     from types import SimpleNamespace
     from fem.common import _gpu_arnoldi as arnoldi
@@ -100,8 +103,8 @@ def test_unsupported_cuda_geev_key_uses_hybrid_for_auto_and_errors_for_gpu(monke
     monkeypatch.setattr(gpu, 'require_available', lambda: None)
     monkeypatch.setattr(arnoldi, 'probe_hybrid_available', lambda: None)
     assert resolve_eigen_backend('auto') == 'hybrid'
-    with pytest.raises(BackendCapabilityError, match='CUDA geev'):
-        resolve_eigen_backend('gpu')
+    with pytest.warns(RuntimeWarning, match='CUDA geev'):
+        assert resolve_eigen_backend('gpu') == 'cpu'
 
 
 def test_resident_numerical_failure_does_not_retry_hybrid(monkeypatch):

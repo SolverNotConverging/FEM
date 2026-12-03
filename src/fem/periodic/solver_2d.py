@@ -517,7 +517,6 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
             neff_guess, "neff_guess"
         )
         method = str(eigensolver).strip().lower()
-        backend = str(backend).strip().lower()
         candidate_count = max(4 * requested, requested + 12)
         candidates: list[tuple[float, complex, ComplexArray, float, str, PeriodicFEMSystem2D]] = []
         for system in systems.values():
