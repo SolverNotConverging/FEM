@@ -34,7 +34,8 @@ def cpu_regression_environment():
     with pytest.MonkeyPatch.context() as patch:
         if os.environ.get("FEM_TEST_CUDA") != "1":
             patch.setattr(gpu, "is_available", lambda: False)
-        patch.setattr(_sparta, "is_available", lambda backend: False)
+        if os.environ.get("FEM_TEST_SPARTA") != "1":
+            patch.setattr(_sparta, "is_available", lambda backend: False)
         yield
 
 

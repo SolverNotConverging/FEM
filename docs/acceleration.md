@@ -20,9 +20,16 @@ after selection propagate to the caller.
 On ARM64, install the optional extra with `python -m pip install -e ".[sparta]"`.
 SPARTA accelerates the main electrostatic, scattering and antenna systems.
 For multiport antennas it reuses one factorization across the excitation columns.
-For waveguide and periodic modes it factors the shifted matrix once per shift.
+For waveguide, periodic and eigenfrequency modes it factors the shifted matrix once per shift.
 SciPy ARPACK applies the inverse repeatedly through SPARTA while the Arnoldi
 basis and field processing stay on the host. Explicit dense eigensolves use SciPy.
+
+On an Apple Silicon Mac, exercise complex radiating eigenfrequencies on both
+SPARTA CPU and Metal with the opt-in hardware regression:
+
+```sh
+FEM_TEST_SPARTA=1 uv run --extra sparta pytest -q tests/eigenfrequency -k sparta
+```
 
 ## Install CUDA support
 
@@ -49,6 +56,11 @@ The extra installs PyPardiso and the Intel oneMKL runtime. FEM calls oneMKL
 through Python's `ctypes` for real and complex sparse solves.
 
 ## Modal eigensolvers
+
+Cavity and Bloch eigenfrequency solves use the same complex sparse shift-invert
+backend for lossy bulk materials and PML. In 3D the sparse system includes the
+scalar divergence constraint. Each wavevector and PML strength has its own
+factorization. The method used is recorded in the mode set's `solve_info`.
 
 On the PARDISO and SciPy paths, SciPy ARPACK runs the sparse shift-invert iteration. PARDISO factors
 the shifted matrix once and reuses the factors for each solve in that iteration.

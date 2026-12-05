@@ -109,7 +109,7 @@ class _Source:
     def __init__(self, result: Any):
         self.result = result
         name = type(result).__name__
-        self.cases = result if name in ("PeriodicSweepResult", "WaveguideSweepResult", "AntennaSweep") else (result,)
+        self.cases = result if name in ("PeriodicSweepResult", "WaveguideSweepResult", "AntennaSweep", "EigenfrequencySweep") else (result,)
         self._case_index = 0
         first = self._case = self.cases[0]
         self.has_modes = hasattr(first, "mode") and hasattr(first, "__len__")
@@ -117,8 +117,10 @@ class _Source:
         self.static = self.family == "fem.electrostatics"
         self.scattering = self.family == "fem.scattering"
         self.antenna = self.family == "fem.antenna"
-        self.modal = self.family in ("fem.waveguide", "fem.periodic")
-        self.vector_fields_only = self.family == "fem.periodic"
+        self.xz_modal = self.family in ("fem.periodic", "fem.eigenfrequency")
+        self.modal = self.family == "fem.waveguide" or self.xz_modal
+        self.vector_fields_only = self.xz_modal
+        self.show_bands = name == "EigenfrequencySweep"
         self.show_dispersion = (self.family == "fem.waveguide" and hasattr(result, "plot_dispersion")
                                 and not _is_microstrip(self.mesh_data(first)))
         self.is_3d = getattr(first, "dimension", getattr(getattr(first, "fields", None), "dimension", None)) == 3
@@ -132,9 +134,11 @@ class _Source:
 
     def case_labels(self) -> list[str]:
         labels = []
-        frequencies = getattr(self.result, "frequencies", None)
+        frequencies = None if self.family == "fem.eigenfrequency" else getattr(self.result, "frequencies", None)
         for index in range(len(self.cases)):
-            if frequencies is not None:
+            if self.family == "fem.eigenfrequency":
+                labels.append(f"k = {self.cases[index].kpoint}")
+            elif frequencies is not None:
                 labels.append(f"Case {index}: {float(frequencies[index]) / 1e9:.6g} GHz")
             else:
                 labels.append(f"Case {index}")
@@ -142,7 +146,7 @@ class _Source:
 
     def components(self, case: Any) -> list[str]:
         if self.vector_fields_only:
-            return ["E", "H"]
+            return ["E", "H", "Band diagram"] if self.show_bands else ["E", "H"]
         if self.antenna:
             from fem.antenna.visualization import COMPONENTS
             components = list(COMPONENTS)
@@ -176,6 +180,9 @@ class _Source:
         if self.static:
             unit = ("J/m²", "J/m", "J")[case.dimension - 1]
             return f"energy = {case.energy:.6g} {unit}"
+        if self.family == "fem.eigenfrequency":
+            selected = case.mode(mode)
+            return f"f = {selected.frequency / 1e9:.6g} GHz   ·   Q = {selected.quality_factor:.5g}"
         if self.has_modes or hasattr(case, "neff"):
             selected = case.mode(mode) if self.has_modes else case
             neff = complex(selected.neff)
@@ -338,6 +345,8 @@ class ResultViewer:
         return self._source.case(max(self._case.currentIndex(), 0))
 
     def _quantities(self) -> list[str]:
+        if self._component.currentText() == "Band diagram":
+            return ["Frequency"]
         if self._component.currentText() == "Dispersion":
             return ["neff"]
         if self._source.static:
@@ -387,7 +396,7 @@ class ResultViewer:
                 self._port.setVisible(bool(case.port_modes))
             default = self._component.findText("E")
             if self._source.modal:
-                default = self._component.findText(previous or "E")
+                default = self._component.findText(previous or ("Band diagram" if self._source.show_bands else "E"))
             elif hasattr(self._source.result, "plot_dispersion"):
                 default = self._component.findText(previous or "Dispersion")
             if self._source.scattering:
@@ -404,8 +413,10 @@ class ResultViewer:
 
     def _component_changed(self) -> None:
         self._set_quantities()
-        self._mode.setEnabled(self._source.has_modes and self._component.currentText() != "Dispersion")
-        spatial = self._component.currentText() not in ("RCS", "Dispersion")
+        component = self._component.currentText()
+        self._case.setEnabled(component != "Band diagram")
+        self._mode.setEnabled(self._source.has_modes and component not in ("Dispersion", "Band diagram"))
+        spatial = component not in ("RCS", "Dispersion", "Band diagram")
         if self._source.antenna:
             from fem.antenna.visualization import VECTOR_FIELDS
             spatial = self._component.currentText() in VECTOR_FIELDS
@@ -497,7 +508,7 @@ class ResultViewer:
         mesh = self._source.mesh_data(case)
         line = mesh is not None and len(mesh.axes) == 1
         right = np.array([np.sign(xlim[1] - xlim[0]), 0., 0.])
-        up = np.array([0., 0., 1.] if self._source.family == "fem.periodic" else [0., 1., 0.])
+        up = np.array([0., 0., 1.] if self._source.xz_modal else [0., 1., 0.])
         focus = np.array([np.mean(xlim), 0., 0.])
         if not line:
             focus += np.mean(ylim) * up
@@ -527,9 +538,9 @@ class ResultViewer:
         self._remember_view()
         case = self._current_case()
         selected = self._source.selected_mode(case, mode) if self._source.modal else None
-        dispersion = component == "Dispersion"
+        dispersion = component in ("Dispersion", "Band diagram")
         waveguide = self._source.family == "fem.waveguide"
-        periodic_plane = self._source.family == "fem.periodic" and selected.fields.dimension == 2
+        periodic_plane = self._source.xz_modal and selected.fields.dimension == 2
         face_on = waveguide or periodic_plane or (self._source.scattering and case.dimension == 2)
         full_vector = (self._source.vector_fields_only or component.endswith(" vector")
                        or waveguide and component in ("E", "H"))
@@ -621,6 +632,8 @@ class ResultViewer:
             self._view_key = key
             info = (f"{len(self._source.cases)} frequency samples" if dispersion
                     else self._source.info(case, mode))
+            if component == "Band diagram":
+                info = f"{len(self._source.cases)} wavevector samples"
             if self._source.family == "fem.periodic" and self._update_phase is not None:
                 info += "   ·   Physical Bloch field"
             self._info.setText(info)
@@ -668,7 +681,7 @@ class ResultViewer:
                                            mesh_overlay=self._mesh.isChecked(), material=self._material.isChecked())
             else:
                 selected = self._source.selected_mode(case, mode)
-                axes = "xz" if self._source.family == "fem.periodic" else "xy"
+                axes = "xz" if self._source.xz_modal else "xy"
                 draw_mode_vectors(figure.subplots(), selected, component, quantity, axes=axes)
                 message = _planar_overlays(figure.axes[0], mesh, self._mesh.isChecked(), self._material.isChecked())
             return self._matplotlib(figure), message
@@ -713,7 +726,7 @@ class ResultViewer:
         if plane:
             from ._modal_plane import PlanarModeView
             if self._plane is None:
-                axes = "xz" if self._source.family == "fem.periodic" else "xy"
+                axes = "xz" if self._source.xz_modal else "xy"
                 self._plane = PlanarModeView(plotter, self._source.selected_mode(case, mode), self._source.mesh_data(case), axes)
             angle = self._phase.value() if self._phase_active and self._phase.isEnabled() else None
             self._update_phase, message = self._plane.show(component, quantity, angle, **overlays)
@@ -745,7 +758,7 @@ class ResultViewer:
         elif self._source.modal and self._phase_active and self._phase.isEnabled():
             mesh = self._source.mesh_data(case)
             selected = self._source.selected_mode(case, mode)
-            axes = ("xz" if self._source.family == "fem.periodic" and selected.fields.dimension == 2
+            axes = ("xz" if self._source.xz_modal and selected.fields.dimension == 2
                     else "xyz"[:selected.fields.dimension])
             self._update_phase = self._spatial_phase(case, mode, component, quantity)
             message = add_3d_overlays(plotter, mesh, boundary_facets=case.metadata.get("boundary_facets"),
@@ -765,7 +778,7 @@ class ResultViewer:
     def _spatial_phase(self, case, mode, component, quantity):
         from ._modal_phase import spatial_phase
         selected = self._source.selected_mode(case, mode)
-        axes = ("xz" if self._source.family == "fem.periodic" and selected.fields.dimension == 2
+        axes = ("xz" if self._source.xz_modal and selected.fields.dimension == 2
                 else "xyz"[:selected.fields.dimension])
         return spatial_phase(self._plotter, selected, component.removesuffix(" vector"),
                              quantity, self._phase.value(), axes)

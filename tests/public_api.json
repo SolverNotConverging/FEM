@@ -1,4 +1,17 @@
 {
+  "fem.eigenfrequency": {
+    "path": "fem.eigenfrequency",
+    "exports": ["EigenfrequencySolver2D", "EigenfrequencySolver3D", "EigenfrequencyMode", "EigenfrequencyModes", "EigenfrequencySweep", "SampledGap"],
+    "solvers": {
+      "EigenfrequencySolver2D": ["__init__", "add_geometry", "add_rectangle", "add_circle", "add_polygon", "add_pml", "mesh", "solve", "sweep", "show"],
+      "EigenfrequencySolver3D": ["__init__", "add_geometry", "add_box", "add_sphere", "add_cylinder", "add_pml", "mesh", "solve", "sweep", "show"]
+    },
+    "results": {
+      "EigenfrequencyModes": ["mode", "plot", "show", "save"],
+      "EigenfrequencySweep": ["sampled_gaps", "plot_dispersion", "plot", "show", "save"]
+    },
+    "documentation": "docs/api"
+  },
   "fem.antenna": {
     "path": "fem.antenna",
     "exports": ["AntennaSolver3D", "AntennaResult", "AntennaSweep", "RadiationPattern"],

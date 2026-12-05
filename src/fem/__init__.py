@@ -42,6 +42,7 @@ from .common.errors import (
 from .common.materials import GoodConductor, Material, SurfaceImpedance
 from .common.persistence import load
 from .common.viewer import show
+from .eigenfrequency import EigenfrequencySolver2D, EigenfrequencySolver3D
 from .electrostatics import ElectrostaticResult, ElectrostaticSolver
 from .periodic import (
     PeriodicMode,
@@ -63,6 +64,8 @@ __all__ = [
     "TIME_CONVENTION",
     "BackendCapabilityError",
     "ConfigurationError",
+    "EigenfrequencySolver2D",
+    "EigenfrequencySolver3D",
     "ElectrostaticResult",
     "ElectrostaticSolver",
     "FEMError",

@@ -39,7 +39,7 @@ def test_example_imports_only_public_names(path):
 
 
 def test_every_family_has_examples_and_an_index():
-    for family in ("antenna", "electrostatics", "waveguide", "periodic", "scattering"):
+    for family in ("antenna", "eigenfrequency", "electrostatics", "waveguide", "periodic", "scattering"):
         assert (ROOT / family / "README.rst").is_file()
         assert list((ROOT / family).glob("*.py"))
 

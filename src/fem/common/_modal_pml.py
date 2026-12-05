@@ -83,6 +83,11 @@ def _physical_samples(solver, result):
         mesh = solver.mesh_data.mesh
         vertices = mesh.p[:, mesh.t].transpose(2, 1, 0)
         weights = abs(np.linalg.det(vertices[:, 1:] - vertices[:, :1]))
+    return weighted_field_samples(result, physical, weights)
+
+
+def weighted_field_samples(result, physical, weights):
+    """Normalized E/H columns on the physical part of a common mesh."""
     weights = np.sqrt(weights[physical])
     components = ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz")
     samples = np.empty((weights.size * len(components), len(result)), dtype=complex, order="F")
@@ -98,15 +103,12 @@ def _physical_samples(solver, result):
     return samples
 
 
-def _compare(before, after, first, second, policies):
-    overlaps = np.abs(first.conj().T @ second)
-    rows, columns = linear_sum_assignment(-overlaps)
-    original = before.neff
-    values = after.neff[columns]
-    scores = overlaps[rows, columns].copy()
+def matched_subspace_overlaps(original, values, first, second):
+    """Compare aligned mode samples, allowing rotations in degenerate eigenspaces."""
+    scores = np.abs(np.einsum("ij,ij->j", first.conj(), second))
     # Equal eigenvalues admit arbitrary basis rotations. Compare the span of
     # each matched degenerate cluster, preserving multiplicity.
-    remaining = set(rows.tolist())
+    remaining = set(range(len(original)))
     while remaining:
         i = min(remaining)
         cluster = sorted(j for j in remaining
@@ -115,10 +117,19 @@ def _compare(before, after, first, second, policies):
         remaining.difference_update(cluster)
         if len(cluster) > 1:
             left, lr = np.linalg.qr(first[:, cluster])
-            right, rr = np.linalg.qr(second[:, columns[cluster]])
+            right, rr = np.linalg.qr(second[:, cluster])
             full_rank = min(abs(lr.diagonal()).min(), abs(rr.diagonal()).min()) > 1e-8
             scores[cluster] = np.linalg.svd(left.conj().T @ right, compute_uv=False)[-1] if full_rank else 0.
     np.minimum(scores, 1., out=scores)
+    return scores
+
+
+def _compare(before, after, first, second, policies):
+    overlaps = np.abs(first.conj().T @ second)
+    rows, columns = linear_sum_assignment(-overlaps)
+    original = before.neff
+    values = after.neff[columns]
+    scores = matched_subspace_overlaps(original[rows], values, first[:, rows], second[:, columns])
     old = np.column_stack((original.real, original.imag))
     new = np.column_stack((values.real, values.imag))
     delta = abs(new - old)

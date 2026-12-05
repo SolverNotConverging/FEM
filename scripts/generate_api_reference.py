@@ -17,6 +17,7 @@ DIRECT_BACKEND_DESCRIPTION = (
 )
 
 DESCRIPTIONS = {
+    "index": "Zero-based mode index.",
     "neff": "Effective indices with shape (frequencies, modes), or a vector for a single mode.",
     "show": "Open the plot window when true.",
     "connect": "Connect adjacent frequency samples when true; preserve mode ordering before connecting.",
@@ -208,6 +209,12 @@ TYPES = {
 }
 
 EXPORT_SUMMARIES = {
+    "EigenfrequencySolver2D": "Scalar TE/TM eigenfrequencies in the x-z plane.",
+    "EigenfrequencySolver3D": "Full-vector Maxwell eigenfrequencies.",
+    "EigenfrequencyMode": "One complex resonance and its sampled physical fields.",
+    "EigenfrequencyModes": "Resonances at one Bloch wavevector.",
+    "EigenfrequencySweep": "Wavevector-ordered cases sharing one final mesh.",
+    "SampledGap": "Gap edges and their reduced wavevectors.",
     "AntennaResult": "Single-frequency 3D driven result with S-parameters, fields, currents, and far-field evaluation.",
     "AntennaSolver3D": "3D driven antenna and multiport solver with waveguide and discrete ports.",
     "AntennaSweep": "Frequency-ordered collection of ``AntennaResult`` cases sharing an adapted mesh.",
@@ -237,6 +244,11 @@ EXPORT_SUMMARIES = {
 }
 
 FAMILY_OVERVIEW = {
+    "fem.eigenfrequency": (
+        "Cavity and Bloch resonances with frequency-independent complex diagonal materials and Cartesian PML.",
+        "Optional uniform refinement with max_refinements=0 by default.",
+        "a PyVista plotter for physical electric or magnetic vectors",
+    ),
     "fem.electrostatics": (
         "Static electric potential, fields, charges, and energies in 1D, 2D, and 3D. "
         "Permittivity accepts a positive scalar, positive diagonal, or real symmetric positive-definite tensor.",
@@ -271,6 +283,12 @@ FAMILY_OVERVIEW = {
 }
 
 RESULT_ATTRIBUTES = {
+    "fem.eigenfrequency": [
+        ("``mode.frequency``", "complex Hz", "Resonance and temporal decay with positive imaginary part for loss."),
+        ("``mode.quality_factor``", "float", "Total Q from the complex pole."),
+        ("``mode.fields``", "sampled fields", "Physical E and H at cell centers."),
+        ("``mode.pml_frequency_change``", "complex Hz or None", "Pole change under the PML strength check."),
+    ],
     "fem.electrostatics": [
         ("``potential``", "1D float array (V)", "Nodal electric potential; ``potential_coefficients`` holds the full FE vector."),
         ("``electric_field`` / ``displacement_field``", "float array (V/m, C/m²)", "Recovered nodal E and D field arrays."),
@@ -565,7 +583,27 @@ def render_references():
                         "sweep": "a frequency-ordered sweep result",
                     }.get(method, "the configured geometry handle")
                     descriptions = {}
-                    if package == "fem.electrostatics":
+                    if package == "fem.eigenfrequency":
+                        descriptions.update(
+                            periodic_axes="Axes with paired Bloch faces, in reduced wavevector order.",
+                            kpoint="Reduced reciprocal coordinates. Defaults to the zone center.",
+                            kpoints="Matrix of reduced reciprocal coordinates in path or grid order.",
+                            phase_rad="Phase advance in radians keyed by periodic axis.",
+                            target_frequency="Optional real shift target in Hz. Omit for lowest bands.",
+                            check_pml="Compare the complex pole with a 35 percent stronger PML.",
+                            pml_tolerance="Relative convergence tolerance for oscillation and damping.",
+                            adaptive_tolerance="Relative mesh-to-mesh tolerance for real and imaginary frequency.",
+                            thickness="PML thickness inside each selected face, in metres.",
+                            sigma_max="Dimensionless stretch strength. None uses the target frequency.",
+                            direction="Nonperiodic face, axis pair, or all nonperiodic faces.",
+                            polarization="TE (Ey), TM (Hy), or both.",
+                        )
+                        if method == "sweep":
+                            returned = "a wavevector-ordered EigenfrequencySweep"
+                            descriptions["max_refinements"] = "Zero uses the current mesh. A positive value refines once at the first wavevector and shares that mesh across the sweep."
+                        elif method == "add_pml":
+                            returned = "the configured PML profile"
+                    elif package == "fem.electrostatics":
                         descriptions["marking_fraction"] = "Fraction of squared error indicators marked for refinement."
                         descriptions["backend"] = DIRECT_BACKEND_DESCRIPTION
                         descriptions["material"] = "Bulk dielectric Material or materials.PEC with a prescribed potential."

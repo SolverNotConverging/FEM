@@ -11,6 +11,7 @@ from numpy.typing import NDArray
 from skfem import MeshTri
 
 from fem.common.validation import positive_integer
+from ._box_faces import pair_box_faces
 from .exceptions import ConfigurationError, MeshError
 from .geometry import Circle, GeometryModel2D, Polygon, Rectangle
 
@@ -131,49 +132,6 @@ def _boundary_curves(gmsh: object, surfaces: list[int]) -> set[int]:
     return {int(tag) for dimension, tag in values if dimension == 1}
 
 
-def _pair_periodic_curves(
-    gmsh: object,
-    solve_surfaces: list[int],
-    *,
-    width: float,
-    period: float,
-    scale: float,
-) -> list[tuple[int, int]]:
-    # OpenCASCADE bounding boxes include a small model-space padding (usually
-    # about 1e-7), so entity classification needs a looser tolerance than the
-    # eventual node-coordinate validation.
-    tolerance = 2e-6 * max(width, period) * scale
-    boundary = _boundary_curves(gmsh, solve_surfaces)
-    bottom: list[tuple[float, float, int]] = []
-    top: list[tuple[float, float, int]] = []
-    for curve in boundary:
-        xmin, ymin, _, xmax, ymax, _ = gmsh.model.getBoundingBox(1, curve)
-        if abs(ymin) <= tolerance and abs(ymax) <= tolerance:
-            bottom.append((float(xmin), float(xmax), curve))
-        elif abs(ymin - period * scale) <= tolerance and abs(ymax - period * scale) <= tolerance:
-            top.append((float(xmin), float(xmax), curve))
-    bottom.sort()
-    top.sort()
-    if not bottom or len(bottom) != len(top):
-        raise MeshError(
-            "The z-min and z-max boundaries do not have matching topology; "
-            "split seam-crossing objects into matching pieces."
-        )
-    pairs: list[tuple[int, int]] = []
-    affine = [
-        1.0, 0.0, 0.0, 0.0,
-        0.0, 1.0, 0.0, period * scale,
-        0.0, 0.0, 1.0, 0.0,
-        0.0, 0.0, 0.0, 1.0,
-    ]
-    for (master_min, master_max, master), (slave_min, slave_max, slave) in zip(bottom, top, strict=True):
-        if abs(master_min - slave_min) > tolerance or abs(master_max - slave_max) > tolerance:
-            raise MeshError("Periodic boundary segments do not match after z translation.")
-        gmsh.model.mesh.setPeriodic(1, [slave], [master], affine)
-        pairs.append((slave, master))
-    return pairs
-
-
 def _facet_groups(
     mesh: MeshTri,
     lookup: dict[int, int],
@@ -212,9 +170,13 @@ def discretize_periodic_2d(
     max_element_size: float,
     element_order: int = 1,
     pml_layers: int = 3,
+    periodic_axes=None,
 ) -> FEMPeriodicMesh2D:
     """Create a first-order triangular mesh with a Gmsh periodic node map."""
 
+    label_axes = periodic_axes is not None
+    if periodic_axes is None:
+        periodic_axes = (1,)
     if not isinstance(geometry, GeometryModel2D):
         raise TypeError("geometry must be a GeometryModel2D instance.")
     maximum = float(max_element_size)
@@ -315,25 +277,18 @@ def discretize_periodic_2d(
             gmsh.model.setPhysicalName(2, group, physical_names[tag])
 
         curve_groups: dict[str, set[int]] = {"periodic_master": set(), "periodic_slave": set()}
-        periodic_pairs = _pair_periodic_curves(
-            gmsh,
-            solve_surfaces,
-            width=width,
-            period=period,
-            scale=scale,
+        walls, axis_pairs = pair_box_faces(
+            gmsh, 2, _boundary_curves(gmsh, solve_surfaces),
+            (width * scale, period * scale), periodic_axes,
         )
+        periodic_pairs = axis_pairs.get(1, [])
         curve_groups["periodic_slave"].update(slave for slave, _ in periodic_pairs)
         curve_groups["periodic_master"].update(master for _, master in periodic_pairs)
-        outer_curves = _boundary_curves(gmsh, solve_surfaces)
-        tolerance = 2e-6 * max(width, period) * scale
-        outer_x: set[int] = set()
-        for curve in outer_curves:
-            x0, _, _, x1, _, _ = gmsh.model.getBoundingBox(1, curve)
-            if (abs(x0) <= tolerance and abs(x1) <= tolerance) or (
-                abs(x0 - width * scale) <= tolerance and abs(x1 - width * scale) <= tolerance
-            ):
-                outer_x.add(curve)
-        curve_groups[f"outer_{geometry.outer_boundary}"] = outer_x
+        curve_groups[f"outer_{geometry.outer_boundary}"] = walls
+        for axis, pairs in axis_pairs.items():
+            if label_axes:
+                curve_groups[f"axis{axis}-"] = {master for _, master in pairs}
+                curve_groups[f"axis{axis}+"] = {slave for slave, _ in pairs}
         for boundary in geometry.boundaries:
             curves = boundary_curves[boundary.id]
             curve_groups.setdefault(boundary.kind, set()).update(curves)
@@ -456,7 +411,7 @@ def discretize_periodic_2d(
                         raise MeshError(
                             "Gmsh returned conflicting master nodes at a periodic curve junction."
                         )
-        if not periodic_node_map:
+        if periodic_pairs and not periodic_node_map:
             raise MeshError("Gmsh produced no periodic node correspondence.")
         slave_nodes = np.asarray(sorted(periodic_node_map), dtype=np.int64)
         master_nodes = np.asarray(
@@ -493,7 +448,7 @@ def discretize_periodic_2d(
     tolerance_physical = 2e-8 * max(width, period)
     differences = points[slave_nodes] - points[master_nodes]
     expected = np.asarray((0.0, period))
-    if np.max(np.linalg.norm(differences - expected, axis=1)) > tolerance_physical:
+    if slave_nodes.size and np.max(np.linalg.norm(differences - expected, axis=1)) > tolerance_physical:
         raise MeshError("Periodic node pairs are not related by the cell translation.")
     for nodes, key in ((slave_nodes, "periodic_slave"), (master_nodes, "periodic_master")):
         if not np.array_equal(np.unique(nodes), np.unique(mesh.facets[:, groups[key]])):

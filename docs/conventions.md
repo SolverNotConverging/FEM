@@ -6,6 +6,7 @@
 |---|---|---|---|
 | Electrostatics | 1D, 2D or 3D | Positive scalar, diagonal, or symmetric positive-definite permittivity | [Electrostatics](solvers/electrostatics.rst) |
 | Waveguide modes | 1D or 2D cross-section | Scalar or diagonal permittivity/permeability, PEC and PMC, SIBC in 2D | [Waveguide modes](solvers/waveguide.rst) |
+| Eigenfrequencies | 2D xz or 3D | Complex diagonal bulk materials, PEC/PMC, Bloch faces and Cartesian PML | [Eigenfrequencies](solvers/eigenfrequency.rst) |
 | Periodic modes | 2D or 3D periodic cell | Scalar or diagonal permittivity/permeability, PEC and PMC | [Periodic modes](solvers/periodic.rst) |
 | Scattering | 2D xy (TE/Hz or TM/Ez), 3D vector E | Scalar permittivity/permeability, PEC and SIBC | [Scattering](solvers/scattering.rst) |
 | Antenna and multiport | 3D vector E with waveguide or discrete ports | Scalar permittivity/permeability, PEC and SIBC | [Antenna and multiport](solvers/antenna.rst) |

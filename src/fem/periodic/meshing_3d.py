@@ -13,6 +13,7 @@ from fem.common._mesh_sizing import append_size_view, curve_size_fields, preset_
 from numpy.typing import NDArray
 from skfem import MeshTet
 
+from ._box_faces import pair_box_faces
 from .exceptions import MeshError
 from .geometry import BoundaryRegion, Box, Cylinder, GeometryModel3D, Shape3D, Sphere
 
@@ -177,9 +178,13 @@ def discretize_3d(
     element_order: int = 1,
     k0: float | None = None,
     _refinement_scale: float = 1.0,
+    periodic_axes=None,
 ) -> PeriodicMesh3D:
     """Generate a first-order tetrahedral mesh with matching ``z`` faces."""
 
+    label_axes = periodic_axes is not None
+    if periodic_axes is None:
+        periodic_axes = (2,)
     if not isinstance(geometry, GeometryModel3D):
         raise TypeError("geometry must be a GeometryModel3D instance.")
     if element_order not in (1, 2):
@@ -358,72 +363,30 @@ def discretize_3d(
                     previous = conductor_surface_owners.setdefault(surface, boundary)
                     if previous is not boundary:
                         raise MeshError("A conductor surface belongs to multiple boundary objects.")
-            scaled_period = (zmax - zmin) * scale
-            coordinate_tolerance = 2.0e-6
-            master_surfaces: list[int] = []
-            slave_surfaces: list[int] = []
-            for surface in boundary_surfaces:
-                bounds = gmsh.model.getBoundingBox(2, surface)
-                if abs(bounds[2]) <= coordinate_tolerance and abs(bounds[5]) <= coordinate_tolerance:
-                    master_surfaces.append(surface)
-                elif abs(bounds[2] - scaled_period) <= coordinate_tolerance and abs(bounds[5] - scaled_period) <= coordinate_tolerance:
-                    slave_surfaces.append(surface)
-            if not master_surfaces or len(master_surfaces) != len(slave_surfaces):
-                raise MeshError("The two periodic z faces do not have matching topology.")
-
-            unmatched = set(slave_surfaces)
-            periodic_surface_pairs: list[tuple[int, int]] = []
-            for master in master_surfaces:
-                mb = gmsh.model.getBoundingBox(2, master)
-                descriptor = np.asarray((mb[0], mb[1], mb[3], mb[4]))
-                matches = []
-                for slave in unmatched:
-                    sb = gmsh.model.getBoundingBox(2, slave)
-                    other = np.asarray((sb[0], sb[1], sb[3], sb[4]))
-                    if np.allclose(descriptor, other, rtol=0.0, atol=coordinate_tolerance):
-                        matches.append(slave)
-                if len(matches) != 1:
-                    raise MeshError("Could not pair periodic z-face fragments bijectively.")
-                slave = matches[0]
-                unmatched.remove(slave)
-                periodic_surface_pairs.append((slave, master))
-                gmsh.model.mesh.setPeriodic(
-                    2,
-                    [slave],
-                    [master],
-                    [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, scaled_period, 0, 0, 0, 1],
-                )
-            if unmatched:
-                raise MeshError("One or more periodic slave surfaces are unpaired.")
-
-            surface_groups: dict[str, set[int]] = {
-                "periodic_master": set(master_surfaces),
-                "periodic_slave": set(slave_surfaces),
-                "outer_pec": set(),
-                "outer_pmc": set(),
+            walls, axis_pairs = pair_box_faces(
+                gmsh, 3, boundary_surfaces, np.asarray(widths) * scale, periodic_axes,
+            )
+            periodic_surface_pairs = axis_pairs.get(2, [])
+            surface_groups = {
+                "periodic_master": {master for _, master in periodic_surface_pairs},
+                "periodic_slave": {slave for slave, _ in periodic_surface_pairs},
+                "outer_pec": set(), "outer_pmc": set(),
             }
+            periodic_surfaces = set()
+            for axis, pairs in axis_pairs.items():
+                if label_axes:
+                    surface_groups[f"axis{axis}-"] = {master for _, master in pairs}
+                    surface_groups[f"axis{axis}+"] = {slave for slave, _ in pairs}
+                periodic_surfaces.update(tag for pair in pairs for tag in pair)
             for surface in boundary_surfaces:
                 owner = conductor_surface_owners.get(surface)
                 if owner is not None:
                     surface_groups.setdefault(owner.kind, set()).add(surface)
                     surface_groups.setdefault(owner.name, set()).add(surface)
                     continue
-                if surface in master_surfaces or surface in slave_surfaces:
+                if surface in periodic_surfaces:
                     continue
-                bounds = gmsh.model.getBoundingBox(2, surface)
-                on_outer_transverse_wall = (
-                    (abs(bounds[0]) <= coordinate_tolerance and abs(bounds[3]) <= coordinate_tolerance)
-                    or (
-                        abs(bounds[0] - widths[0] * scale) <= coordinate_tolerance
-                        and abs(bounds[3] - widths[0] * scale) <= coordinate_tolerance
-                    )
-                    or (abs(bounds[1]) <= coordinate_tolerance and abs(bounds[4]) <= coordinate_tolerance)
-                    or (
-                        abs(bounds[1] - widths[1] * scale) <= coordinate_tolerance
-                        and abs(bounds[4] - widths[1] * scale) <= coordinate_tolerance
-                    )
-                )
-                if not on_outer_transverse_wall:
+                if surface not in walls:
                     raise MeshError(
                         f"Boundary surface {surface} has no OCC conductor owner."
                     )
@@ -559,7 +522,7 @@ def discretize_3d(
             z_slave_nodes = np.flatnonzero(
                 np.isclose(points[:, 2], zmax, rtol=0.0, atol=1e-8 * reference)
             )
-            if set(int(value) for value in z_slave_nodes) != set(pair_map):
+            if periodic_surface_pairs and set(z_slave_nodes) != set(pair_map):
                 raise MeshError("Gmsh periodic mapping does not cover the complete z+ face.")
             if periodic_node_pairs.size:
                 translated = points[periodic_node_pairs[:, 0]] - np.asarray((0.0, 0.0, zmax - zmin))
@@ -615,9 +578,13 @@ def discretize_3d(
     if element_order == 2:
         # Give corresponding translated faces the same relative vertex ordering.
         # Both hierarchical face functions then have identical traces at the seam.
-        renumber = np.arange(len(points))
-        slaves, masters = periodic_node_pairs.T
-        renumber[slaves[np.argsort(masters)]] = np.sort(slaves)
+        if tuple(periodic_axes) == (2,):
+            renumber = np.arange(len(points))
+            slaves, masters = periodic_node_pairs.T
+            renumber[slaves[np.argsort(masters)]] = np.sort(slaves)
+        else:
+            coordinates = np.round((points - points.min(axis=0)) / reference, 10)
+            renumber = np.argsort(np.lexsort(coordinates.T))
         points = points[np.argsort(renumber)]
         tetrahedra = renumber[tetrahedra]
         periodic_node_pairs = renumber[periodic_node_pairs]

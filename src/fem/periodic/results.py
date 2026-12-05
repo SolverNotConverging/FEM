@@ -22,6 +22,12 @@ def _readonly(value: ArrayLike, dtype: Any, name: str) -> NDArray[Any]:
     array = np.asarray(value, dtype=dtype)
     if not np.isfinite(array).all():
         raise ValueError(f"{name} must contain finite values.")
+    # Modes on a Bloch sweep can share byte-backed immutable mesh snapshots.
+    base = array
+    while isinstance(base, np.ndarray):
+        base = base.base
+    if isinstance(base, bytes) and array.flags.c_contiguous:
+        return array
     snapshot = np.ascontiguousarray(array).tobytes()
     return np.frombuffer(snapshot, dtype=np.dtype(dtype)).reshape(array.shape)
 
@@ -79,6 +85,7 @@ class PeriodicSampledFields:
         sample_element_indices: ArrayLike,
         material: ArrayLike | None = None,
         metadata: Mapping[str, Any] | None = None,
+        field_representation: str = "periodic-envelope",
     ) -> None:
         if isinstance(dimension, bool) or int(dimension) not in (2, 3):
             raise ValueError("dimension must be 2 or 3.")
@@ -131,7 +138,7 @@ class PeriodicSampledFields:
         object.__setattr__(self, "sample_element_indices", owners)
         object.__setattr__(self, "material", material_values)
         object.__setattr__(self, "metadata", MappingProxyType({**({} if metadata is None else {str(k): _freeze(v) for k, v in metadata.items()}),
-            "time_convention": "exp(+i*omega*t)", "field_representation": "periodic-envelope"}))
+            "time_convention": "exp(+i*omega*t)", "field_representation": field_representation}))
 
     @property
     def components(self) -> tuple[str, ...]:

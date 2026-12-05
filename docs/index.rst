@@ -21,6 +21,9 @@ Measured results and reproduction scripts are in the
    * - `Waveguide modes <solvers/waveguide.rst>`_
      - ``fem.ModeSolver1D``, ``fem.ModeSolver2D``
      - Guided modes of a z-invariant slab or cross-section
+   * - `Cavity and Bloch eigenfrequencies <solvers/eigenfrequency.rst>`_
+     - ``fem.EigenfrequencySolver2D``, ``fem.EigenfrequencySolver3D``
+     - Complex resonance frequencies, quality factors and photonic bands
    * - `Periodic modes <solvers/periodic.rst>`_
      - ``fem.PeriodicModeSolver2D``, ``fem.PeriodicModeSolver3D``
      - Complex Bloch modes of structures periodic along z
@@ -48,6 +51,7 @@ Measured results and reproduction scripts are in the
    solvers/electrostatics
    solvers/waveguide
    solvers/periodic
+   solvers/eigenfrequency
    solvers/scattering
    solvers/antenna
 
@@ -59,6 +63,7 @@ Measured results and reproduction scripts are in the
    api/electrostatics
    api/waveguide
    api/periodic
+   api/eigenfrequency
    api/scattering
    api/antenna
    api/adaptivity

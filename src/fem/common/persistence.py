@@ -21,6 +21,7 @@ FORMAT = "fem-results"
 SCHEMA = "1.0"
 EM_CONVENTION = "exp(+i*omega*t)"
 _FAMILIES = {
+    "eigenfrequency": "fem.eigenfrequency",
     "antenna": "fem.antenna",
     "electrostatics": "fem.electrostatics",
     "waveguide_modes": "fem.waveguide",
@@ -61,14 +62,14 @@ def validate_envelope(handle, *, family, static=False):
                                    f"received {handle.attrs.get(name)!r}. Legacy archives are unsupported.")
     if "field_representation" not in handle.attrs or "dimension" not in handle.attrs or "result_kind" not in handle.attrs:
         raise PersistenceError("Incomplete FEM archive envelope.")
-    representations = {"antenna": "power-waves-and-huygens-currents",
+    representations = {"eigenfrequency": "physical-bloch-field", "antenna": "power-waves-and-huygens-currents",
         "waveguide_modes": "sampled-fields; exp(-i*beta*z)",
         "periodic_modes": "periodic-envelope", "plane_wave_scattering": "plane-wave-phasors",
         "electrostatics": "nodal-potential; nodal-and-cell-fields"}
     if handle.attrs["field_representation"] != representations[family]:
         raise PersistenceError("Incompatible spatial field representation.")
     dimension = handle.attrs["dimension"]
-    dimensions = {"antenna": (3,), "waveguide_modes": (1, 2), "periodic_modes": (0, 2, 3),
+    dimensions = {"eigenfrequency": (2, 3), "antenna": (3,), "waveguide_modes": (1, 2), "periodic_modes": (0, 2, 3),
                   "plane_wave_scattering": (2, 3), "electrostatics": (1, 2, 3)}
     if isinstance(dimension, (bool, np.bool_)) or not isinstance(dimension, (int, np.integer)) or dimension not in dimensions[family]:
         raise PersistenceError("Invalid archive mesh dimension.")
