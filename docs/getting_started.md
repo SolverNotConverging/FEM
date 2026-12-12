@@ -8,8 +8,8 @@ On Linux, Gmsh can also require the system OpenGL utility library (libGLU).
 ## Install
 
 ```sh
-git clone https://github.com/SolverNotConverging/Electromagnetics-FEM.git
-cd Electromagnetics-FEM
+git clone https://github.com/SolverNotConverging/FEM.git
+cd FEM
 python -m pip install -e ".[viewer]"
 ```
 

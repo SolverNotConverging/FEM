@@ -58,8 +58,8 @@ phase alignment and port references.
 For the example above, install FEM with the optional interactive viewer.
 
 ```sh
-git clone https://github.com/SolverNotConverging/Electromagnetics-FEM.git
-cd Electromagnetics-FEM
+git clone https://github.com/SolverNotConverging/FEM.git
+cd FEM
 python -m pip install -e ".[viewer]"
 ```
 

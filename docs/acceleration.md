@@ -149,8 +149,8 @@ host workspace. Metadata reports `gpu_resident`, `gpu_postprocessing`,
 
 The complete-solve comparison and cached CPU control both compare validated
 physical modes and include the adaptive estimate with zero refinements.
-[Resident GPU benchmark](https://github.com/SolverNotConverging/Electromagnetics-FEM/blob/main/benchmarks/resident_periodic_3d/README.md) ·
-[Cached CPU benchmark](https://github.com/SolverNotConverging/Electromagnetics-FEM/blob/main/benchmarks/resident_cached_cpu/README.md)
+[Resident GPU benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/resident_periodic_3d/README.md) ·
+[Cached CPU benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/resident_cached_cpu/README.md)
 
 ## Direct linear solves
 
@@ -160,7 +160,7 @@ excitations. cuDSS transfers and solves the excitation matrix in one batch. Asse
 port modes on CUDA and angular RCS evaluation. SPARTA also handles sparse port modes and scattering trace projections.
 For scattering and antennas, `result.solve_info["method"]` reports `cudss-direct`,
 `sparta-metal-direct`, `sparta-cpu-direct`, `pardiso-direct`, or `scipy-direct`.
-The [scattering benchmark](https://github.com/SolverNotConverging/Electromagnetics-FEM/blob/main/benchmarks/scattering_cudss/README.md) compares CPU and
+The [scattering benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/scattering_cudss/README.md) compares CPU and
 GPU fields, RCS and timings on the same mesh.
 
 ## Architecture compatibility
@@ -209,6 +209,6 @@ does not distribute its work across multiple GPUs.
 
 ## Measured CUDA versus SciPy performance
 
-See the [RTX 4070 Laptop / i9 benchmark](https://github.com/SolverNotConverging/Electromagnetics-FEM/blob/main/benchmarks/cuda_vs_scipy/README.md) for
+See the [RTX 4070 Laptop / i9 benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/cuda_vs_scipy/README.md) for
 current eigenvalue-stage, complete-solve and first-mesh timings, numerical checks
 and the recorded measurement data.

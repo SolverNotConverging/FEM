@@ -6,7 +6,7 @@ from the repository root. Write new runs under the ignored `outputs/` directory
 to keep the published measurements intact.
 
 The November suite was measured on 26 November 2026 using FEM
-[6ada998](https://github.com/SolverNotConverging/Electromagnetics-FEM/commit/6ada998737b0b08db4daf48a7c1de73a10671f92).
+[6ada998](https://github.com/SolverNotConverging/FEM/commit/6ada998737b0b08db4daf48a7c1de73a10671f92).
 
 ![Change in analytical observable error across seven problems after two refinement levels](amr_observables/results/overview.png)
 

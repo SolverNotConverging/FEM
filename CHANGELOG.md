@@ -1,19 +1,42 @@
 # Changelog
 
-## Unreleased
+## 3.0.0 — 2026-12-12
 
-- Preserve physical branches near the Bloch origin and guide cutoff. Report rejected
-  candidates and use full-path refinement changes to qualify sampled gaps.
-- Bind electrode and charge assignments to geometry IDs. Check reaction balance
-  and the backward error of each driven right-hand side.
-- Use zero-based mode indices. Report 3D periodic samples as cell means and weak
-  Gauss residuals as amplitudes. Operating frequency is read-only.
-- Write schema 2.0 archives with a unique ID, shared meshes and lazy sweep reads.
-  Regenerate older files. Inspect archives with `fem inspect`.
-- Select hardware by workload. Explicit accelerator requests require a usable
-  runtime. Batch CUDA port solves and invalidate mesh-bound sessions on edits.
-- Install `.[viewer]` for the interactive viewer or `.[vtk]` for PyVista alone.
-  Preserve axis units, compare fields on a common scale and export probes to CSV.
+### Upgrading from 2.x
+
+- Regenerate older result archives for schema 2.0. New archives share meshes,
+  load sweep cases on demand and support inspection with `fem inspect`.
+- Use zero-based mode indices. Antenna port channel ranks still start at one.
+  The configured frequency is read-only. For waveguide and periodic solvers,
+  pass `frequency=` to solve at another frequency.
+- Replace `track_modes=True` with `tracking=True` and pass custom options as
+  `tracking=fem.ModeTracking(...)`. Use `reference=` to continue from a previous
+  solve or a saved case.
+- Periodic solvers report the first Brillouin zone by default. Use
+  `selection=fem.ModeSelection(brillouin_zone="extended")` to target another
+  spatial harmonic. Pair finite-element coefficients with `mode.native_neff`.
+  The 3D solver reports cell means and weak Gauss residual amplitudes.
+- The interactive viewer is optional. Install the `viewer` extra for Qt and
+  PyVista or the `vtk` extra for scripted visualization and export.
+
+### Solver and viewer changes
+
+- Solve complex eigenfrequencies for cavities and Bloch bands in 2D and 3D.
+  Inspect rejected candidates and use refinement over the full path to check
+  sampled band gaps.
+- Follow branches through cutoff, crossings and remeshing. Symmetry and
+  longitudinal gradients separate degenerate modes. Procrustes transport
+  preserves the remaining subspaces and antenna port channels. Use
+  `case.branch_fields(i)` to inspect a transported field.
+- Classify periodic waves by longitudinal power and decay, screen fields
+  growing in the PML and keep branch identities across zone boundaries.
+- Bind electrode and charge assignments to geometry IDs. Check reaction
+  balance and the backward error of each driven right-hand side.
+- Select CPU and GPU backends by workload, including SPARTA on supported
+  hardware. Batch CUDA port solves and invalidate mesh-dependent sessions
+  after edits. Explicit backend requests require an available runtime.
+- Follow tracked branches in the viewer, compare fields on a common scale
+  and export probes to CSV.
 
 ## 2.2.1 — 2026-12-02
 
