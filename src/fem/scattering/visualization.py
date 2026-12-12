@@ -23,14 +23,15 @@ def field_views(result):
             if symbol == longitudinal or (result.incident_transverse if name == "incident" else result.scattered_transverse) is not None] + ["RCS"]
 
 
-def rcs_surface(result):
+def rcs_surface(result, *, sigma=None):
     """Radial distance and point colour both represent linear RCS in square metres."""
     import pyvista as pv
 
     surface = pv.Sphere(radius=1., theta_resolution=48, phi_resolution=25)
     directions = surface.points.astype(float)
     directions /= np.linalg.norm(directions, axis=1)[:, None]
-    sigma = result.radar_cross_section(directions)
+    if sigma is None:
+        sigma = result.radar_cross_section(directions)
     surface.points = directions * sigma[:, None]
     del surface.point_data["Normals"]
     surface.point_data["direction"] = directions
@@ -39,11 +40,11 @@ def rcs_surface(result):
     return surface
 
 
-def draw_3d(plotter, result, component, quantity, *, mesh_overlay=False, material=False):
+def draw_3d(plotter, result, component, quantity, *, mesh_overlay=False, material=False, sigma=None):
     if component == "RCS":
-        surface = rcs_surface(result)
+        surface = rcs_surface(result, sigma=sigma)
         if surface["RCS_m2"].any():
-            plotter.add_mesh(surface, scalars="RCS_m2", cmap="viridis", lighting=False,
+            plotter.add_mesh(surface, scalars="RCS_m2", cmap="viridis", lighting=False, name="pattern",
                              scalar_bar_args={"title": "RCS (m^2)", "fmt": "%.2g"})
         else:
             plotter.add_points(np.zeros((1, 3)), point_size=8)
@@ -58,7 +59,7 @@ def draw_3d(plotter, result, component, quantity, *, mesh_overlay=False, materia
 
 def draw_field_3d(plotter, result, component, quantity, *, mesh_overlay=False, material=False,
                   phase_deg=None, reuse_layers=False):
-    from fem.common.viewer import add_arrows, add_3d_overlays
+    from fem.common._view_scene import add_arrows, add_3d_overlays
 
     mesh = result.mesh_data
     if component == "Surface current":
@@ -134,7 +135,7 @@ def draw_planar_field(ax, result, component, quantity, *, phase_deg=None):
         return update
 
 
-def plot_result(result, *, component, quantity):
+def plot_result(result, *, component, quantity, sigma=None):
     if isinstance(component, str) and component.lower() == "rcs":
         component = "RCS"
     views = field_views(result)
@@ -166,7 +167,7 @@ def plot_result(result, *, component, quantity):
             angles = np.linspace(0, 2*np.pi, 361)
             ax = fig.add_subplot(*layout, index, projection="polar")
             directions = np.column_stack((np.cos(angles), np.sin(angles)))
-            ax.plot(angles, result.radar_cross_section(directions))
+            ax.plot(angles, result.radar_cross_section(directions) if sigma is None else sigma)
             ax.set_ylim(bottom=0)
             ax.set_title("Bistatic scattering width (m)")
         else:

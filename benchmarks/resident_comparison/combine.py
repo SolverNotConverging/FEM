@@ -18,7 +18,7 @@ def main():
         progress.append(json.loads((source/'progress.json').read_text()))
         rows.extend(json.loads((source/'summary.json').read_text()))
     first = metadata[0]
-    for item, state in zip(metadata, progress):
+    for item, state in zip(metadata, progress, strict=True):
         assert state['status'] == 'complete'
         assert all(c['exit_code'] == 0 for c in state['completed'])
         for key in ('commit', 'repeats', 'gpu_selection'):
@@ -28,7 +28,7 @@ def main():
     cases = [case for item in metadata for case in item['cases']]
     assert len({case['name'] for case in cases}) == len(cases)
     args.output.mkdir(parents=True, exist_ok=False)
-    for i, (source, item) in enumerate(zip(args.inputs, metadata)):
+    for i, (source, item) in enumerate(zip(args.inputs, metadata, strict=True)):
         shutil.copy2(source/'metadata.json', args.output/f'source_metadata_{i}.json')
         for case in item['cases']:
             destination = args.output/case['name']

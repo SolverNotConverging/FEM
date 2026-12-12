@@ -8,7 +8,7 @@ from skfem.helpers import dot
 from fem.common._cell_material import CellMaterial
 from fem.common.constants import EPSILON_0, MU_0
 from fem.common.tet_hcurl import tetrahedral_element
-from fem.periodic.assembly_2d import _dirichlet_facets
+from fem.mesh.periodic_traces import dirichlet_facets
 from fem.periodic.results import PeriodicSampledFields
 from ._constraints import PotentialGauge, prolongation, trace_constraints
 
@@ -64,7 +64,7 @@ class MaxwellSystem:
         self.samples = Basis(mesh, element, quadrature=(center, np.ones(1)))
         self.epsilon, self.mu, self.in_pml = self.coefficients(self.samples)
         eps, mu, _ = self.coefficients(basis)
-        facets = _dirichlet_facets(data, "TE" if self.vector else polarization)
+        facets = dirichlet_facets(data, "TE" if self.vector else polarization)
         self.constraints = trace_constraints(basis, pairs, vector=self.vector)
         self.fixed = basis.get_dofs(facets=facets).all()
         if self.vector:
@@ -113,6 +113,23 @@ class MaxwellSystem:
         a = bmat([[k, upper], [lower, None]], format="csr")
         b = block_diag((m, csr_matrix((q.shape[1], q.shape[1]))), format="csr")
         return a, b, p, k, m
+
+    def lossless_rayleigh(self, coeff, mass):
+        """Evaluate the nonnegative stiffness form before assembled cancellation.
+
+        At small Bloch phases a nearly constant field has gradient O(phase).
+        Its squared gradient remains accurate when subtracting shifted Ritz
+        values or multiplying the assembled stiffness loses all digits.
+        """
+        field = self.basis.interpolate(coeff)
+        eps, mu, _ = self.coefficients(self.basis)
+        if self.vector:
+            integrand = np.sum(abs(field.curl) ** 2 / mu.real, axis=0)
+        else:
+            weight = mu if self.polarization == "TE" else eps
+            integrand = abs(field.grad[0]) ** 2 / weight[2].real
+            integrand += abs(field.grad[1]) ** 2 / weight[0].real
+        return float(np.sum(integrand * self.basis.dx) / mass)
 
     def fields(self, coeff, frequency):
         sample = self.samples.interpolate(coeff)

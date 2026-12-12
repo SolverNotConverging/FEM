@@ -1,7 +1,8 @@
 # Getting started
 
 FEM supports Python 3.11–3.13 on Windows, Linux and macOS. FEM itself ships as a
-pure-Python wheel. Its dependencies include Gmsh, HDF5, PyVista and PySide6.
+pure-Python wheel. Its dependencies include Gmsh and HDF5. The optional
+`viewer` extra installs PyVista, PyVistaQt and PySide6.
 On Linux, Gmsh can also require the system OpenGL utility library (libGLU).
 
 ## Install
@@ -9,11 +10,14 @@ On Linux, Gmsh can also require the system OpenGL utility library (libGLU).
 ```sh
 git clone https://github.com/SolverNotConverging/Electromagnetics-FEM.git
 cd Electromagnetics-FEM
-python -m pip install -e .
+python -m pip install -e ".[viewer]"
 ```
 
-If you use uv, run `uv sync --locked` from the checkout and prefix commands with
-`uv run`.
+If you use uv, run `uv sync --locked --extra viewer` from the checkout and
+prefix commands with `uv run --extra viewer`. For batch solves and archive
+inspection, install the core with `python -m pip install -e .` and omit the
+`show()` call below. For scripted PyVista plots or VTK export without Qt,
+install `python -m pip install -e ".[vtk]"`.
 
 See the acceleration guide for the optional NVIDIA CUDA and MKL PARDISO extras.
 [CPU and GPU acceleration](acceleration.md)
@@ -66,9 +70,38 @@ Use `result.show()` for interactive inspection and `result.plot()` for a
 scripted plot. Depending on the family and field selection, `plot()` returns a
 Matplotlib figure or a PyVista plotter. The solver guides list the options.
 
+The interactive window requires a Qt display and OpenGL support. Use the
+same controls for a new result with `result.show()` or an archive with
+`fem.show("modes.h5")`. Keep a sweep archive in place while browsing it.
+The viewer opens the first case and reads further cases on demand.
+
 The viewer starts with **Mesh** and **Material** enabled. Toggle them to control
 the overlays, and use **Reset view** to fit the current selection. Modal viewers
-offer field components and vectors, and sweeps add a frequency selector.
+offer field components and vectors. In a sweep, select a field component to
+enable the case selector for frequencies or wavevectors.
+
+### Compare fields and inspect a solve
+
+- Choose **Solve details** to inspect the method, convergence status, residuals,
+  refinement history and materials recorded for the current case. A fixed
+  mesh has no refinement study. Check convergence before comparing results.
+- On a colour map, choose **Lock colour scale** before changing the mode or
+  frequency. The viewer remembers a separate range for each component,
+  quantity and phase convention. Clear the lock to rescale to the displayed data.
+- Choose **Probe / line cut** to pause playback and inspect the current field.
+  Enter coordinates in metres. **Probe start** returns the nearest recorded
+  sample. **Plot line** queries equally spaced points from start to end.
+  **Save CSV** includes the requested positions, sample positions, offsets
+  and values with units. The probe always returns the closest stored sample,
+  even outside the mesh. Inspect offsets near interfaces or gaps, since that
+  sample can lie across a boundary. Increasing the point count only samples
+  the line more densely. Vector readouts use the phasor norm or the
+  instantaneous norm shown during playback.
+- For a waveguide or periodic frequency sweep, choose **Dispersion**. In an
+  antenna **Frequency sweep** the frequency zoom carries over between dB and
+  phase. Each vertical axis keeps its own limits. Radiation patterns and radar
+  cross sections are computed in the background. Changing the view cancels
+  an unfinished calculation.
 
 Call `fem.load(path)` to reopen an archive in Python. You can also open or
 inspect it from the command line.

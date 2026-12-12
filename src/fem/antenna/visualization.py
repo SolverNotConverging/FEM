@@ -26,22 +26,13 @@ def _network_scale(quantity):
 def plot_sweep(sweep, quantity):
     transform, label = _network_scale(quantity)
     fig = Figure(figsize=(8, 5), layout="constrained")
-    channels = sweep[0].channels
+    channels = sweep.channels
     panels = 2 if len(channels) > 1 else 1
     network = fig.add_subplot(panels, 1, 1)
     f = sweep.frequencies / 1e9
-    receivers = dict.fromkeys(key for case in sweep for key in case.modal_s_parameters)
-    for dst, mode in receivers:
+    for (dst, mode), samples in sweep.modal_s_parameters.items():
         for j, (src, launch_mode) in enumerate(channels):
-            samples = np.array(
-                [
-                    r.modal_s_parameters[dst, mode][j]
-                    if (dst, mode) in r.modal_s_parameters
-                    else np.nan
-                    for r in sweep
-                ]
-            )
-            network.plot(f, transform(samples), ".-", label=f"{dst} {mode} ← {src} {launch_mode}")
+            network.plot(f, transform(samples[:, j]), ".-", label=f"{dst} {mode} ← {src} {launch_mode}")
     network.set(title="S-parameters", ylabel=label, xlabel="Frequency (GHz)")
     network.legend()
     if panels == 2:
@@ -58,7 +49,7 @@ def plot_network(case, quantity):
     fig = Figure(figsize=(8, 5), layout="constrained")
     ax = fig.subplots()
     names = [f"{p} {m}" for p, m in case.channels]
-    keys, rows = zip(*case.modal_s_parameters.items())
+    keys, rows = zip(*case.modal_s_parameters.items(), strict=True)
     values = transform(np.stack(rows))
     image = ax.imshow(values, cmap="viridis", aspect="auto")
     ax.set(
@@ -82,7 +73,7 @@ def plot_network(case, quantity):
     fig.colorbar(image, ax=ax, label=label)
     if len(names) > 1:
         labels = []
-        for (name, _), val in zip(case.channels, case.active_s_parameters):
+        for (name, _), val in zip(case.channels, case.active_s_parameters, strict=True):
             value = (
                 f"{_db(val):.2f} dB ∠ {np.angle(val, deg=True):.1f}°"
                 if np.isfinite(val)
@@ -116,10 +107,11 @@ def _phase_vectors(plotter, case, component, quantity, phase_deg):
 
 
 def draw_3d(
-    plotter, case, component, quantity, *, phase_deg=0.0, mesh_overlay=False, material=False
+    plotter, case, component, quantity, *, phase_deg=0.0, mesh_overlay=False, material=False,
+    pattern=None,
 ):
     import pyvista as pv
-    from fem.common.viewer import add_3d_overlays
+    from fem.common._view_scene import add_3d_overlays
 
     if component in VECTOR_FIELDS:
         if component == "Surface current":
@@ -136,7 +128,8 @@ def draw_3d(
         raise ConfigurationError(f"Unknown antenna view {component!r}.")
     sphere = pv.Sphere(radius=1.0, theta_resolution=48, phi_resolution=25)
     directions = np.asarray(sphere.points, dtype=float)
-    values = getattr(case.far_field(directions), PATTERNS[component])
+    values = (getattr(case.far_field(directions), PATTERNS[component]) if pattern is None
+              else pattern[PATTERNS[component]])
     if not np.isfinite(values).all() or not np.any(values):
         plotter.add_text(f"{component}: no measurable power")
     else:
@@ -144,7 +137,7 @@ def draw_3d(
         del sphere.point_data["Normals"]
         label = f"{component} (dBi)"
         sphere[label] = 10 * np.log10(np.maximum(values, 1e-15))
-        plotter.add_mesh(sphere, scalars=label, lighting=False, cmap="viridis")
+        plotter.add_mesh(sphere, scalars=label, lighting=False, cmap="viridis", name="pattern")
     plotter.add_axes()
     return "", None
 

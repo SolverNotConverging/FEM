@@ -42,7 +42,7 @@ def test_cuda_generalized_known_eigenvalues(cuda, singular_mass):
         a, b, target=10.2-.01j, count=3, ncv=32, backend="gpu", tolerance=1e-10)
     assert method == "cudss-shift-invert"
     np.testing.assert_allclose(np.sort_complex(actual), values[[8,9,10]], atol=1e-9)
-    for value, vector in zip(actual, vectors.T):
+    for value, vector in zip(actual, vectors.T, strict=True):
         assert np.linalg.norm(a @ vector - value * (b @ vector)) < 1e-8
 
 
@@ -53,7 +53,7 @@ def test_cuda_repeated_roots_retain_independent_vectors(cuda):
         ncv=24, tolerance=1e-9, backend="gpu")
     np.testing.assert_allclose(values, 1., atol=1e-8)
     assert np.linalg.matrix_rank(vectors, tol=1e-5) == 2
-    for value, vector in zip(values, vectors.T):
+    for value, vector in zip(values, vectors.T, strict=True):
         assert np.linalg.norm((diagonal - value) * vector) < 1e-8
 
 
@@ -91,6 +91,6 @@ def test_cuda_quadratic_complex_singular_mass_without_host_arpack(cuda, monkeypa
         a0, a1, a2, target=target, count=3, tolerance=1e-10, backend="gpu")
     for value in expected:
         assert np.min(abs(values - value)) < 1e-8
-    for value, vector in zip(values, vectors.T):
+    for value, vector in zip(values, vectors.T, strict=True):
         terms = [a0 @ vector, value * (a1 @ vector), value**2 * (a2 @ vector)]
         assert np.linalg.norm(sum(terms)) / sum(np.linalg.norm(t) for t in terms) < 1e-10

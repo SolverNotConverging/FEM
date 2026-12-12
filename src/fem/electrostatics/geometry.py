@@ -211,6 +211,7 @@ class PotentialRegion:
     name: str
     shape: Shape | str
     value: float
+    object_id: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -219,6 +220,7 @@ class ChargeRegion:
     name: str
     shape: Shape
     density: float
+    object_id: int | None = None
 
 
 class GeometryModel:
@@ -255,11 +257,11 @@ class GeometryModel:
 
     def _new_name(self, requested: str | None, prefix: str) -> tuple[int, str]:
         identity = self._next_id
-        self._next_id += 1
-        name = requested or f"{prefix}_{identity}"
+        name = f"{prefix}_{identity}" if requested is None else requested
         names = {item.name for item in (*self.materials, *self.potentials, *self.charges)}
-        if not name or name in names:
+        if not isinstance(name, str) or not name.strip() or name in names:
             raise GeometryError(f"geometry name {name!r} is empty or already used.")
+        self._next_id += 1
         return identity, name
 
     def validate_shape(self, shape: Shape) -> None:
@@ -273,7 +275,7 @@ class GeometryModel:
             if not isinstance(shape, CommonShape) or shape.dimension != 3:
                 raise GeometryError("3D electrostatics requires a solid region.")
             for (lo, hi), lower, upper in zip((self.x_span, self.y_span, self.z_span),
-                                               shape.bounds[::2], shape.bounds[1::2]):
+                                               shape.bounds[::2], shape.bounds[1::2], strict=True):
                 tol = 1e-13 * max(1., hi - lo)
                 if lower < lo - tol or upper > hi + tol:
                     raise GeometryError("shape lies outside the solver domain.")
@@ -311,6 +313,7 @@ class GeometryModel:
         value: float,
         *,
         name: str | None = None,
+        object_id: int | None = None,
     ) -> PotentialRegion:
         if isinstance(shape, str):
             allowed = {"left", "right"} if self.dim == 1 else {"left", "right", "bottom", "top", "outer"}
@@ -323,11 +326,12 @@ class GeometryModel:
             shape = shape.lower()
         else:
             self.validate_shape(shape)
-        numeric = float(value)
-        if not np.isfinite(numeric):
-            raise GeometryError("fixed potential must be finite.")
+        from fem.common.validation import finite_real
+        numeric = finite_real(value, "value")
+        if name == "outer":
+            raise GeometryError("The potential name 'outer' is reserved for the domain boundary.")
         identity, actual_name = self._new_name(name, "potential")
-        region = PotentialRegion(identity, actual_name, shape, numeric)
+        region = PotentialRegion(identity, actual_name, shape, numeric, object_id)
         self.potentials.append(region)
         self._changed()
         return region
@@ -338,13 +342,13 @@ class GeometryModel:
         density: float,
         *,
         name: str | None = None,
+        object_id: int | None = None,
     ) -> ChargeRegion:
         self.validate_shape(shape)
-        numeric = float(density)
-        if not np.isfinite(numeric):
-            raise GeometryError("charge density must be finite.")
+        from fem.common.validation import finite_real
+        numeric = finite_real(density, "density")
         identity, actual_name = self._new_name(name, "charge")
-        region = ChargeRegion(identity, actual_name, shape, numeric)
+        region = ChargeRegion(identity, actual_name, shape, numeric, object_id)
         self.charges.append(region)
         self._changed()
         return region

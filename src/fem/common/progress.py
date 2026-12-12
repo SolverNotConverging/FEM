@@ -23,10 +23,11 @@ def adaptation_samples(frequencies, selected):
     return np.union1d(samples, frequencies[-1:])
 
 
-def frequency_steps(frequencies):
+def frequency_steps(frequencies, *, descending=False):
     """Visit the adaptation frequency first; advance after each completed solve."""
     with tqdm(total=len(frequencies), desc="Frequency sweep", unit="freq") as bar:
-        for frequency in chain(frequencies[-1:], frequencies[:-1]):
+        order = reversed(frequencies) if descending else chain(frequencies[-1:], frequencies[:-1])
+        for frequency in order:
             bar.set_postfix_str(f"{frequency:g} Hz")
             yield float(frequency)
             bar.update()

@@ -38,7 +38,8 @@ def driven_residual(basis, coeff, primary_scale, derivative_scale, k, quadrature
         traces = []
         for side in (0, 1):
             face = cached(cache if len(facets) <= 4096 else None, (start, side),
-                          lambda: InteriorFacetBasis(mesh, basis.elem, facets=selected, side=side,
+                          lambda selected=selected, side=side: InteriorFacetBasis(
+                              mesh, basis.elem, facets=selected, side=side,
                               dofs=basis.dofs, intorder=quadrature_order, disable_doflocs=True))
             traces.append(fluxes(face, face.tind, include_incident=True))
         delta = traces[0][1] - traces[1][1]

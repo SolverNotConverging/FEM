@@ -382,7 +382,9 @@ def test_periodic_playback_restores_complex_bloch_factor_in_the_viewer(tmp_path,
             np.testing.assert_allclose(view._plotter.camera.direction, (0., -1., 0.))
             np.testing.assert_allclose(view._plotter.camera.up, (1., 0., 0.))
         import pyvista as pv
-        assert [view._component.itemText(i) for i in range(view._component.count())] == ["E", "H"]
+        assert [view._component.itemText(i) for i in range(view._component.count())] == [
+            "E", "H", "Ex", "Ey", "Ez", "Hx", "Hy", "Hz"
+        ]
         view._component.setCurrentText("E")
         view._app.processEvents()
         plotter = view._plotter
@@ -453,7 +455,7 @@ def test_periodic_2d_plot_projects_onto_xz_and_viewer_keeps_all_components(compo
     result = PeriodicModeSet([mode], frequency=1e9, period=1., dimension=2)
     object.__setattr__(result, '_mesh_snapshot', MeshSnapshot(points, [[0, 1, 2]], ('x', 'z'), {},
         {'element_tags': [1], 'physical_names': {1: 'background'}}))
-    from fem.common import viewer as viewer_module
+    from fem.common import _view_scene as viewer_module
     draw = viewer_module.add_arrows
     captured = {}
 
@@ -487,7 +489,7 @@ def test_periodic_2d_plot_projects_onto_xz_and_viewer_keeps_all_components(compo
 @pytest.mark.parametrize('component', ['Et', 'Ht'])
 def test_periodic_3d_transverse_arrows_zero_z(monkeypatch, component):
     from types import SimpleNamespace
-    from fem.common import viewer as module
+    from fem.common import _view_scene as module
     from fem.periodic import PeriodicSampledFields
 
     fields = PeriodicSampledFields([[.2, .2, .2]],

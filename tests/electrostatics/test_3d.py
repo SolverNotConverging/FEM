@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 import fem
-from fem.electrostatics.solver import EPSILON_0
+from fem import EPSILON_0
 
 
 def test_cross_component_permittivity_in_tetrahedral_stiffness():

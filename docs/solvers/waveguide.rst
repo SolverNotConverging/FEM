@@ -132,8 +132,8 @@ Key API
      - ``neff_guess=None``, ``num_modes=4``, ``direction='forward'``,
        ``eigensolver_tolerance=1e-10``, ``residual_tolerance=1e-8`` (2D) /
        ``1e-7`` (1D), ``backend='auto'``, ``max_refinements=2``,
-       ``adaptive_tolerance=0.05``, ``track_modes=False`` (2D),
-       ``track_options=None`` (2D)
+       ``adaptive_tolerance=0.05``, ``frequency=None``, ``selection=None``,
+       ``tracking=False``, ``reference=None``
      - Solve eigenmodes and return a ``ModeSet``. Omit ``neff_guess`` for an
        automatic material-based target.
    * - ``sweep``
@@ -175,7 +175,13 @@ eigenvalue problem for :math:`\beta = k_0 n_{\text{eff}}`:
 - **1D formulation:** ``ModeSolver1D`` uses quadratic nodal line elements by
   default and solves the squared-index eigenproblem for :math:`n_{\text{eff}}^2`,
   selecting the forward root by longitudinal power in the physical guide (or by
-  decay along :math:`+z` for evanescent modes).
+  decay along :math:`+z` for evanescent modes). At cutoff the action of the
+  physical pencil tends to zero. Its relative residual denominator has a
+  floor of the square root of machine epsilon times the normwise operator
+  scale. See ``solve_info["mode_diagnostics"]`` for the raw action residual,
+  screened residual and normwise backward error. If a closer branch fails
+  validation the solver retries through the available refinement budget
+  and raises an error if it remains unresolved.
 - **2D formulation:** ``ModeSolver2D`` uses second-order transverse Nédélec edge
   elements paired with quadratic scalar nodal elements for :math:`E_z` by
   default (pass ``element_order=1`` to ``mesh()`` for first order).
@@ -202,26 +208,45 @@ Execution, frequency sweeps, and acceleration
   centre when the budget allows), and reassembles on the final physical mesh for
   all frequencies. ``sweep.frequencies`` lists the frequencies in ascending
   order and ``sweep.neff`` contains one index array per frequency.
-- **CPU and GPU backends:** ``backend="auto"`` selects hybrid GPU Arnoldi with
-  CPU Ritz extraction when CUDA/cuDSS is available and falls back to CPU
-  with a warning otherwise. ``backend="gpu"`` requires resident CUDA Ritz
-  extraction. On CPU, sparse shift-invert uses MKL PARDISO when available and
-  SciPy otherwise. See
+- **CPU and GPU backends.** ``backend="auto"`` keeps small systems on CPU and
+  checks accelerator availability and memory for larger sparse systems.
+  Use ``backend="scipy"`` or ``backend="pardiso"`` for a specific CPU solver.
+  Dense solves use CPU LAPACK. ``backend="cuda-hybrid"`` uses CPU Ritz
+  extraction and ``backend="cuda-resident"`` uses CUDA Ritz extraction. See
   `CPU and GPU acceleration <../acceleration.md>`_.
 
 Symmetry identification and mode tracking in 2D
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 In symmetric waveguides (square or circular guides), degenerate modes can mix
-across meshes. Pass ``track_modes=True`` to ``ModeSolver2D.solve(...)`` to
+across meshes. Pass ``tracking=True`` to ``ModeSolver2D.solve(...)`` to
 identify symmetry sectors and maintain consistent mode IDs and phases across
 remeshing and adaptive refinement within the same solver instance:
 
-- ``track_options`` accepts any subset of: ``symmetry="auto"`` (detects centred
-  coordinate-aligned :math:`C_{nv}` subgroups for :math:`n = 1 \ldots 8`, or
-  accepts an explicit group like ``"C4v"`` or ``None`` for overlap-only
-  tracking), ``degeneracy_tolerance=1e-5``, ``overlap_threshold=0.5``, and
-  ``symmetry_tolerance=0.25``.
+- ``fem.ModeTracking`` accepts partial overrides. The initial search window
+  ``degeneracy_tolerance`` is ``1e-4`` for linear elements and ``1e-5`` for
+  quadratic elements, scaled by ``max(1, abs(neff))``. The defaults for
+  ``overlap_threshold`` and ``symmetry_tolerance`` are 0.5 and 0.25.
+  On a finer 2D mesh, if the gap shrinks by more than a factor of 1.1,
+  the tracker can widen the search up to ``1e-3`` using the two matched
+  effective-index changes. Set ``degeneracy_tolerance`` explicitly for a
+  fixed window. Inspect ``mesh_neff_change`` and ``candidate_tolerance``
+  in each mode's metadata to check the estimate.
+- ``symmetry="auto"`` checks concentric circular guides for :math:`C_{\infty v}`
+  and centred, coordinate-aligned :math:`C_{nv}` groups for :math:`n=1,\ldots,8`.
+  Use ``"Cinfv"`` or ``"C4v"`` to require a verified group, or ``None`` to
+  disable symmetry. For a circular bore, cylindrical field components sampled
+  on complete rings determine ``azimuthal_order``. Mirror parity selects a
+  basis within a doublet. Inspect ``symmetry_resolved`` before using that basis.
+  For a verified circular guide the automatic window extends to ``1e-3``
+  for linear elements or ``1e-4`` for quadratic elements when both fields
+  have at least 95% of their sampled electric energy in the same nonzero
+  angular order and share a polarization. A rotation tests closure of the span.
+  For repeated copies within a symmetry sector the solver compares
+  longitudinal field fractions and transverse gradients recovered from
+  Maxwell's curl equations. If only part of a multiplet remains tied, the
+  tracker transports that block separately and preserves previously resolved
+  modes. A first solve without a reference seeds a basis for any remaining tie.
 - Each tracked mode stores ``mode_id``, ``symmetry_irrep``, ``symmetry_partner``,
   ``tracking_overlap``, ``subspace_overlap``, ``longitudinal_electric_fraction``,
   and ``longitudinal_magnetic_fraction`` in ``mode.metadata``.
@@ -229,7 +254,76 @@ remeshing and adaptive refinement within the same solver instance:
   ``divergence_tolerance``; if a rotated basis fails validation, the solver
   retains the valid eigenvectors and records
   ``symmetry_projection="residual_rejected"``.
-- Geometry edits or ``track_modes=False`` clear the live tracking reference.
+- Geometry edits or ``tracking=False`` clear the live tracking reference.
+
+Continuing an independent solve
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Both waveguide solvers and both periodic propagation solvers accept a
+frequency override. This keeps the owner's configured frequency unchanged.
+A previous mode set enables tracking automatically, including after an
+archive reload. The following example crosses the TE10 cutoff.
+
+.. code-block:: python
+
+    import fem
+
+    guide = fem.ModeSolver2D(frequency=0.51*fem.C_0, x_range=1., y_range=.55)
+    guide.mesh(resolution=(9, 6), element_order=2)
+    options = dict(num_modes=1, neff_guess=.1-.1j, backend="cpu", max_refinements=0)
+    below = guide.solve(frequency=.49*fem.C_0, tracking=True, **options)
+    below.save("below.h5")
+    above = guide.solve(reference=fem.load("below.h5"), **options)
+    mode = above.by_id(below[0].mode_id)
+    print(mode.direction, mode.tracking.overlap)
+
+The tracker pairs right-decaying and forward branches across cutoff, and
+left-decaying and backward branches in the reverse direction. A reference
+must come from the same family and cover the same physical domain. On
+different meshes, reference fields are sampled at the nearest physical
+points and integrated with the current quadrature weights. Check the
+reported overlaps when meshes differ greatly or resolve thin features.
+
+Use ``selection=fem.ModeSelection(propagating_only=True)`` to exclude
+evanescent roots. The default forward selection retains modes decaying in
+positive z. Only ``direction="all"`` admits indeterminate roots. The 1D
+scalar formulation supports the forward branch only. The PML fraction and
+outer-to-inner RMS limits default to 0.5 and 1.1. Set either to ``None``
+to disable that individual check.
+
+Tracking a sweep
+~~~~~~~~~~~~~~~~
+
+Both waveguide solvers and both periodic mode solvers accept
+``sweep(frequencies=frequencies, tracking=True, ...)``. The eigenfrequency
+solvers accept the same option along a path of ``kpoints``. Without a reference, tracking starts
+at the sample with the fewest degeneracies and compares neighbouring physical
+electric and magnetic fields in both directions. It excludes PML samples.
+
+Use ``mode.mode_id`` to follow a branch independently of the mode's index.
+The smallest singular value of the overlap between orthonormal bases gives
+the worst principal cosine. Its square must reach ``overlap_threshold`` to
+carry the whole span forward. When individual vectors cannot be distinguished,
+``mode_id`` is ``None`` and ``mode.metadata["branch_ids"]`` lists the shared
+branches. A later split can recover those IDs. The dispersion plot marks
+unresolved samples with crosses and breaks the curves there. The viewer
+follows the selected branch when the rank changes. With an explicit
+reference the nearest frequency or wavevector anchors the sweep.
+
+``case.by_id(i)`` returns a resolved native mode. ``sweep.branch(i)`` leaves
+``None`` at unresolved or missing samples. ``case.branch_fields(i)`` returns
+the phase-aligned samples, including a transported vector when the whole
+span is trustworthy. For orthonormal frames with overlap
+:math:`Q_{new}^* Q_{old}=U \Sigma V^*`, the aligned frame is
+:math:`Q_{new}UV^*`. This unitary Procrustes rotation fixes a basis within
+a persistent degeneracy. The native fields, roots and residuals remain
+available separately. The archive stores the coefficients needed to
+continue from within such a span.
+
+``case.solve_info["mode_tracking"]`` stores the diagnostics in mode order,
+including ``tracking_status``, squared overlaps, and ``tracking_phase``.
+Multiply the native complex fields by that phase for a continuous phase
+convention along a matched branch. Saving a sweep preserves these records.
 
 Outputs, visualization, and persistence
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -244,11 +338,12 @@ exposes ``index``, ``neff``, ``beta``, ``alpha``, ``residual``, ``fields``, and
 **E** or **H** for full VTK vector arrows, or **Ex**, **Ey**, **Ez**, **Hx**,
 **Hy**, **Hz** for scalar profiles/maps with ``real``, ``imag``, ``magnitude``,
 or ``phase``. Click **Animate phase** or set **Phase** (degrees) to step through
-one harmonic cycle with fixed arrow and colour scales. For a standalone
+one harmonic cycle with fixed arrow and colour scales. Frequency sweeps
+offer a **Dispersion** view for every guide geometry. For a standalone
 rotatable vector window, call ``modes.plot(component="H vector", quantity="real").show()``.
 
 **Persistence:** ``modes.save(path)`` and ``sweep.save(path)`` write atomic
-``fem-results`` HDF5 archives (schema ``1.0``). Reopen them with
+``fem-results`` HDF5 archives (schema ``2.0``). Reopen them with
 ``fem.load(path)`` or ``fem view path.h5``. A loaded sweep reads each case
 on demand.
 
@@ -357,9 +452,9 @@ To track degenerate modes in a square waveguide across mesh refinements:
         frequency=12e9, x_range=20e-3, y_range=20e-3, boundary=fem.materials.PEC,
     )
     solver.mesh("Normal")
-    first = solver.solve(num_modes=4, track_modes=True, track_options={"symmetry": "C4v"}, max_refinements=0, backend="auto")
+    first = solver.solve(num_modes=4, tracking=fem.ModeTracking(symmetry="C4v"), max_refinements=0, backend="auto")
     solver.refine(1.5)
-    second = solver.solve(num_modes=4, track_modes=True, track_options={"symmetry": "C4v"}, max_refinements=0, backend="auto")
+    second = solver.solve(num_modes=4, tracking=fem.ModeTracking(symmetry="C4v"), max_refinements=0, backend="auto")
     for mode in second:
         print(mode.metadata["mode_id"], mode.metadata["symmetry_irrep"],
               mode.metadata["symmetry_partner"], mode.metadata["tracking_overlap"])

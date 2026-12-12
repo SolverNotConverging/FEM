@@ -173,8 +173,8 @@ def test_uniform_guide_returns_reciprocal_aliases() -> None:
     assert {mode.direction for mode in result} == {"forward", "backward"}
 
 
-@pytest.mark.slow
-def test_lossy_longitudinal_bilayer_matches_transfer_matrix() -> None:
+@pytest.mark.parametrize("method", ["sparse", pytest.param("dense", marks=pytest.mark.slow)])
+def test_lossy_longitudinal_bilayer_matches_transfer_matrix(method) -> None:
     frequency = 10e9
     period = 5e-3
     thickness = period / 2.0
@@ -198,29 +198,29 @@ def test_lossy_longitudinal_bilayer_matches_transfer_matrix() -> None:
     solver = PeriodicModeSolver2D(frequency=frequency, x_range=(0.0, 0.004), z_range=(0.0, period), polarization='TE', boundary=materials.PMC, background_material=materials.Material(epsilon=epsilon_1, mu=1.0))
     solver.add_rectangle(x_range=(0.0, 0.004), z_range=(thickness, period), material=materials.Material(epsilon=epsilon_2, mu=1.0))
     solver.mesh(max_element_size=0.0004)
-    mode = solver.solve(max_refinements=0, direction='all', eigensolver='dense', num_modes=1, neff_guess=expected)[0]
+    mode = solver.solve(max_refinements=0, direction='all', eigensolver=method, num_modes=1, neff_guess=expected)[0]
     assert mode.neff == pytest.approx(expected, rel=3e-4, abs=3e-5)
     assert mode.neff.imag < 0.0
     assert mode.residual is not None and mode.residual < 1e-9
 
 
-@pytest.mark.slow
-def test_transverse_pml_has_passive_sign_and_converges() -> None:
+@pytest.mark.parametrize("method", ["sparse", pytest.param("dense", marks=pytest.mark.slow)])
+def test_transverse_pml_has_passive_sign_and_converges(method) -> None:
     roots: list[complex] = []
     for maximum in (2.0e-3, 1.0e-3):
         solver = PeriodicModeSolver2D(frequency=15e9, x_range=(0.0, 0.02), z_range=(0.0, 0.005), polarization='TE')
         solver.add_pml(thickness=0.003, direction='x', sigma_max=3.0)
         solver.mesh(max_element_size=maximum)
         guess = .887 - .047j
-        mode = solver.solve(max_refinements=0, direction='all', eigensolver='dense', num_modes=1, neff_guess=guess)[0]
+        mode = solver.solve(max_refinements=0, direction='all', eigensolver=method, num_modes=1, neff_guess=guess)[0]
         assert mode.neff.imag < 0.0
         assert mode.gamma.real > 0.0
         assert 0.0 < mode.pml_fraction < 1.0
         assert mode.metadata["pml_rms_ratio"] <= 1.1
         if maximum == 2.0e-3:
             with pytest.raises(SolverError, match=r"PML=[1-9]"):
-                solver.solve(max_refinements=0, direction='all', eigensolver='dense', max_pml_fraction=0.0, num_modes=1, neff_guess=guess)
-            unfiltered = solver.solve(max_refinements=0, direction='all', eigensolver='dense', max_pml_fraction=None, num_modes=1, neff_guess=guess)[0]
+                solver.solve(max_refinements=0, direction='all', eigensolver=method, max_pml_fraction=0.0, num_modes=1, neff_guess=guess)
+            unfiltered = solver.solve(max_refinements=0, direction='all', eigensolver=method, max_pml_fraction=None, num_modes=1, neff_guess=guess)[0]
             assert unfiltered.pml_fraction == pytest.approx(mode.pml_fraction)
         roots.append(mode.neff)
     assert abs(roots[1] - roots[0]) / abs(roots[1]) < 1.5e-2

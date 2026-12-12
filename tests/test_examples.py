@@ -12,6 +12,7 @@ from shutil import copyfile
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import fem
@@ -51,10 +52,13 @@ def test_example_meshes_solves_and_saves_before_display(path):
              and isinstance(n.func, ast.Attribute) and isinstance(n.func.value, ast.Name)]
     solver_calls = [n for n in calls if n.func.value.id == "solver"]
     mesh, = [n for n in solver_calls if n.func.attr == "mesh"]
-    solve, = [n for n in solver_calls if n.func.attr in ("solve", "sweep")]
-    assert any(k.arg == "backend" for k in solve.keywords), path.name
-    budget, = [k.value for k in solve.keywords if k.arg == "max_refinements"]
-    assert isinstance(ast.literal_eval(budget), int) and ast.literal_eval(budget) >= 0
+    solves = sorted((n for n in solver_calls if n.func.attr in ("solve", "sweep")), key=lambda n:n.lineno)
+    assert solves and mesh.lineno < solves[0].lineno
+    for call in solves:
+        assert any(k.arg == "backend" for k in call.keywords), path.name
+        budget, = [k.value for k in call.keywords if k.arg == "max_refinements"]
+        assert isinstance(ast.literal_eval(budget), int) and ast.literal_eval(budget) >= 0
+    solve = solves[-1]
     assignment, = [n for n in ast.walk(tree) if isinstance(n, ast.Assign) and n.value is solve]
     result = assignment.targets[0].id
     save, = [n for n in calls if n.func.value.id == result and n.func.attr == "save"]
@@ -81,7 +85,8 @@ def test_postprocessor_default_matches_example_archive(path, monkeypatch):
     example = family / (archive.parent.name + ".py")
     calls = [n for n in ast.walk(ast.parse(example.read_text(encoding="utf-8")))
              if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "save"]
-    save, = calls
+    # A continuation example can save a seed before the final result.
+    save = max(calls, key=lambda call: call.lineno)
     filename = save.args[0].right
     if example.stem == "2d_dielectric_cylinder":
         assert archive.name in ("TE.h5", "TM.h5")
@@ -99,6 +104,8 @@ def test_modal_examples_select_forward_propagation_and_explicit_open_faces():
         for call in calls:
             keywords = {kw.arg: kw.value for kw in call.keywords}
             if call.func.attr in ("solve", "sweep"):
+                if "selection" in keywords:
+                    keywords = {kw.arg:kw.value for kw in keywords["selection"].keywords}
                 assert ast.literal_eval(keywords["direction"]) == "forward", path.name
             if call.func.attr == "add_pml":
                 values = {name: ast.literal_eval(value) for name, value in keywords.items()
@@ -139,6 +146,12 @@ def test_example_runs(path, monkeypatch, tmp_path):
     for filename in filenames:
         result = fem.load(folder / filename)
         assert callable(result.show)
+        if path.stem == "2d_uniform_cell_dispersion":
+            branch = result.branch(0)
+            assert all(m.direction == "forward" and m.power.real > 0 for m in branch)
+            assert branch[0].beta.real > 0 > branch[-1].beta.real
+            assert all(-np.pi <= m.beta.real*m.period < np.pi for m in branch)
+            assert (folder / "dispersion.png").is_file()
         if path.stem.startswith("2d_leaky_slab"):
             cases = result if "dispersion" in path.stem else [result]
             for case in cases:

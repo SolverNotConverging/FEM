@@ -64,7 +64,7 @@ def compare(levels=(8, 16, 32), element_order=2):
             capacitance='', exact_capacitance='', capacitance_units='',
             relative_capacitance_error='', relative_energy_error='',
         ))
-        profiles = [dict(x_m=xi, exact_potential_v=vi, fem_potential_v=ui) for xi, vi, ui in zip(x, exact, numerical)]
+        profiles = [dict(x_m=xi, exact_potential_v=vi, fem_potential_v=ui) for xi, vi, ui in zip(x, exact, numerical, strict=True)]
         print(f'Target L/h={level:2}: charged-potential relative L2 error={relative_l2:.3e}', flush=True)
     return rows, profiles
 

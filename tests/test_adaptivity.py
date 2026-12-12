@@ -40,21 +40,24 @@ def test_modal_sweep_archive_dispersion_and_field_view(kind, count, tmp_path):
     loaded = fem.load(sweep.save(tmp_path / "sweep.h5"))
     np.testing.assert_array_equal(loaded.frequencies, frequencies)
     assert type(sweep) is type(loaded)
-    for original, saved in zip(sweep, loaded):
+    for original, saved in zip(sweep, loaded, strict=True):
         np.testing.assert_allclose(saved.neff, original.neff)
     viewer = loaded.show(block=False)
     try:
         if kind == "periodic":
-            assert [viewer._component.itemText(i) for i in range(viewer._component.count())] == ["E", "H"]
+            assert [viewer._component.itemText(i) for i in range(viewer._component.count())] == [
+                "E", "H", "Ex", "Ey", "Ez", "Hx", "Hy", "Hz", "Dispersion"
+            ]
             assert viewer._component.currentText() == "E" and viewer._plotter is not None
-            axes = loaded.plot_dispersion().axes
+            viewer._component.setCurrentText("Dispersion")
+            axes = viewer._canvas.figure.axes
         else:
             assert viewer._component.currentText() == "E"
             assert viewer._mesh.isChecked() and viewer._material.isChecked()
             viewer._component.setCurrentText("Dispersion")
             axes = viewer._canvas.figure.axes
         expected = np.asarray([case.neff[0] for case in sweep])
-        for axis, values in zip(axes, (expected.real, expected.imag)):
+        for axis, values in zip(axes, (expected.real, expected.imag), strict=True):
             if kind == "periodic":
                 shown = axis.collections[0].get_offsets()
                 np.testing.assert_allclose(shown[:, 0], frequencies / 1e9)
@@ -322,7 +325,7 @@ def test_thin_periodic_pml_is_sampled_and_changes_the_pencil():
     solver.add_pml(thickness=.001, direction="x")
     mesh = solver.mesh()
     x = solver.system.basis.global_coordinates()[0] / solver.k0
-    for a, b in zip(np.linspace(0, .001, 4)[:-1], np.linspace(0, .001, 4)[1:]):
+    for a, b in zip(np.linspace(0, .001, 4)[:-1], np.linspace(0, .001, 4)[1:], strict=True):
         assert ((a < x) & (x < b)).all(axis=1).any()
         assert ((1-b < x) & (x < 1-a)).all(axis=1).any()
     vacuum = assemble_periodic_system_2d(mesh, polarization="TE", frequency=c, k0=solver.k0,
@@ -562,7 +565,7 @@ def test_periodic_3d_refinement_preserves_narrow_gap():
 @pytest.mark.parametrize("dim", [2, 3])
 def test_mmg_directional_adaptation_preserves_charge_and_tags(dim):
     import fem
-    from fem.electrostatics.solver import EPSILON_0
+    from fem import EPSILON_0
     shape = shapes.Rectangle if dim == 2 else shapes.Box
     solver = fem.ElectrostaticSolver(dim=dim)
     slab = shape(bounds=((.4, .6),) + ((0., 1.),)*(dim-1))
@@ -722,7 +725,7 @@ def test_modal_weights_select_local_error_and_keep_requested_spectrum():
 
 def test_driven_refinement_marks_only_physical_cells_in_selected_region(monkeypatch):
     from fem import ScatteringSolver2D
-    from fem.scattering import meshing
+    from fem.mesh import radiation as meshing
 
     solver = ScatteringSolver2D(frequency=c, x_range=(-1., 1.), y_range=(-1., 1.))
     mesh = solver.mesh("Coarse")

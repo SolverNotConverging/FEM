@@ -1,12 +1,11 @@
 """Data-only electrostatic archives and Matplotlib inspection."""
 from dataclasses import fields
 from pathlib import Path
-import h5py
 import numpy as np
 
 from fem.common import MeshSnapshot
 from fem.common.errors import PersistenceError, ConfigurationError
-from fem.common.persistence import atomic_h5, write_envelope, validate_envelope, write_value, read_value
+from fem.common.persistence import atomic_h5, write_envelope, read_archive, write_value, read_value
 from .results import ElectrostaticResult
 
 
@@ -14,22 +13,19 @@ def save_result(result, path):
     mesh = result.mesh_data
     payload = {item.name: getattr(result, item.name) for item in fields(result) if item.name != "mesh"}
     with atomic_h5(path) as handle:
-        write_envelope(handle, family="electrostatics", kind="potential", dimension=len(mesh.axes),
-                       representation="nodal-potential; nodal-and-cell-fields", static=True)
+        write_envelope(handle, family="electrostatics", kind="potential", dimension=len(mesh.axes))
         write_value(handle, "mesh", mesh)
         write_value(handle, "result", payload)
-    return Path(path)
+    return Path(path).expanduser().resolve()
 
 
 def load_result(path):
-    try:
-        with h5py.File(path, "r") as handle:
-            validate_envelope(handle, family="electrostatics", static=True)
-            registry = {"MeshSnapshot": MeshSnapshot}
-            mesh = read_value(handle["mesh"], registry)
-            return ElectrostaticResult(mesh=mesh, **read_value(handle["result"], registry))
-    except (OSError, KeyError, TypeError, ValueError) as exc:
-        raise PersistenceError(f"Cannot load electrostatic result from {path}: {exc}") from exc
+    with read_archive(path, family="electrostatics") as handle:
+        registry = {"MeshSnapshot": MeshSnapshot}
+        mesh = read_value(handle["mesh"], registry)
+        if not isinstance(mesh, MeshSnapshot) or len(mesh.axes) != handle.attrs["dimension"]:
+            raise PersistenceError("Invalid electrostatic mesh dimension.")
+        return ElectrostaticResult(mesh=mesh, **read_value(handle["result"], registry))
 
 
 def viewer_components(result):

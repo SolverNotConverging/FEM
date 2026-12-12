@@ -1,8 +1,7 @@
-"""Conforming Gmsh meshes with material provenance and PEC cavities."""
+"""Shared conforming radiation boxes for scattering and antenna problems."""
 from dataclasses import asdict, replace
 from collections.abc import Mapping
-from threading import RLock
-from uuid import uuid4
+from fem.mesh.gmsh_session import gmsh_session
 
 import numpy as np
 from skfem import MeshTet, MeshTri
@@ -21,7 +20,6 @@ from fem.adaptivity._budget import check_candidate
 from fem.adaptivity.marking import RFAdaptivityMixin
 from fem.common._mesh_sizing import append_size_view, curve_size_fields, nodal_size_targets, preset_edge, size_view
 
-_lock = RLock()
 
 
 class RadiationBoxSolver(RFAdaptivityMixin, ElectromagneticSolverMixin):
@@ -277,13 +275,13 @@ def _local_sizes(gmsh, refinements, origin, scale, size, view, material_entities
     for shape, local in refinements:
         if isinstance(shape, shapes.Circle):
             tag = fields.add("Ball")
-            for axis, center in zip("XYZ", (shape.center - origin) * scale):
+            for axis, center in zip("XYZ", (shape.center - origin) * scale, strict=False):
                 fields.setNumber(tag, axis + "Center", center)
             fields.setNumber(tag, "Radius", shape.radius * scale)
         else:
             tag = fields.add("Box")
             limits = (np.reshape(shape.bounds, (-1, 2)) - origin[:, None]) * scale
-            for axis, (lo, hi) in zip("XYZ", limits):
+            for axis, (lo, hi) in zip("XYZ", limits, strict=False):
                 fields.setNumber(tag, axis + "Min", lo)
                 fields.setNumber(tag, axis + "Max", hi)
         fields.setNumber(tag, "VIn", min(local, size) * scale)
@@ -308,163 +306,145 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port
     box = (shapes.Rectangle if dim == 2 else shapes.Box)(bounds=ranges)
     origin = np.array(ranges)[:, 0]
     scale = 1 / max(b - a for a, b in ranges)
-    with _lock:
-        owned = not gmsh.isInitialized()
-        if owned:
-            gmsh.initialize(interruptible=False)
-        previous = gmsh.model.getCurrent()
+    with gmsh_session(gmsh):
+        view = None
         # The quadratic scalar solution can resolve a curved scatterer's field
         # before a 24-segment polygon resolves its backscatter.
         curvature_points = 48 if dim == 2 and material_aware else 24
         options = {"General.Terminal": 0, "Mesh.MeshSizeMax": size * scale,
                    "Mesh.MeshSizeMin": 0, "Mesh.MeshSizeFromCurvature": curvature_points,
                    "Mesh.ElementOrder": 1, "Mesh.RecombineAll": 0}
-        saved = {key: gmsh.option.getNumber(key) for key in options}
-        gmsh.model.add("scattering-" + uuid4().hex)
-        view = None
-        try:
-            for key, value in options.items():
-                gmsh.option.setNumber(key, value)
-            domain = add_shape(gmsh, box, origin, scale)
-            targets = [add_shape(gmsh, shape, origin, scale) for shape, _ in regions]
-            labels_in = list(range(len(targets) + 1))
-            if interior_box is not None:
-                # A conforming vacuum interface for antenna Huygens integration.
-                targets.insert(0, add_shape(gmsh, interior_box, origin, scale))
-                labels_in.insert(0, 0)
-            gap_entities = {}
-            gap_inputs = {}
-            for name, gap in port_gaps.items():
-                gap_inputs[len(targets) + 1] = name
-                targets.append(add_shape(gmsh, gap, origin, scale))
-                labels_in.append(0)
-            owners = {}
-            if targets:
-                _, provenance = gmsh.model.occ.fragment([domain], targets)
-                for source, (index, fragments) in enumerate(zip(labels_in, provenance, strict=True)):
-                    if source in gap_inputs:
-                        for entity in fragments:
-                            if entity[0] == dim:
-                                gap_entities.setdefault(entity, []).append(gap_inputs[source])
-                        continue
+        for key, value in options.items():
+            gmsh.option.setNumber(key, value)
+        domain = add_shape(gmsh, box, origin, scale)
+        targets = [add_shape(gmsh, shape, origin, scale) for shape, _ in regions]
+        labels_in = list(range(len(targets) + 1))
+        if interior_box is not None:
+            # A conforming vacuum interface for antenna Huygens integration.
+            targets.insert(0, add_shape(gmsh, interior_box, origin, scale))
+            labels_in.insert(0, 0)
+        gap_entities = {}
+        gap_inputs = {}
+        for name, gap in port_gaps.items():
+            gap_inputs[len(targets) + 1] = name
+            targets.append(add_shape(gmsh, gap, origin, scale))
+            labels_in.append(0)
+        owners = {}
+        if targets:
+            _, provenance = gmsh.model.occ.fragment([domain], targets)
+            for source, (index, fragments) in enumerate(zip(labels_in, provenance, strict=True)):
+                if source in gap_inputs:
                     for entity in fragments:
                         if entity[0] == dim:
-                            owners[entity] = index
-            else:
-                owners[domain] = 0
-            gmsh.model.occ.synchronize()
-            if adaptive_sizes is not None:
-                view = size_view(gmsh, adaptive_sizes, origin, scale)
-            material_entities = {}
-            ids = curve_size_fields(gmsh, geometry_tolerance, scale, size, surfaces=dim == 3)
-            conductors = []
+                            gap_entities.setdefault(entity, []).append(gap_inputs[source])
+                    continue
+                for entity in fragments:
+                    if entity[0] == dim:
+                        owners[entity] = index
+        else:
+            owners[domain] = 0
+        gmsh.model.occ.synchronize()
+        if adaptive_sizes is not None:
+            view = size_view(gmsh, adaptive_sizes, origin, scale)
+        material_entities = {}
+        ids = curve_size_fields(gmsh, geometry_tolerance, scale, size, surfaces=dim == 3)
+        conductors = []
+        for entity, owner in owners.items():
+            if not owner:
+                continue
+            material = regions[owner - 1][1]
+            if material == materials.PEC or isinstance(material, (materials.GoodConductor, materials.SurfaceImpedance)):
+                conductors.append(entity)
+            elif resolve_skin_depth and isinstance(material, materials.Material):
+                k_imag = abs(np.sqrt(complex(np.prod(bulk_values(material, form="scalar")))).imag)
+                if k_imag > 0:
+                    half_depth = wavelength / (4 * np.pi * k_imag)
+                    if half_depth < size:
+                        faces = gmsh.model.getBoundary([entity], oriented=False)
+                        if faces:
+                            ids.append(_boundary_transition(gmsh, faces, half_depth * scale, size * scale))
+                            # Enforce the cap directly on the CAD face even between distance-field samples.
+                            boundary_size = gmsh.model.mesh.field.add("Constant")
+                            gmsh.model.mesh.field.setNumbers(boundary_size, "CurvesList" if dim == 2 else "SurfacesList",
+                                                            [tag for _, tag in faces])
+                            gmsh.model.mesh.field.setNumber(boundary_size, "VIn", half_depth * scale)
+                            gmsh.model.mesh.field.setNumber(boundary_size, "VOut", size * scale)
+                            ids.append(boundary_size)
+        if material_aware:
+            if conductors:
+                faces = gmsh.model.getBoundary(conductors, combined=True, oriented=False)
+                edges = (faces if dim == 2 else
+                         sorted({edge for face in faces for edge in gmsh.model.getBoundary([face], oriented=False)}))
+                if edges:
+                    ids.append(_boundary_transition(gmsh, edges, .5 * size * scale, size * scale))
+            for bounds in (*port_apertures, *(gap.bounds for gap in port_gaps.values())):
+                limits = (np.asarray(bounds).reshape(dim, 2) - origin[:, None]) * scale
+                widths = np.ptp(limits, axis=1)
+                local = min(.7 * size * scale, widths[widths > 0].min() / 3)
+                field = gmsh.model.mesh.field.add("Box")
+                for axis, (lo, hi) in zip("XYZ", limits, strict=False):
+                    gmsh.model.mesh.field.setNumber(field, axis + "Min", lo - local / 2)
+                    gmsh.model.mesh.field.setNumber(field, axis + "Max", hi + local / 2)
+                for key, value in (("VIn", local), ("VOut", size * scale), ("Thickness", size * scale)):
+                    gmsh.model.mesh.field.setNumber(field, key, value)
+                ids.append(field)
             for entity, owner in owners.items():
-                if not owner:
-                    continue
-                material = regions[owner - 1][1]
-                if material == materials.PEC or isinstance(material, (materials.GoodConductor, materials.SurfaceImpedance)):
-                    conductors.append(entity)
-                elif resolve_skin_depth and isinstance(material, materials.Material):
-                    k_imag = abs(np.sqrt(complex(np.prod(bulk_values(material, form="scalar")))).imag)
-                    if k_imag > 0:
-                        half_depth = wavelength / (4 * np.pi * k_imag)
-                        if half_depth < size:
-                            faces = gmsh.model.getBoundary([entity], oriented=False)
-                            if faces:
-                                ids.append(_boundary_transition(gmsh, faces, half_depth * scale, size * scale))
-                                # Enforce the cap directly on the CAD face even between distance-field samples.
-                                boundary_size = gmsh.model.mesh.field.add("Constant")
-                                gmsh.model.mesh.field.setNumbers(boundary_size, "CurvesList" if dim == 2 else "SurfacesList",
-                                                                [tag for _, tag in faces])
-                                gmsh.model.mesh.field.setNumber(boundary_size, "VIn", half_depth * scale)
-                                gmsh.model.mesh.field.setNumber(boundary_size, "VOut", size * scale)
-                                ids.append(boundary_size)
-            if material_aware:
-                if conductors:
-                    faces = gmsh.model.getBoundary(conductors, combined=True, oriented=False)
-                    edges = (faces if dim == 2 else
-                             sorted({edge for face in faces for edge in gmsh.model.getBoundary([face], oriented=False)}))
-                    if edges:
-                        ids.append(_boundary_transition(gmsh, edges, .5 * size * scale, size * scale))
-                for bounds in (*port_apertures, *(gap.bounds for gap in port_gaps.values())):
-                    limits = (np.asarray(bounds).reshape(dim, 2) - origin[:, None]) * scale
-                    widths = np.ptp(limits, axis=1)
-                    local = min(.7 * size * scale, widths[widths > 0].min() / 3)
-                    field = gmsh.model.mesh.field.add("Box")
-                    for axis, (lo, hi) in zip("XYZ", limits):
-                        gmsh.model.mesh.field.setNumber(field, axis + "Min", lo - local / 2)
-                        gmsh.model.mesh.field.setNumber(field, axis + "Max", hi + local / 2)
-                    for key, value in (("VIn", local), ("VOut", size * scale), ("Thickness", size * scale)):
-                        gmsh.model.mesh.field.setNumber(field, key, value)
-                    ids.append(field)
-                for entity, owner in owners.items():
-                    if owner:
-                        material = regions[owner - 1][1]
-                        if isinstance(material, materials.Material):
-                            material_entities[entity] = np.sqrt(abs(np.prod(bulk_values(material, form="scalar"))))
-            _local_sizes(gmsh, refinements, origin, scale, size, view, material_entities, ids)
+                if owner:
+                    material = regions[owner - 1][1]
+                    if isinstance(material, materials.Material):
+                        material_entities[entity] = np.sqrt(abs(np.prod(bulk_values(material, form="scalar"))))
+        _local_sizes(gmsh, refinements, origin, scale, size, view, material_entities, ids)
+        if cad_point_size is not None:
+            # Explicit CAD vertex lengths replace Gmsh's automatic point sizing.
+            # Apply the finest adjacent material last at shared vertices.
+            gmsh.model.mesh.setSize(gmsh.model.getEntities(0), min(size, cad_point_size) * scale)
+            for entity, index in sorted(material_entities.items(), key=lambda item: item[1]):
+                if index > 1:
+                    vertices = gmsh.model.getBoundary([entity], recursive=True, oriented=False)
+                    gmsh.model.mesh.setSize(vertices, min(cad_point_size, size/index) * scale)
+        # Resolve the finite terminal separation locally even when the air box
+        # is meshed at a much larger fraction of a wavelength.
+        for gap in port_gaps.values():
+            limits = (np.asarray(gap.bounds).reshape(3, 2) - origin[:, None]) * scale
+            padding = 1e-7
+            points = gmsh.model.getEntitiesInBoundingBox(
+                *(limits[:, 0] - padding), *(limits[:, 1] + padding), dim=0)
+            gap_size = min(size * scale, np.min(np.diff(limits)) / 2)
             if cad_point_size is not None:
-                # Explicit CAD vertex lengths replace Gmsh's automatic point sizing.
-                # Apply the finest adjacent material last at shared vertices.
-                gmsh.model.mesh.setSize(gmsh.model.getEntities(0), min(size, cad_point_size) * scale)
-                for entity, index in sorted(material_entities.items(), key=lambda item: item[1]):
-                    if index > 1:
-                        vertices = gmsh.model.getBoundary([entity], recursive=True, oriented=False)
-                        gmsh.model.mesh.setSize(vertices, min(cad_point_size, size/index) * scale)
-            # Resolve the finite terminal separation locally even when the air box
-            # is meshed at a much larger fraction of a wavelength.
-            for gap in port_gaps.values():
-                limits = (np.asarray(gap.bounds).reshape(3, 2) - origin[:, None]) * scale
-                padding = 1e-7
-                points = gmsh.model.getEntitiesInBoundingBox(
-                    *(limits[:, 0] - padding), *(limits[:, 1] + padding), dim=0)
-                gap_size = min(size * scale, np.min(np.diff(limits)) / 2)
-                if cad_point_size is not None:
-                    for point, current in zip(points, gmsh.model.mesh.getSizes(points)):
-                        gmsh.model.mesh.setSize([point], min(current, gap_size) if current > 0 else gap_size)
-                else:
-                    gmsh.model.mesh.setSize(points, gap_size)
-            gmsh.model.mesh.generate(dim)
-            if adaptive_sizes is not None:
-                from fem.adaptivity.remeshing import adapt_cad_interiors
-                adapt_cad_interiors(gmsh, dim, adaptive_sizes, origin, scale)
-            tags, xyz, _ = gmsh.model.mesh.getNodes()
-            order = np.argsort(tags)
-            cells, labels, metal_faces = [], [], {}
-            gap_cells = {name: [] for name in port_gaps}
-            cell_offset = 0
-            for (_, entity), owner in owners.items():
-                gaps = gap_entities.get((dim, entity), ())
-                if owner and not isinstance(regions[owner - 1][1], materials.Material):
-                    if gaps:
-                        raise GeometryError(f"Gap {gaps[0]!r} must be filled with bulk material or vacuum.")
-                    for _, face in gmsh.model.getBoundary([(dim, entity)], oriented=False):
-                        _, nodes = gmsh.model.mesh.getElementsByType(1 if dim == 2 else 2, face)
-                        for face_nodes in nodes.reshape(-1, dim):
-                            metal_faces[tuple(sorted(face_nodes))] = owner
-                    continue
-                _, nodes = gmsh.model.mesh.getElementsByType(2 if dim == 2 else 4, entity)
-                cell = nodes.reshape(-1, dim + 1)
-                cells.append(cell)
-                labels.append(np.full(len(cell), owner, dtype=int))
-                for name in gaps:
-                    gap_cells[name].extend(range(cell_offset, cell_offset + len(cell)))
-                cell_offset += len(cell)
-            used, inverse = np.unique(np.vstack(cells), return_inverse=True)
-            xyz = xyz.reshape(-1, 3)[order[np.searchsorted(tags[order], used)], :dim]
-            points = xyz / scale + origin
-            elements = inverse.reshape(-1, dim + 1)
-        finally:
-            if view is not None:
-                gmsh.view.remove(view)
-            gmsh.model.remove()
-            if owned:
-                gmsh.finalize()
+                for point, current in zip(points, gmsh.model.mesh.getSizes(points), strict=True):
+                    gmsh.model.mesh.setSize([point], min(current, gap_size) if current > 0 else gap_size)
             else:
-                if previous:
-                    gmsh.model.setCurrent(previous)
-                for key, value in saved.items():
-                    gmsh.option.setNumber(key, value)
+                gmsh.model.mesh.setSize(points, gap_size)
+        gmsh.model.mesh.generate(dim)
+        if adaptive_sizes is not None:
+            from fem.adaptivity.remeshing import adapt_cad_interiors
+            adapt_cad_interiors(gmsh, dim, adaptive_sizes, origin, scale)
+        tags, xyz, _ = gmsh.model.mesh.getNodes()
+        order = np.argsort(tags)
+        cells, labels, metal_faces = [], [], {}
+        gap_cells = {name: [] for name in port_gaps}
+        cell_offset = 0
+        for (_, entity), owner in owners.items():
+            gaps = gap_entities.get((dim, entity), ())
+            if owner and not isinstance(regions[owner - 1][1], materials.Material):
+                if gaps:
+                    raise GeometryError(f"Gap {gaps[0]!r} must be filled with bulk material or vacuum.")
+                for _, face in gmsh.model.getBoundary([(dim, entity)], oriented=False):
+                    _, nodes = gmsh.model.mesh.getElementsByType(1 if dim == 2 else 2, face)
+                    for face_nodes in nodes.reshape(-1, dim):
+                        metal_faces[tuple(sorted(face_nodes))] = owner
+                continue
+            _, nodes = gmsh.model.mesh.getElementsByType(2 if dim == 2 else 4, entity)
+            cell = nodes.reshape(-1, dim + 1)
+            cells.append(cell)
+            labels.append(np.full(len(cell), owner, dtype=int))
+            for name in gaps:
+                gap_cells[name].extend(range(cell_offset, cell_offset + len(cell)))
+            cell_offset += len(cell)
+        used, inverse = np.unique(np.vstack(cells), return_inverse=True)
+        xyz = xyz.reshape(-1, 3)[order[np.searchsorted(tags[order], used)], :dim]
+        points = xyz / scale + origin
+        elements = inverse.reshape(-1, dim + 1)
     # Canonical local vertex order fixes the tangential face frame shared by
     # the two quadratic Nédélec functions on each face.
     native = (MeshTri if dim == 2 else MeshTet)(points.T, elements.T, sort_t=True)

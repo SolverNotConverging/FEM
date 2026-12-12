@@ -8,6 +8,8 @@ from skfem import FacetBasis, LinearForm, MeshTri, asm
 from skfem.helpers import dot
 
 from fem.common import shapes
+from fem.tracking.api import DEFAULT_SELECTION
+from fem.tracking.channels import port_gap, port_basis, follow_channels
 from fem.common.contracts import mesh_snapshot
 from fem.common.errors import ConfigurationError, GeometryError
 from fem.waveguide import ModeSolver2D, SampledFields
@@ -24,6 +26,7 @@ class WaveguidePort:
     mode: int
     amplitude: float
     phase_deg: float
+    polarization_axis: tuple[float, float] | None = None
 
     @property
     def bounds(self):
@@ -83,7 +86,7 @@ class PortSection:
     wall_facets: dict
     quadrature_order: int
 
-    def solve_modes(self, frequency, props, backend):
+    def solve_modes(self, frequency, props, backend, *, reference=None, tracking=None, selection=DEFAULT_SELECTION):
         data = self.mesh_data
         tri = data.mesh
         eps, mu = np.asarray(props, dtype=complex)[data.element_tags].T
@@ -101,9 +104,10 @@ class PortSection:
             (edges, wall.at_frequency(frequency=frequency))
             for wall, edges in self.wall_facets.items()
         ]
+        gap = port_gap(tracking, data.info.element_order)
         modes = solver._solve_cross_section(
             data, material_at, self.port.num_modes, np.sqrt(np.max(np.abs(eps * mu))) * 1.001, walls,
-            self.quadrature_order, backend,
+            self.quadrature_order, backend, gap=gap, selection=selection,
         )
 
         def order(m):
@@ -140,11 +144,25 @@ class PortSection:
             metadata = dict(mode.metadata)
             metadata["coefficient_vector"] = phase * metadata["coefficient_vector"]
             ordered.append(replace(mode, fields=sampled, index=idx, metadata=metadata))
+        transform, methods, blocks = port_basis(ordered, solver.system, eps, mu, gap, self.port.polarization_axis)
+        if (self.port.polarization_axis is not None
+                and methods[self.port.mode-1] != "transverse_moments"):
+            raise ConfigurationError("A polarization axis requires a propagating pair with independent transverse moments.")
         snapshot = mesh_snapshot(data, axes=tuple("xyz"[i] for i in self.uv))
         result = replace(
-            modes, modes=tuple(ordered), metadata={**modes.metadata, "port_mesh": snapshot}
+            modes, modes=tuple(ordered), metadata={**modes.metadata, "port_mesh": snapshot,
+                "port_name": self.port.name, "port_position": self.port.position,
+                "requested_port_modes": self.port.num_modes, "channel_transform": transform,
+                "channel_methods": tuple(methods), "channel_blocks": blocks,
+                "polarization_axis": self.port.polarization_axis}
         )
         object.__setattr__(result, "_mesh_snapshot", snapshot)
+        if tracking is not None:
+            from fem.tracking.sweep import track_cases
+            result, = track_cases(solver, [result], tracking, reference)
+        if reference is not None:
+            result = follow_channels(reference, result, self.port, solver.system.basis.dx.ravel(), tracking)
+            object.__setattr__(result, "_mesh_snapshot", snapshot)
         return result
 
     def operators(self, modes):
@@ -163,7 +181,7 @@ class PortSection:
         electric, magnetic, loads = [], [], []
         for mode in modes:
 
-            def component(key):
+            def component(key, mode=mode):
                 return np.take_along_axis(
                     mode.fields.values[key].reshape(weights.shape), index, axis=1
                 )
@@ -176,7 +194,7 @@ class PortSection:
             profile[self.uv] = h
 
             @LinearForm(dtype=complex)
-            def load(test, w):
+            def load(test, w, profile=profile):
                 return dot(test, profile)
 
             loads.append(asm(load, face))
@@ -191,6 +209,14 @@ class PortSection:
             raise ConfigurationError(f"Singular modal basis at port {self.port.name!r}.") from exc
         profiles = np.zeros((len(magnetic), 3, *weights.shape), dtype=complex)
         profiles[:, self.uv] = magnetic
+        # Coordinate change only. L C and C^-1 P leave the exact DtN product
+        # L P unchanged. Both the driven field and the measured rows use C.
+        transform = modes.metadata["channel_transform"]
+        if not np.array_equal(transform, np.eye(len(modes))):
+            load = load @ csr_matrix(transform)
+            projector = csr_matrix(np.linalg.inv(transform)) @ projector
+            flux = transform.conj().T @ flux @ transform
+            profiles = np.einsum("ij,i...->j...", transform, profiles)
         return load, projector, flux, profiles
 
 

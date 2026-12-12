@@ -5,6 +5,7 @@ Numerical arrays are returned on device; the caller owns final result export.
 cuDSS analysis and cuSOLVER's internal pinned host workspace remain library work.
 """
 from pathlib import Path
+from .backend_policy import cuda_probe
 
 import numpy as np
 
@@ -89,6 +90,7 @@ extern "C" __global__ void augment(cuDoubleComplex* work, const double* norm,
     return project, subtract, project_b, subtract_b, augment
 
 
+@cuda_probe
 def probe_resident_available():
     """Exercise compilation, CUDA geev and CUDA SVD before selecting GPU."""
     import cupy as cp
@@ -166,7 +168,7 @@ def iterate_device(operator, target, shift, count, tolerance, ncv, max_iteration
         else:
             improved = (bad < best[3]) | ((bad == best[3]) & (score < best[4]))
             best = tuple(cp.where(improved, current, previous)
-                         for current, previous in zip((values, vectors, residuals, bad, score), best))
+                         for current, previous in zip((values, vectors, residuals, bad, score), best, strict=True))
         status = cp.stack((bad == 0, cp.all(projected <= tolerance*cp.maximum(1., cp.linalg.norm(hbar)))))
         # Control only: no Hessenberg/basis/vector/residual arrays cross PCIe.
         if cp.asnumpy(status).any():

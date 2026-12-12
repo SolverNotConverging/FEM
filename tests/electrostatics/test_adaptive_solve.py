@@ -6,7 +6,7 @@ import pytest
 
 from fem.electrostatics import ElectrostaticSolver
 from fem.common.errors import SolverError
-from fem.electrostatics.solver import EPSILON_0
+from fem import EPSILON_0
 
 
 @pytest.mark.parametrize("dimension", [1, 2])

@@ -159,14 +159,7 @@ class PeriodicFEMSystem3D:
         return residual if denominator == 0.0 else residual / denominator
 
     def divergence_residual(self, vector: ArrayLike, neff: complex) -> float:
-        """Return the dimensionless weak Gauss-defect energy.
-
-        Both numerator and operator scale are squared 2-norms.  This energy
-        convention is insensitive to eigenvector scaling and is more useful
-        for mesh-convergence filtering than reporting the amplitude ratio.
-        Explicitly, the returned value is
-        ``(||(G0 + neff G1)x|| / ((||G0|| + |neff| ||G1||)||x||))**2``.
-        """
+        """Weak Gauss amplitude ||(G0+nG1)x||₂ / ((||G0||F+|n| ||G1||F) ||x||₂)."""
 
         reduced = np.asarray(vector, dtype=np.complex128)
         value = complex(neff)
@@ -177,7 +170,7 @@ class PeriodicFEMSystem3D:
             + abs(value) * float(sparse_norm(self.gauss1)) * float(np.linalg.norm(reduced))
         )
         residual = float(np.linalg.norm(first + second))
-        return residual**2 if denominator == 0.0 else (residual / denominator) ** 2
+        return residual if denominator == 0.0 else residual / denominator
 
     def relative_hermiticity_errors(self) -> tuple[float, float, float]:
         result: list[float] = []

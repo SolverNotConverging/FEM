@@ -92,7 +92,7 @@ def main():
             left, right = linear_sum_assignment(cost)
             differences.append(float(max(cost[left, right])))
             field_errors.append(max(float(np.linalg.norm(old[i].coefficients-new[j].coefficients)/
-                                          np.linalg.norm(old[i].coefficients)) for i,j in zip(left,right)))
+                                          np.linalg.norm(old[i].coefficients)) for i,j in zip(left,right, strict=True)))
             adaptive_errors.append(abs(old.metadata['adaptive_residual']-new.metadata['adaptive_residual'])/
                                    max(abs(old.metadata['adaptive_residual']), 1e-30))
             if differences[-1] > 1e-6 or field_errors[-1] > 1e-5 or adaptive_errors[-1] > 1e-6:

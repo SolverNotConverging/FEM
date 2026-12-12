@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 from fem.common import materials
+from fem.common.constants import EPSILON_0
 from .scene import ElectrostaticSceneMixin, static_epsilon
 
 from fem.common.progress import report_refinement, report_system
 from fem.common.discretization import DEFAULT_QUADRATURE_ORDER, field_orders
-from fem.common.contracts import SolverMixin
+from fem.common.contracts import SolverMixin, bounds
 from fem.common.validation import positive_real, finite_real
-from fem.common.contracts import bounds
 
 from collections.abc import Sequence
 from dataclasses import replace
@@ -22,17 +22,10 @@ from .meshing import FEMMesh, discretize_1d, discretize_simplices
 from .results import ElectrostaticResult
 
 
-EPSILON_0 = 8.854_187_812_8e-12
-
-
 def _dimension(value: int) -> int:
     if isinstance(value, (bool, np.bool_)) or int(value) != value or int(value) not in (1, 2, 3):
         raise GeometryError("dim must be 1, 2, or 3.")
     return int(value)
-
-
-
-
 
 
 class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
@@ -308,8 +301,8 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
         ``result.adaptive_history`` for the stopping reason.  Use
         ``max_refinements=0`` to keep the supplied mesh exactly.
         """
-        from fem.common.linalg import resolve_backend
-        backend = resolve_backend(backend)
+        from time import perf_counter
+        start = perf_counter()
         from fem.adaptivity.policy import mesh_quality, stagnating
         from fem.adaptivity.remeshing import adapt_candidate
         from fem.common._mesh_sizing import nodal_size_targets
@@ -372,6 +365,7 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
             count = int(np.searchsorted(np.cumsum(indicators[ranked]),
                                        marking_fraction * indicators.sum())) + 1
             marked = ranked[:count]
+            sizes = settings = order = None
             if self.dim > 1:
                 sizes = nodal_size_targets(result.coordinates, result.elements, marked,
                                            result.mesh.info.requested_maximum_edge)
@@ -379,7 +373,8 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
                 order = settings.pop("element_order")
                 settings.pop("quadrature_order")
 
-            def make_candidate():
+            def make_candidate(result=result, marked=marked, sizes=sizes,
+                               settings=settings, order=order):
                 if self.dim == 1:
                     candidate = refine_marked(result.mesh, marked)
                 else:
@@ -410,7 +405,9 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
                 raise
         report_refinement(self, step, max_refinements, len(result.elements), error,
                           adaptive_tolerance, record["status"])
-        result = replace(result, adaptive_history=tuple(history))
+        result = replace(result, adaptive_history=tuple(history), solve_seconds=perf_counter() - start,
+                         max_refinements=int(max_refinements), adaptive_tolerance=float(adaptive_tolerance),
+                         quadrature_order=self._discretization_settings["quadrature_order"])
         return self._finish_result(result)
 
     def _solve_once(self, tol: float, backend: str) -> ElectrostaticResult:
@@ -424,6 +421,10 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
         matrix, rhs, basis = self._assemble()
         fixed, values, named_masks, prescribed = self._dirichlet_data(basis)
         free = ~fixed
+        from fem.common.linalg import direct_plan, DIRECT_SOLVE_METHODS
+        request = backend
+        plan = direct_plan(request, dofs=int(free.sum()), dimension=self.dim, nnz=matrix.nnz)
+        backend = plan.backend
         report_system(self, basis.mesh, self._discretization_settings["quadrature_order"],
                       basis.N, np.count_nonzero(free), backend)
         potential = values.copy()
@@ -470,14 +471,23 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
             edges = (basis.mesh.t if self.dim == 1 else
                      basis.mesh.facets if self.dim == 2 else basis.mesh.edges)
             np.add.at(vertex_reaction, edges, np.broadcast_to(reaction[n:] / 2, edges.shape))
+        charges = {name: float(np.sum(reaction[mask])) for name, mask in named_masks.items()}
+        imbalance = sum(charges.values()) + float(rhs.sum())
+        # Partition of unity implies net reaction equals minus integrated charge.
+        scale = float(np.sum(np.abs(matrix) @ np.abs(potential)) + np.sum(np.abs(rhs)))
+        if abs(imbalance) > max(100 * tolerance, 1e-9) * scale:
+            raise SolverError("Electrode charges do not balance the imposed volume charge.")
         result = ElectrostaticResult(
+            requested_backend=str(request), backend=str(backend), **plan.diagnostics(),
+            method=DIRECT_SOLVE_METHODS[backend] if free.any() else "prescribed",
+            charge_imbalance=imbalance,
             mesh=self.mesh_data,
             potential=potential[:n],
             potential_coefficients=potential if basis.elem.maxdeg == 2 else None,
             electric_field=electric,
             displacement_field=displacement,
             reaction=vertex_reaction,
-            conductor_charges={name: float(np.sum(reaction[mask])) for name, mask in named_masks.items()},
+            conductor_charges=charges,
             energy=energy,
             residual_norm=residual_norm,
             element_electric_field=element_e,

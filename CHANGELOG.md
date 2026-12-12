@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+- Preserve physical branches near the Bloch origin and guide cutoff. Report rejected
+  candidates and use full-path refinement changes to qualify sampled gaps.
+- Bind electrode and charge assignments to geometry IDs. Check reaction balance
+  and the backward error of each driven right-hand side.
+- Use zero-based mode indices. Report 3D periodic samples as cell means and weak
+  Gauss residuals as amplitudes. Operating frequency is read-only.
+- Write schema 2.0 archives with a unique ID, shared meshes and lazy sweep reads.
+  Regenerate older files. Inspect archives with `fem inspect`.
+- Select hardware by workload. Explicit accelerator requests require a usable
+  runtime. Batch CUDA port solves and invalidate mesh-bound sessions on edits.
+- Install `.[viewer]` for the interactive viewer or `.[vtk]` for PyVista alone.
+  Preserve axis units, compare fields on a common scale and export probes to CSV.
+
 ## 2.2.1 — 2026-12-02
 
 - Add optional Intel MKL PARDISO support for sparse CPU solves in every solver

@@ -16,7 +16,7 @@ def extend_box(mesh, ranges, profiles, layers):
         coords = mesh.p[axis, surface]
         points, cells = [mesh.p], [mesh.t]
         offset = mesh.nvertices
-        for suffix, sign, limit in zip("-+", (-1, 1), limits):
+        for suffix, sign, limit in zip("-+", (-1, 1), limits, strict=True):
             profile = profiles.get("xyz"[axis] + suffix)
             if profile is None:
                 continue

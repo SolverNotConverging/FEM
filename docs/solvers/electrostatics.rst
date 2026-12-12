@@ -184,10 +184,18 @@ Execution, adaptivity, and acceleration
   relative error indicator meets ``adaptive_tolerance`` (default 0.05) or a
   configured goal observable converges. See the `adaptivity guide <../adaptivity.rst>`_
   for anisotropic MMG remeshing and marking rules.
-- **CPU and GPU backends.** ``backend="auto"`` tries NVIDIA cuDSS, then
-  MKL PARDISO, then SciPy. ``backend="cpu"`` tries PARDISO before SciPy.
-  Both ``"hybrid"`` and ``"gpu"`` require cuDSS for the sparse linear
-  solve. Meshing, assembly, and refinement run on CPU. See
+- **Electrode identity.** Assign each PEC a potential using its geometry
+  handle. The electrode uses the conductor name. Boundary and charge
+  labels cannot reuse that name.
+  The name ``outer`` is reserved for the implicit outer boundary.
+  Charge assigned to a dielectric handle moves with it and is removed on
+  deletion. Use a shape for a charge fixed in space. The reported
+  ``charge_imbalance`` adds electrode reactions and integrated volume charge.
+- **CPU and GPU backends.** ``backend="auto"`` keeps small systems on CPU and
+  checks accelerator availability and memory for larger sparse systems.
+  Use ``backend="scipy"`` or ``backend="pardiso"`` for a specific CPU solver.
+  ``backend="cuda-resident"`` requires cuDSS. The solver checks each
+  right-hand side before recovering fields. See
   `CPU and GPU acceleration <../acceleration.md>`_.
 
 Outputs, visualization, and persistence
@@ -213,7 +221,7 @@ and **Mesh** to overlay the finite-element grid. In 3D, ``result.plot(component=
 opens a standalone PyVista window.
 
 **Persistence:** ``result.save(path)`` writes an atomic ``fem-results`` HDF5
-archive (schema ``1.0``). Reopen saved results with ``fem.load(path)`` or from
+archive (schema ``2.0``). Reopen saved results with ``fem.load(path)`` or from
 the command line with ``fem view path.h5``.
 
 More examples

@@ -6,8 +6,12 @@ development dependencies and FEM in editable mode. See [getting started](docs/ge
 ## Layout and ownership
 
 Code lives in one package, `src/fem/`, with one subpackage per solver family
-(`electrostatics`, `waveguide`, `periodic`, `scattering`, `antenna`). `fem.common` owns materials, shapes, input
+(`electrostatics`, `waveguide`, `eigenfrequency`, `periodic`, `scattering`, `antenna`). `fem.common` owns materials, shapes, input
 validation, geometry handles, result contracts, and archive envelopes.
+`fem.mesh` owns Gmsh session management, radiation-domain generation and
+periodic trace pairing. Use `gmsh_session` so worker threads share one lock
+and externally owned models, options and views survive a mesh build.
+Use separate processes for independent parallel Gmsh jobs.
 `fem.adaptivity` owns the solve/estimate/refine policy. Numerical assembly,
 physics-specific diagnostics, and field recovery stay in each solver.
 
@@ -20,6 +24,11 @@ package layout and holds the public API inventory.
 results. [Benchmark catalog](benchmarks/README.md)
 
 ## Before submitting a change
+
+Ruff checks Python syntax, Pyflakes and Bugbear across the tree. The CI lint
+job also checks the numerical, archive and mesh interfaces with mypy. Run
+`uv run --locked --only-group lint ruff check .` and the mypy command in
+`.github/workflows/ci.yml` before expanding the checked modules.
 
 ```sh
 python -m ruff check .

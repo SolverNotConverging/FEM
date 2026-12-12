@@ -4,7 +4,7 @@ The exact vacuum solution is beta = sqrt(k0**2 - (pi / width)**2).
 Refine spatial resolution while keeping frequency, dimensions, and the mode fixed.
 """
 
-from fem.common import materials, shapes
+from fem.common import materials
 import argparse
 import csv
 from pathlib import Path

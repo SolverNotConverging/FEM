@@ -3,6 +3,8 @@
 
 from dataclasses import fields, replace
 from math import factorial
+from time import perf_counter
+from ._state import AcceptedState
 
 import numpy as np
 from skfem import InteriorFacetBasis
@@ -41,7 +43,7 @@ def stagnating(owner, history):
     recent = history[-window-1:]
     if any(r["status"] not in ("refine", "refined") for r in recent[:-1]):
         return False
-    return all(b["residual"] >= (1 - reduction) * a["residual"] for a, b in zip(recent, recent[1:]))
+    return all(b["residual"] >= (1 - reduction) * a["residual"] for a, b in zip(recent, recent[1:], strict=False))
 
 
 def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
@@ -53,18 +55,18 @@ def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
     failed eigensolve may retry on a finer mesh, but is never counted as a
     converged pass.  Failed remeshing restores the last usable owner state.
     """
+    started = perf_counter()
     limit, tolerance = validate_controls(max_refinements, adaptive_tolerance, error_type)
     limits = resource_limits(max_elements, max_dofs)
     goal_check = getattr(owner, "_goal_check", None)
     growth_scale = 1.
 
     def restore(state):
-        owner.__dict__.clear()
-        owner.__dict__.update(state)
+        state.restore(owner)
 
     def update_mesh(weights, *, shell=False):
         nonlocal growth_scale
-        saved = owner.__dict__.copy()
+        saved = AcceptedState.capture(owner)
         owner._adaptive_limits = limits
         data = getattr(owner, "mesh_data", None)
         native = getattr(data, "mesh", getattr(owner, "_mesh", None))
@@ -211,7 +213,7 @@ def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
                 # Changes on a different physical mesh cannot certify the shell.
                 absorber.previous = None
         if status in ("refine", "pml_refine"):
-            last_usable = owner.__dict__.copy(), result, residual
+            last_usable = AcceptedState.capture(owner), result, residual
             try:
                 update_mesh(indicators, shell=status == "pml_refine")
                 if status == "pml_refine":
@@ -231,6 +233,7 @@ def run_adaptive(owner, solve_once, estimate, refine, *, max_refinements,
     key = "metadata" if any(field.name == "metadata" for field in fields(result)) else "solve_info"
     updated = replace(result, **{key: {
         **getattr(result, key), "adaptive_history": tuple(history),
+        "solve_seconds": perf_counter() - started,
         "adaptive_residual": float(residual), "adaptive_converged": bool(converged),
         "max_refinements": limit, "adaptive_tolerance": tolerance,
         "max_elements": limits[0], "max_dofs": limits[1],

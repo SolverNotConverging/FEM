@@ -50,12 +50,15 @@ def unavailable(monkeypatch, missing):
 @pytest.mark.parametrize('family', FAMILIES)
 @pytest.mark.parametrize('missing', ['cuDSS', 'kernel compilation'])
 @pytest.mark.parametrize('request_name', ['auto', 'gpu'])
-def test_unavailable_cuda_completes_scipy_eigenproblem(monkeypatch, family, missing, request_name):
+def test_explicit_gpu_is_strict_and_small_auto_uses_scipy(monkeypatch, family, missing, request_name):
     unavailable(monkeypatch, missing)
     solver, solve, options = make_solver(family, mesh=True)
-    with pytest.warns(RuntimeWarning, match='falling back to CPU') as captured:
-        result = solve(backend=request_name, **options)
-    assert len(captured) == 1
+    if request_name == "gpu":
+        from fem import BackendCapabilityError
+        with pytest.raises(BackendCapabilityError, match=missing):
+            solve(backend=request_name, **options)
+        return
+    result = solve(backend=request_name, **options)
     selected = (result.metadata['backend'] if family.startswith('periodic') else result.backend)
     assert selected == 'cpu'
     assert len(result) == 1 and np.isfinite(result[0].neff)
@@ -125,6 +128,8 @@ def test_modal_families_reuse_selected_sparta_factors(monkeypatch, family, reque
 
     monkeypatch.setattr(_sparta, "factorized", factorized)
     _, solve, options = make_solver(family, mesh=True)
+    if family == "waveguide_1d":
+        options["dense_limit"] = 4
     result = solve(backend=request_name, **options)
     assert len(solves_per_factor) == (2 if family == 'waveguide_1d' else 1)
     assert min(solves_per_factor) > 1

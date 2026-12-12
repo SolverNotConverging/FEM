@@ -3,11 +3,11 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from threading import RLock
 from types import MappingProxyType
 from typing import Mapping
-from uuid import uuid4
+from fem.mesh.gmsh_session import gmsh_session
 
+from fem.mesh.periodic_traces import periodic_edge_pairs
 import numpy as np
 from fem.common._mesh_sizing import append_size_view, curve_size_fields, preset_edge, size_view
 from numpy.typing import NDArray
@@ -15,10 +15,9 @@ from skfem import MeshTet
 
 from ._box_faces import pair_box_faces
 from .exceptions import MeshError
-from .geometry import BoundaryRegion, Box, Cylinder, GeometryModel3D, Shape3D, Sphere
+from .geometry import BoundaryRegion, Box, Cylinder, GeometryModel3D, Shape3D, Sphere, _material_scale
 
 
-_GMSH_LOCK = RLock()
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,12 +68,6 @@ class PeriodicMesh3D:
     @property
     def elements(self) -> NDArray[np.int64]:
         return np.asarray(self.mesh.t.T, dtype=np.int64)
-
-
-def _material_scale(material: object) -> float:
-    epsilon = np.asarray(getattr(material, "eps_r"), dtype=np.complex128)
-    mu = np.asarray(getattr(material, "mu_r"), dtype=np.complex128)
-    return float(np.sqrt(np.max(np.abs(epsilon)) * np.max(np.abs(mu))))
 
 
 def _add_occ_shape(gmsh: object, shape: Shape3D, origin: tuple[float, float, float], scale: float) -> tuple[int, int]:
@@ -144,26 +137,342 @@ def _cell_edge_signs(mesh: MeshTet) -> NDArray[np.int8]:
     return signs
 
 
-def _periodic_edge_pairs(
-    edges: NDArray[np.int64], node_pairs: NDArray[np.int64]
-) -> NDArray[np.int64]:
-    node_map = {int(slave): int(master) for slave, master in node_pairs}
-    edge_lookup = {tuple(int(value) for value in edge): index for index, edge in enumerate(edges)}
-    result: list[tuple[int, int, int]] = []
-    for slave_edge, (first, second) in enumerate(edges):
-        if int(first) not in node_map or int(second) not in node_map:
+@dataclass(frozen=True)
+class _Partition:
+    memberships: dict
+    conductor_surfaces: dict
+    physical_names: dict
+    volume_material_tags: dict
+    solve_set: set
+
+
+def _partition_cell(gmsh, occ, geometry, scale):
+    """Fragment the cell and retain provenance before deleting conductor volumes."""
+    xmin, xmax = geometry.x_span
+    ymin, ymax = geometry.y_span
+    zmin, zmax = geometry.z_span
+    xcuts = {xmin, xmax}
+    ycuts = {ymin, ymax}
+    for pml in geometry.pmls:
+        for side in pml.sides("xy"):
+            cuts, span = (xcuts, (xmin, xmax)) if side[0] == "x" else (ycuts, (ymin, ymax))
+            cuts.update(pml.mesh_cuts(span, side))
+    xs = sorted(xcuts)
+    ys = sorted(ycuts)
+    base_cells: list[tuple[int, int]] = []
+    for ix in range(len(xs) - 1):
+        for iy in range(len(ys) - 1):
+            base_cells.append(
+                (
+                    3,
+                    occ.addBox(
+                        (xs[ix] - xmin) * scale,
+                        (ys[iy] - ymin) * scale,
+                        0.0,
+                        (xs[ix + 1] - xs[ix]) * scale,
+                        (ys[iy + 1] - ys[iy]) * scale,
+                        (zmax - zmin) * scale,
+                    ),
+                )
+            )
+    scene_items = (*geometry.regions, *geometry.boundaries, *geometry.refinements)
+    tools = [
+        _add_occ_shape(gmsh, item.shape, (xmin, ymin, zmin), scale)
+        for item in scene_items
+    ]
+    inputs = [*base_cells, *tools]
+    if len(inputs) > 1:
+        _, fragment_map = occ.fragment(
+            [inputs[0]], inputs[1:], removeObject=True, removeTool=True
+        )
+        if len(fragment_map) != len(inputs):
+            raise MeshError("Gmsh returned an incomplete fragment provenance map.")
+    else:
+        fragment_map = [[inputs[0]]]
+    memberships = {
+        item.id: {
+            int(entity)
+            for dimension, entity in fragment_map[len(base_cells) + index]
+            if dimension == 3
+        }
+        for index, item in enumerate(scene_items)
+    }
+    occ.synchronize()
+
+    # Preserve OCC ownership of conductor surfaces before their volume
+    # descendants are removed.  Using this provenance is essential for
+    # curved cylinders and spheres: the centroid of a flat mesh facet
+    # does not lie on the corresponding analytic surface.
+    conductor_surfaces: dict[int, set[int]] = {}
+    for boundary in geometry.boundaries:
+        descendants = sorted(memberships[boundary.id])
+        entities = gmsh.model.getBoundary(
+            [(3, entity) for entity in descendants],
+            combined=True,
+            oriented=False,
+            recursive=False,
+        )
+        conductor_surfaces[boundary.id] = {
+            int(entity) for dimension, entity in entities if dimension == 2
+        }
+
+    physical_names = {1: "background"}
+    for tag, region in enumerate(geometry.regions, start=2):
+        physical_names[tag] = region.name
+    solve_volumes: list[int] = []
+    excluded_volumes: list[int] = []
+    volume_material_tags: dict[int, int] = {}
+    for _, entity in gmsh.model.getEntities(3):
+        owners = [
+            boundary
+            for boundary in geometry.boundaries
+            if entity in memberships[boundary.id]
+        ]
+        if len(owners) > 1:
+            raise MeshError("Overlapping PEC/PMC volumes are ambiguous.")
+        if owners:
+            excluded_volumes.append(int(entity))
             continue
-        mapped = (node_map[int(first)], node_map[int(second)])
-        key = tuple(sorted(mapped))
-        try:
-            master_edge = edge_lookup[key]
-        except KeyError as exc:
+        material_tag = 1
+        for tag, region in enumerate(geometry.regions, start=2):
+            if entity in memberships[region.id]:
+                material_tag = tag
+        solve_volumes.append(int(entity))
+        volume_material_tags[int(entity)] = material_tag
+    if not solve_volumes:
+        raise MeshError("PEC/PMC objects remove the complete solve domain.")
+    if excluded_volumes:
+        occ.remove([(3, entity) for entity in excluded_volumes], recursive=True)
+        occ.synchronize()
+    solve_set = set(solve_volumes)
+    grouped: dict[int, list[int]] = {}
+    for entity in solve_volumes:
+        grouped.setdefault(volume_material_tags[entity], []).append(entity)
+    for tag, entities in grouped.items():
+        gmsh.model.addPhysicalGroup(3, entities, tag)
+        gmsh.model.setPhysicalName(3, tag, physical_names[tag])
+    return _Partition(memberships, conductor_surfaces, physical_names, volume_material_tags, solve_set)
+
+
+def _pair_surfaces(gmsh, geometry, partition, widths, scale, periodic_axes, label_axes):
+    """Pair translated faces and assign each remaining surface to its physical owner."""
+    solve_set, conductor_surfaces = partition.solve_set, partition.conductor_surfaces
+    boundary_surfaces: list[int] = []
+    for _, surface in gmsh.model.getEntities(2):
+        upward, _ = gmsh.model.getAdjacencies(2, surface)
+        adjacent = [int(value) for value in upward if int(value) in solve_set]
+        if len(adjacent) == 1:
+            boundary_surfaces.append(int(surface))
+    boundary_surface_set = set(boundary_surfaces)
+    conductor_surface_owners: dict[int, BoundaryRegion] = {}
+    for boundary in geometry.boundaries:
+        for surface in conductor_surfaces[boundary.id] & boundary_surface_set:
+            previous = conductor_surface_owners.setdefault(surface, boundary)
+            if previous is not boundary:
+                raise MeshError("A conductor surface belongs to multiple boundary objects.")
+    walls, axis_pairs = pair_box_faces(
+        gmsh, 3, boundary_surfaces, np.asarray(widths) * scale, periodic_axes,
+    )
+    periodic_surface_pairs = axis_pairs.get(2, [])
+    surface_groups = {
+        "periodic_master": {master for _, master in periodic_surface_pairs},
+        "periodic_slave": {slave for slave, _ in periodic_surface_pairs},
+        "outer_pec": set(), "outer_pmc": set(),
+    }
+    periodic_surfaces = set()
+    for axis, pairs in axis_pairs.items():
+        if label_axes:
+            surface_groups[f"axis{axis}-"] = {master for _, master in pairs}
+            surface_groups[f"axis{axis}+"] = {slave for slave, _ in pairs}
+        periodic_surfaces.update(tag for pair in pairs for tag in pair)
+    for surface in boundary_surfaces:
+        owner = conductor_surface_owners.get(surface)
+        if owner is not None:
+            surface_groups.setdefault(owner.kind, set()).add(surface)
+            surface_groups.setdefault(owner.name, set()).add(surface)
+            continue
+        if surface in periodic_surfaces:
+            continue
+        if surface not in walls:
             raise MeshError(
-                "A periodic slave edge has no translated master edge."
-            ) from exc
-        sign = 1 if mapped == key else -1
-        result.append((slave_edge, master_edge, sign))
-    return np.asarray(result, dtype=np.int64).reshape(-1, 3)
+                f"Boundary surface {surface} has no OCC conductor owner."
+            )
+        surface_groups[f"outer_{geometry.outer_boundary}"].add(surface)
+    return surface_groups, periodic_surface_pairs
+
+
+def _generate_tetrahedra(gmsh, geometry, partition, surface_groups, *, scale, maximum,
+                         material_aware, refinement_scale, adaptive_sizes, geometry_tolerance):
+    """Combine material, conductor and adaptive sizing before tetrahedralization."""
+    memberships, solve_set = partition.memberships, partition.solve_set
+    xmin, ymin, zmin = geometry.x_span[0], geometry.y_span[0], geometry.z_span[0]
+    sizing_fields: list[int] = []
+    background_scale = max(
+        _material_scale(geometry.background), np.finfo(float).tiny
+    )
+    if material_aware:
+        for region in geometry.regions:
+            selected = sorted(memberships[region.id] & solve_set)
+            if not selected:
+                continue
+            ratio = _material_scale(region.material) / background_scale
+            target = maximum / max(1.0, ratio)
+            if target >= maximum * (1.0 - 1e-12):
+                continue
+            field = gmsh.model.mesh.field.add("Constant")
+            gmsh.model.mesh.field.setNumber(field, "VIn", target * scale)
+            gmsh.model.mesh.field.setNumber(field, "VOut", maximum * scale)
+            gmsh.model.mesh.field.setNumbers(field, "VolumesList", selected)
+            sizing_fields.append(field)
+    for refinement in geometry.refinements:
+        selected = sorted(memberships[refinement.id] & solve_set)
+        if not selected:
+            continue
+        target = min(maximum, refinement.max_element_size * refinement_scale)
+        field = gmsh.model.mesh.field.add("Constant")
+        gmsh.model.mesh.field.setNumber(field, "VIn", target * scale)
+        gmsh.model.mesh.field.setNumber(field, "VOut", maximum * scale)
+        gmsh.model.mesh.field.setNumbers(field, "VolumesList", selected)
+        sizing_fields.append(field)
+
+    # Internal PEC objects create geometric edges and current
+    # crowding that require local resolution.  Uniform outer guide
+    # walls are already mesh-conforming and refining all six faces
+    # would turn the entire volume into a boundary layer.
+    pec_surface_groups = (
+        (sorted(set(surface_groups.get("pec", set()))), 0.35),
+    )
+    for pec_surfaces, refinement_factor in pec_surface_groups:
+        if not pec_surfaces:
+            continue
+        distance = gmsh.model.mesh.field.add("Distance")
+        gmsh.model.mesh.field.setNumbers(
+            distance, "SurfacesList", pec_surfaces
+        )
+        gmsh.model.mesh.field.setNumber(distance, "Sampling", 100)
+        threshold = gmsh.model.mesh.field.add("Threshold")
+        pec_target = maximum * refinement_factor
+        gmsh.model.mesh.field.setNumber(threshold, "InField", distance)
+        gmsh.model.mesh.field.setNumber(
+            threshold, "SizeMin", pec_target * scale
+        )
+        gmsh.model.mesh.field.setNumber(
+            threshold, "SizeMax", maximum * scale
+        )
+        gmsh.model.mesh.field.setNumber(
+            threshold, "DistMin", 0.25 * maximum * scale
+        )
+        gmsh.model.mesh.field.setNumber(
+            threshold, "DistMax", 2.0 * maximum * scale
+        )
+        sizing_fields.append(threshold)
+    if adaptive_sizes is not None:
+        view = size_view(gmsh, adaptive_sizes, (xmin, ymin, zmin), scale)
+        append_size_view(gmsh, view, sizing_fields)
+    sizing_fields.extend(curve_size_fields(gmsh, geometry_tolerance, scale, maximum, surfaces=True))
+    if len(sizing_fields) == 1:
+        gmsh.model.mesh.field.setAsBackgroundMesh(sizing_fields[0])
+    elif sizing_fields:
+        combined = gmsh.model.mesh.field.add("Min")
+        gmsh.model.mesh.field.setNumbers(combined, "FieldsList", sizing_fields)
+        gmsh.model.mesh.field.setAsBackgroundMesh(combined)
+
+    gmsh.option.setNumber("Mesh.MeshSizeMax", maximum * scale)
+    gmsh.option.setNumber("Mesh.MeshSizeMin", 1e-12)
+    gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
+    gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
+    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 24)
+    gmsh.model.mesh.setSize(gmsh.model.getEntities(0), maximum * scale)
+    gmsh.model.mesh.generate(3)
+
+
+def _read_connectivity(gmsh, geometry, partition, surface_groups, periodic_surface_pairs,
+                       scale, reference):
+    """Recover local topology, check translation and reconstruct boundary tags."""
+    xmin, ymin = geometry.x_span[0], geometry.y_span[0]
+    zmin, zmax = geometry.z_span
+    volume_material_tags, solve_set = partition.volume_material_tags, partition.solve_set
+    node_tags, coordinates, _ = gmsh.model.mesh.getNodes()
+    raw_points = np.asarray(coordinates, dtype=np.float64).reshape(-1, 3)
+    points = raw_points / scale + np.asarray((xmin, ymin, zmin))
+    node_lookup = {int(tag): index for index, tag in enumerate(node_tags)}
+    element_tags, connectivity = gmsh.model.mesh.getElementsByType(4)
+    if len(element_tags) == 0:
+        raise MeshError("Gmsh generated no first-order tetrahedra.")
+    raw_tetrahedra = np.asarray(connectivity, dtype=np.int64).reshape(-1, 4)
+    tetrahedra = np.fromiter(
+        (node_lookup[int(tag)] for tag in raw_tetrahedra.ravel()),
+        dtype=np.int64,
+        count=raw_tetrahedra.size,
+    ).reshape(-1, 4)
+
+    material_by_element: dict[int, int] = {}
+    for entity, material_tag in volume_material_tags.items():
+        if entity not in solve_set:
+            continue
+        _, tags_by_type, _ = gmsh.model.mesh.getElements(3, entity)
+        for tags in tags_by_type:
+            material_by_element.update(
+                (int(element), material_tag) for element in tags
+            )
+    try:
+        material_tags = np.fromiter(
+            (material_by_element[int(element)] for element in element_tags),
+            dtype=np.int32,
+            count=len(element_tags),
+        )
+    except KeyError as exc:
+        raise MeshError("Gmsh lost a material-volume association.") from exc
+
+    pair_map: dict[int, int] = {}
+    for slave_surface, master_surface in periodic_surface_pairs:
+        returned_master, slave_tags, master_tags, _ = gmsh.model.mesh.getPeriodicNodes(
+            2, slave_surface, includeHighOrderNodes=False
+        )
+        if int(returned_master) != int(master_surface):
+            raise MeshError("Gmsh returned the wrong periodic master surface.")
+        for slave_tag, master_tag in zip(slave_tags, master_tags, strict=True):
+            slave_node = node_lookup[int(slave_tag)]
+            master_node = node_lookup[int(master_tag)]
+            previous = pair_map.setdefault(slave_node, master_node)
+            if previous != master_node:
+                raise MeshError("A periodic slave node maps to multiple masters.")
+    periodic_node_pairs = np.asarray(
+        sorted(pair_map.items()), dtype=np.int64
+    ).reshape(-1, 2)
+    z_slave_nodes = np.flatnonzero(
+        np.isclose(points[:, 2], zmax, rtol=0.0, atol=1e-8 * reference)
+    )
+    if periodic_surface_pairs and set(z_slave_nodes) != set(pair_map):
+        raise MeshError("Gmsh periodic mapping does not cover the complete z+ face.")
+    if periodic_node_pairs.size:
+        translated = points[periodic_node_pairs[:, 0]] - np.asarray((0.0, 0.0, zmax - zmin))
+        error = np.max(
+            np.abs(translated - points[periodic_node_pairs[:, 1]])
+        )
+        if error > 1e-8 * reference:
+            raise MeshError("Periodic node coordinates fail the translation check.")
+
+    boundary_node_facets: dict[str, list[tuple[int, int, int]]] = {}
+    for name, surfaces in surface_groups.items():
+        facets: list[tuple[int, int, int]] = []
+        for surface in sorted(surfaces):
+            _, connectivity = gmsh.model.mesh.getElementsByType(2, int(surface))
+            raw_facets = np.asarray(connectivity, dtype=np.int64)
+            if raw_facets.size == 0:
+                continue
+            for node_triplet in raw_facets.reshape(-1, 3):
+                try:
+                    facet = tuple(
+                        sorted(node_lookup[int(node)] for node in node_triplet)
+                    )
+                except KeyError as exc:
+                    raise MeshError(
+                        f"Boundary surface {surface} references an unused mesh node."
+                    ) from exc
+                facets.append(facet)  # type: ignore[arg-type]
+        boundary_node_facets[name] = facets
+    return points, tetrahedra, material_tags, periodic_node_pairs, boundary_node_facets
 
 
 def discretize_3d(
@@ -222,358 +531,24 @@ def discretize_3d(
         raise MeshError("Gmsh could not be imported for periodic 3D meshing.") from exc
 
     scale = 1.0 / reference
-    changed_options = (
-        "General.Terminal",
-        "Mesh.MeshSizeMax",
-        "Mesh.MeshSizeMin",
-        "Mesh.MeshSizeExtendFromBoundary",
-        "Mesh.MeshSizeFromPoints",
-        "Mesh.MeshSizeFromCurvature",
-    )
-    with _GMSH_LOCK:
-        owned = not bool(gmsh.isInitialized())
-        if owned:
-            gmsh.initialize()
-        previous_options = (
-            {}
-            if owned
-            else {name: float(gmsh.option.getNumber(name)) for name in changed_options}
-        )
-        previous_model = "" if owned else str(gmsh.model.getCurrent())
-        model_name = f"fem_periodic_3d_{uuid4().hex}"
-        model_added = False
-        view = None
+    with gmsh_session(gmsh) as occ:
         try:
-            gmsh.option.setNumber("General.Terminal", 0)
-            gmsh.model.add(model_name)
-            model_added = True
-            occ = gmsh.model.occ
-
-            xcuts = {xmin, xmax}
-            ycuts = {ymin, ymax}
-            for pml in geometry.pmls:
-                for side in pml.sides("xy"):
-                    cuts, span = (xcuts, (xmin, xmax)) if side[0] == "x" else (ycuts, (ymin, ymax))
-                    cuts.update(pml.mesh_cuts(span, side))
-            xs = sorted(xcuts)
-            ys = sorted(ycuts)
-            base_cells: list[tuple[int, int]] = []
-            for ix in range(len(xs) - 1):
-                for iy in range(len(ys) - 1):
-                    base_cells.append(
-                        (
-                            3,
-                            occ.addBox(
-                                (xs[ix] - xmin) * scale,
-                                (ys[iy] - ymin) * scale,
-                                0.0,
-                                (xs[ix + 1] - xs[ix]) * scale,
-                                (ys[iy + 1] - ys[iy]) * scale,
-                                (zmax - zmin) * scale,
-                            ),
-                        )
-                    )
-            scene_items = (*geometry.regions, *geometry.boundaries, *geometry.refinements)
-            tools = [
-                _add_occ_shape(gmsh, item.shape, (xmin, ymin, zmin), scale)
-                for item in scene_items
-            ]
-            inputs = [*base_cells, *tools]
-            if len(inputs) > 1:
-                _, fragment_map = occ.fragment(
-                    [inputs[0]], inputs[1:], removeObject=True, removeTool=True
-                )
-                if len(fragment_map) != len(inputs):
-                    raise MeshError("Gmsh returned an incomplete fragment provenance map.")
-            else:
-                fragment_map = [[inputs[0]]]
-            memberships = {
-                item.id: {
-                    int(entity)
-                    for dimension, entity in fragment_map[len(base_cells) + index]
-                    if dimension == 3
-                }
-                for index, item in enumerate(scene_items)
-            }
-            occ.synchronize()
-
-            # Preserve OCC ownership of conductor surfaces before their volume
-            # descendants are removed.  Using this provenance is essential for
-            # curved cylinders and spheres: the centroid of a flat mesh facet
-            # does not lie on the corresponding analytic surface.
-            conductor_surfaces: dict[int, set[int]] = {}
-            for boundary in geometry.boundaries:
-                descendants = sorted(memberships[boundary.id])
-                entities = gmsh.model.getBoundary(
-                    [(3, entity) for entity in descendants],
-                    combined=True,
-                    oriented=False,
-                    recursive=False,
-                )
-                conductor_surfaces[boundary.id] = {
-                    int(entity) for dimension, entity in entities if dimension == 2
-                }
-
-            physical_names = {1: "background"}
-            for tag, region in enumerate(geometry.regions, start=2):
-                physical_names[tag] = region.name
-            solve_volumes: list[int] = []
-            excluded_volumes: list[int] = []
-            volume_material_tags: dict[int, int] = {}
-            for _, entity in gmsh.model.getEntities(3):
-                owners = [
-                    boundary
-                    for boundary in geometry.boundaries
-                    if entity in memberships[boundary.id]
-                ]
-                if len(owners) > 1:
-                    raise MeshError("Overlapping PEC/PMC volumes are ambiguous.")
-                if owners:
-                    excluded_volumes.append(int(entity))
-                    continue
-                material_tag = 1
-                for tag, region in enumerate(geometry.regions, start=2):
-                    if entity in memberships[region.id]:
-                        material_tag = tag
-                solve_volumes.append(int(entity))
-                volume_material_tags[int(entity)] = material_tag
-            if not solve_volumes:
-                raise MeshError("PEC/PMC objects remove the complete solve domain.")
-            if excluded_volumes:
-                occ.remove([(3, entity) for entity in excluded_volumes], recursive=True)
-                occ.synchronize()
-            solve_set = set(solve_volumes)
-            grouped: dict[int, list[int]] = {}
-            for entity in solve_volumes:
-                grouped.setdefault(volume_material_tags[entity], []).append(entity)
-            for tag, entities in grouped.items():
-                gmsh.model.addPhysicalGroup(3, entities, tag)
-                gmsh.model.setPhysicalName(3, tag, physical_names[tag])
-
-            boundary_surfaces: list[int] = []
-            for _, surface in gmsh.model.getEntities(2):
-                upward, _ = gmsh.model.getAdjacencies(2, surface)
-                adjacent = [int(value) for value in upward if int(value) in solve_set]
-                if len(adjacent) == 1:
-                    boundary_surfaces.append(int(surface))
-            boundary_surface_set = set(boundary_surfaces)
-            conductor_surface_owners: dict[int, BoundaryRegion] = {}
-            for boundary in geometry.boundaries:
-                for surface in conductor_surfaces[boundary.id] & boundary_surface_set:
-                    previous = conductor_surface_owners.setdefault(surface, boundary)
-                    if previous is not boundary:
-                        raise MeshError("A conductor surface belongs to multiple boundary objects.")
-            walls, axis_pairs = pair_box_faces(
-                gmsh, 3, boundary_surfaces, np.asarray(widths) * scale, periodic_axes,
+            partition = _partition_cell(gmsh, occ, geometry, scale)
+            surface_groups, pairs = _pair_surfaces(
+                gmsh, geometry, partition, widths, scale, periodic_axes, label_axes
             )
-            periodic_surface_pairs = axis_pairs.get(2, [])
-            surface_groups = {
-                "periodic_master": {master for _, master in periodic_surface_pairs},
-                "periodic_slave": {slave for slave, _ in periodic_surface_pairs},
-                "outer_pec": set(), "outer_pmc": set(),
-            }
-            periodic_surfaces = set()
-            for axis, pairs in axis_pairs.items():
-                if label_axes:
-                    surface_groups[f"axis{axis}-"] = {master for _, master in pairs}
-                    surface_groups[f"axis{axis}+"] = {slave for slave, _ in pairs}
-                periodic_surfaces.update(tag for pair in pairs for tag in pair)
-            for surface in boundary_surfaces:
-                owner = conductor_surface_owners.get(surface)
-                if owner is not None:
-                    surface_groups.setdefault(owner.kind, set()).add(surface)
-                    surface_groups.setdefault(owner.name, set()).add(surface)
-                    continue
-                if surface in periodic_surfaces:
-                    continue
-                if surface not in walls:
-                    raise MeshError(
-                        f"Boundary surface {surface} has no OCC conductor owner."
-                    )
-                surface_groups[f"outer_{geometry.outer_boundary}"].add(surface)
-
-            sizing_fields: list[int] = []
-            background_scale = max(
-                _material_scale(geometry.background), np.finfo(float).tiny
+            _generate_tetrahedra(
+                gmsh, geometry, partition, surface_groups, scale=scale, maximum=maximum,
+                material_aware=material_aware, refinement_scale=refinement_scale,
+                adaptive_sizes=adaptive_sizes, geometry_tolerance=geometry_tolerance,
             )
-            if material_aware:
-                for region in geometry.regions:
-                    selected = sorted(memberships[region.id] & solve_set)
-                    if not selected:
-                        continue
-                    ratio = _material_scale(region.material) / background_scale
-                    target = maximum / max(1.0, ratio)
-                    if target >= maximum * (1.0 - 1e-12):
-                        continue
-                    field = gmsh.model.mesh.field.add("Constant")
-                    gmsh.model.mesh.field.setNumber(field, "VIn", target * scale)
-                    gmsh.model.mesh.field.setNumber(field, "VOut", maximum * scale)
-                    gmsh.model.mesh.field.setNumbers(field, "VolumesList", selected)
-                    sizing_fields.append(field)
-            for refinement in geometry.refinements:
-                selected = sorted(memberships[refinement.id] & solve_set)
-                if not selected:
-                    continue
-                target = min(maximum, refinement.max_element_size * refinement_scale)
-                field = gmsh.model.mesh.field.add("Constant")
-                gmsh.model.mesh.field.setNumber(field, "VIn", target * scale)
-                gmsh.model.mesh.field.setNumber(field, "VOut", maximum * scale)
-                gmsh.model.mesh.field.setNumbers(field, "VolumesList", selected)
-                sizing_fields.append(field)
-
-            # Internal PEC objects create geometric edges and current
-            # crowding that require local resolution.  Uniform outer guide
-            # walls are already mesh-conforming and refining all six faces
-            # would turn the entire volume into a boundary layer.
-            pec_surface_groups = (
-                (sorted(set(surface_groups.get("pec", set()))), 0.35),
+            points, tetrahedra, material_tags, periodic_node_pairs, boundary_node_facets = (
+                _read_connectivity(gmsh, geometry, partition, surface_groups, pairs, scale, reference)
             )
-            for pec_surfaces, refinement_factor in pec_surface_groups:
-                if not pec_surfaces:
-                    continue
-                distance = gmsh.model.mesh.field.add("Distance")
-                gmsh.model.mesh.field.setNumbers(
-                    distance, "SurfacesList", pec_surfaces
-                )
-                gmsh.model.mesh.field.setNumber(distance, "Sampling", 100)
-                threshold = gmsh.model.mesh.field.add("Threshold")
-                pec_target = maximum * refinement_factor
-                gmsh.model.mesh.field.setNumber(threshold, "InField", distance)
-                gmsh.model.mesh.field.setNumber(
-                    threshold, "SizeMin", pec_target * scale
-                )
-                gmsh.model.mesh.field.setNumber(
-                    threshold, "SizeMax", maximum * scale
-                )
-                gmsh.model.mesh.field.setNumber(
-                    threshold, "DistMin", 0.25 * maximum * scale
-                )
-                gmsh.model.mesh.field.setNumber(
-                    threshold, "DistMax", 2.0 * maximum * scale
-                )
-                sizing_fields.append(threshold)
-            if adaptive_sizes is not None:
-                view = size_view(gmsh, adaptive_sizes, (xmin, ymin, zmin), scale)
-                append_size_view(gmsh, view, sizing_fields)
-            sizing_fields.extend(curve_size_fields(gmsh, geometry_tolerance, scale, maximum, surfaces=True))
-            if len(sizing_fields) == 1:
-                gmsh.model.mesh.field.setAsBackgroundMesh(sizing_fields[0])
-            elif sizing_fields:
-                combined = gmsh.model.mesh.field.add("Min")
-                gmsh.model.mesh.field.setNumbers(combined, "FieldsList", sizing_fields)
-                gmsh.model.mesh.field.setAsBackgroundMesh(combined)
-
-            gmsh.option.setNumber("Mesh.MeshSizeMax", maximum * scale)
-            gmsh.option.setNumber("Mesh.MeshSizeMin", 1e-12)
-            gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
-            gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
-            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 24)
-            gmsh.model.mesh.setSize(gmsh.model.getEntities(0), maximum * scale)
-            gmsh.model.mesh.generate(3)
-
-            node_tags, coordinates, _ = gmsh.model.mesh.getNodes()
-            raw_points = np.asarray(coordinates, dtype=np.float64).reshape(-1, 3)
-            points = raw_points / scale + np.asarray((xmin, ymin, zmin))
-            node_lookup = {int(tag): index for index, tag in enumerate(node_tags)}
-            element_tags, connectivity = gmsh.model.mesh.getElementsByType(4)
-            if len(element_tags) == 0:
-                raise MeshError("Gmsh generated no first-order tetrahedra.")
-            raw_tetrahedra = np.asarray(connectivity, dtype=np.int64).reshape(-1, 4)
-            tetrahedra = np.fromiter(
-                (node_lookup[int(tag)] for tag in raw_tetrahedra.ravel()),
-                dtype=np.int64,
-                count=raw_tetrahedra.size,
-            ).reshape(-1, 4)
-
-            material_by_element: dict[int, int] = {}
-            for entity, material_tag in volume_material_tags.items():
-                if entity not in solve_set:
-                    continue
-                _, tags_by_type, _ = gmsh.model.mesh.getElements(3, entity)
-                for tags in tags_by_type:
-                    material_by_element.update(
-                        (int(element), material_tag) for element in tags
-                    )
-            try:
-                material_tags = np.fromiter(
-                    (material_by_element[int(element)] for element in element_tags),
-                    dtype=np.int32,
-                    count=len(element_tags),
-                )
-            except KeyError as exc:
-                raise MeshError("Gmsh lost a material-volume association.") from exc
-
-            pair_map: dict[int, int] = {}
-            for slave_surface, master_surface in periodic_surface_pairs:
-                returned_master, slave_tags, master_tags, _ = gmsh.model.mesh.getPeriodicNodes(
-                    2, slave_surface, includeHighOrderNodes=False
-                )
-                if int(returned_master) != int(master_surface):
-                    raise MeshError("Gmsh returned the wrong periodic master surface.")
-                for slave_tag, master_tag in zip(slave_tags, master_tags, strict=True):
-                    slave_node = node_lookup[int(slave_tag)]
-                    master_node = node_lookup[int(master_tag)]
-                    previous = pair_map.setdefault(slave_node, master_node)
-                    if previous != master_node:
-                        raise MeshError("A periodic slave node maps to multiple masters.")
-            periodic_node_pairs = np.asarray(
-                sorted(pair_map.items()), dtype=np.int64
-            ).reshape(-1, 2)
-            z_slave_nodes = np.flatnonzero(
-                np.isclose(points[:, 2], zmax, rtol=0.0, atol=1e-8 * reference)
-            )
-            if periodic_surface_pairs and set(z_slave_nodes) != set(pair_map):
-                raise MeshError("Gmsh periodic mapping does not cover the complete z+ face.")
-            if periodic_node_pairs.size:
-                translated = points[periodic_node_pairs[:, 0]] - np.asarray((0.0, 0.0, zmax - zmin))
-                error = np.max(
-                    np.abs(translated - points[periodic_node_pairs[:, 1]])
-                )
-                if error > 1e-8 * reference:
-                    raise MeshError("Periodic node coordinates fail the translation check.")
-
-            boundary_node_facets: dict[str, list[tuple[int, int, int]]] = {}
-            for name, surfaces in surface_groups.items():
-                facets: list[tuple[int, int, int]] = []
-                for surface in sorted(surfaces):
-                    _, connectivity = gmsh.model.mesh.getElementsByType(2, int(surface))
-                    raw_facets = np.asarray(connectivity, dtype=np.int64)
-                    if raw_facets.size == 0:
-                        continue
-                    for node_triplet in raw_facets.reshape(-1, 3):
-                        try:
-                            facet = tuple(
-                                sorted(node_lookup[int(node)] for node in node_triplet)
-                            )
-                        except KeyError as exc:
-                            raise MeshError(
-                                f"Boundary surface {surface} references an unused mesh node."
-                            ) from exc
-                        facets.append(facet)  # type: ignore[arg-type]
-                boundary_node_facets[name] = facets
         except MeshError:
             raise
         except Exception as exc:
             raise MeshError(f"Gmsh failed to generate the periodic 3D mesh: {exc}") from exc
-        finally:
-            if view is not None:
-                gmsh.view.remove(view)
-            if owned:
-                gmsh.finalize()
-            else:
-                if model_added:
-                    try:
-                        gmsh.model.setCurrent(model_name)
-                        gmsh.model.remove()
-                        if previous_model:
-                            gmsh.model.setCurrent(previous_model)
-                    except Exception:
-                        pass
-                for name, value in previous_options.items():
-                    try:
-                        gmsh.option.setNumber(name, value)
-                    except Exception:
-                        pass
 
     if element_order == 2:
         # Give corresponding translated faces the same relative vertex ordering.
@@ -594,7 +569,7 @@ def discretize_3d(
         }
     mesh = MeshTet(points.T, tetrahedra.T, sort_t=(element_order == 2))
     edge_nodes = np.asarray(mesh.edges.T, dtype=np.int64)
-    edge_pairs = _periodic_edge_pairs(edge_nodes, periodic_node_pairs)
+    edge_pairs = periodic_edge_pairs(edge_nodes, periodic_node_pairs)
     boundary_indices = np.asarray(mesh.boundary_facets(), dtype=np.int64)
     facet_lookup = {
         tuple(sorted(int(node) for node in mesh.facets[:, facet_index])): int(facet_index)
@@ -624,7 +599,7 @@ def discretize_3d(
     return PeriodicMesh3D(
         mesh=mesh,
         element_tags=np.asarray(material_tags, dtype=np.int32),
-        physical_names=physical_names,
+        physical_names=partition.physical_names,
         boundary_facets={
             name: np.asarray(values, dtype=np.int64)
             for name, values in boundary_kinds.items()

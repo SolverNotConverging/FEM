@@ -6,7 +6,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from fem.common.errors import MeshError
-from fem.periodic.meshing_3d import _periodic_edge_pairs
+from fem.mesh.periodic_traces import periodic_edge_pairs
 from fem.periodic.periodic import trace_dof_pairs
 
 
@@ -55,20 +55,18 @@ def seam_nodes(data, axes):
     points = data.mesh.p.T
     tolerance = 2e-8 * np.ptp(points, axis=0).max()
     matches = []
+
+    def vertices(axis, side):
+        facets = data.boundary_facets[f"axis{axis}{side}"]
+        return np.unique(data.mesh.facets[:, facets])
+
     for axis in axes:
-
-        def vertices(side):
-            facets = data.boundary_facets[f"axis{axis}{side}"]
-            return np.unique(data.mesh.facets[:, facets])
-
-        masters, slaves = vertices("-"), vertices("+")
+        masters, slaves = vertices(axis, "-"), vertices(axis, "+")
+        if not len(masters) or len(masters) != len(slaves):
+            raise MeshError("Incomplete translated periodic trace.")
         tangential = np.delete(points, axis, axis=1)
         distance, index = cKDTree(tangential[masters]).query(tangential[slaves])
-        if (
-            len(slaves) != len(masters)
-            or np.max(distance) > tolerance
-            or len(np.unique(index)) != len(masters)
-        ):
+        if np.max(distance) > tolerance or len(np.unique(index)) != len(masters):
             raise MeshError("Incomplete translated periodic trace.")
         matches.append((slaves, masters[index]))
     return matches
@@ -78,7 +76,7 @@ def trace_constraints(basis, node_pairs, *, vector=False):
     constraints = []
     for slaves, masters in node_pairs:
         if vector:
-            edges = _periodic_edge_pairs(basis.mesh.edges.T, np.column_stack((slaves, masters)))
+            edges = periodic_edge_pairs(basis.mesh.edges.T, np.column_stack((slaves, masters)))
             if basis.edge_dofs.shape[0] == 1:
                 constraints.append(
                     (basis.edge_dofs[0, edges[:, 0]], basis.edge_dofs[0, edges[:, 1]], edges[:, 2])

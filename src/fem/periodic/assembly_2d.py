@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from typing import Callable, Literal, TypeAlias
 
 from fem.common.discretization import DEFAULT_QUADRATURE_ORDER
+from fem.mesh.periodic_traces import dirichlet_facets
 import numpy as np
 from fem.common._cell_material import CellMaterial
 from numpy.typing import ArrayLike, NDArray
@@ -127,18 +128,6 @@ class PeriodicFEMSystem2D:
         return tuple(result)  # type: ignore[return-value]
 
 
-def _dirichlet_facets(mesh: FEMPeriodicMesh2D, polarization: Polarization) -> NDArray[np.int64]:
-    kind = "pec" if polarization == "TE" else "pmc"
-    parts = [
-        values
-        for name, values in mesh.boundary_facets.items()
-        if (name == kind or name == f"outer_{kind}") and values.size
-    ]
-    if not parts:
-        return np.empty(0, dtype=np.int64)
-    return np.unique(np.concatenate(parts)).astype(np.int64, copy=False)
-
-
 def assemble_periodic_system_2d(
     mesh_data: FEMPeriodicMesh2D,
     *,
@@ -175,7 +164,7 @@ def assemble_periodic_system_2d(
         asm(form, basis, c_x=c_x, c_z=c_z, mass=mass).astype(np.complex128, copy=False).tocsr()
         for form in (_a0, _a1, _a2)
     )
-    facets = _dirichlet_facets(mesh_data, normalized)  # type: ignore[arg-type]
+    facets = dirichlet_facets(mesh_data, normalized)  # type: ignore[arg-type]
     constrained = (
         np.asarray(basis.get_dofs(facets=facets).all(), dtype=np.int64)
         if facets.size
@@ -284,7 +273,7 @@ def solve_qep_candidates(
     from fem.common.linalg import resolve_eigen_backend
     if type(backend) is str:
         backend = backend.strip().lower()
-    backend = resolve_eigen_backend(backend)
+    backend = resolve_eigen_backend(backend, dense=method == "dense")
     size = 2 * system.ndofs
     if method == "auto":
         method = "dense" if backend in ("cpu", "pardiso") and size <= int(dense_linearization_limit) else "sparse"

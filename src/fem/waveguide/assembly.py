@@ -308,6 +308,7 @@ class ModeFEMSystem2D:
         return residual if denominator == 0.0 else residual / denominator
 
     def divergence_residual(self, full_vector: ArrayLike, neff: complex) -> float:
+        """Weak Gauss amplitude with separate transverse and longitudinal operator scales."""
         transverse, longitudinal = self.split_full(full_vector)
         rows = self.gauss_test_dofs
         transverse_term = self.gauss_transverse[rows] @ transverse

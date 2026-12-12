@@ -62,7 +62,9 @@ def test_vector_bloch_phases(order):
     solver.mesh(max_element_size=0.32, element_order=order)
     point = np.array([0.11, 0.17, 0.23])
     result = solver.solve(
-        phase_rad=dict(zip(solver.periodic_axes, 2 * np.pi * point)), num_modes=2, backend="cpu"
+        phase_rad=dict(zip(solver.periodic_axes, 2 * np.pi * point, strict=True)),
+        num_modes=2,
+        backend="cpu",
     )
     np.testing.assert_allclose(result.frequencies / fem.C_0, np.linalg.norm(point), rtol=0.025)
     assert result.kpoint == pytest.approx(point)

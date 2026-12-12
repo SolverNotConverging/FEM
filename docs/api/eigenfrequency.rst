@@ -15,8 +15,8 @@ Cavity and Bloch resonances with frequency-independent complex diagonal material
 - **Units and keywords:** Lengths are in metres, frequencies in hertz, and constitutive values are relative. Solver configuration uses keyword arguments.
 - **Lifecycle:** Call ``mesh()`` to discretize (or let ``solve()`` build the mesh automatically), ``solve()`` or ``sweep()`` to compute results, and ``show()``, ``plot()``, or ``save(path)`` explicitly. Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates ``result``.
 - **Adaptive defaults:** Optional uniform refinement with max_refinements=0 by default.
-- **Plotting and display:** ``plot()`` returns a PyVista plotter for physical electric or magnetic vectors without opening a window. ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
-- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``1.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
+- **Plotting and display:** ``plot()`` returns a PyVista plotter for physical electric or magnetic vectors or Cartesian components without opening a window. With the ``viewer`` extra, ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
+- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``2.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
 
 Supported exports
 -----------------
@@ -337,7 +337,7 @@ Returns: the initial mesh stored in ``mesh_data``.
 
 .. code-block:: python
 
-    EigenfrequencySolver2D.solve(*, num_modes=4, target_frequency=None, kpoint=None, phase_rad=None, backend='auto', eigensolver_tolerance=1e-09, check_pml=True, pml_tolerance=0.05, max_refinements=0, adaptive_tolerance=0.02)
+    EigenfrequencySolver2D.solve(*, num_modes=4, target_frequency=None, kpoint=None, phase_rad=None, backend='auto', eigensolver_tolerance=1e-09, check_pml=True, pml_tolerance=0.05, max_refinements=0, adaptive_tolerance=0.02, tracking=False, reference=None)
 
 Solve for physical complex frequencies in Hz at one Bloch phase.
 
@@ -374,7 +374,7 @@ Solve for physical complex frequencies in Hz at one Bloch phase.
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', 'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA.
    * - ``eigensolver_tolerance``
      - ``float``
      - No
@@ -400,6 +400,16 @@ Solve for physical complex frequencies in Hz at one Bloch phase.
      - No
      - ``0.02``
      - Relative mesh-to-mesh tolerance for real and imaginary frequency.
+   * - ``tracking``
+     - ``bool | ModeTracking``
+     - No
+     - ``False``
+     - Use True for defaults or pass fem.ModeTracking(...). Follows field branches across solves or a sweep.
+   * - ``reference``
+     - ``Mode set or port mapping or None``
+     - No
+     - ``None``
+     - Previous mode set, including a result from fem.load. Implies tracking. Driven antenna solves and sweeps take a mapping from port names to mode sets.
 
 Returns: the typed result stored in ``result``.
 
@@ -408,9 +418,9 @@ Returns: the typed result stored in ``result``.
 
 .. code-block:: python
 
-    EigenfrequencySolver2D.sweep(*, kpoints, num_modes=4, target_frequency=None, backend='auto', eigensolver_tolerance=1e-09, check_pml=True, pml_tolerance=0.05, max_refinements=0, adaptive_tolerance=0.02)
+    EigenfrequencySolver2D.sweep(*, kpoints, num_modes=4, target_frequency=None, backend='auto', eigensolver_tolerance=1e-09, check_pml=True, pml_tolerance=0.05, max_refinements=0, adaptive_tolerance=0.02, refinement_policy='first', tracking=False, reference=None)
 
-Solve wavevectors in input order, optionally refining once at the first point.
+Use a common mesh, refining once at the first point or verifying every point.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -440,7 +450,7 @@ Solve wavevectors in input order, optionally refining once at the first point.
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', 'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA.
    * - ``eigensolver_tolerance``
      - ``float``
      - No
@@ -460,12 +470,27 @@ Solve wavevectors in input order, optionally refining once at the first point.
      - ``int``
      - No
      - ``0``
-     - Zero uses the current mesh. A positive value refines once at the first wavevector and shares that mesh across the sweep.
+     - Zero uses the current mesh. A positive budget allows one shared update with first, or up to the requested number with all.
    * - ``adaptive_tolerance``
      - ``float | None``
      - No
      - ``0.02``
      - Relative mesh-to-mesh tolerance for real and imaginary frequency.
+   * - ``refinement_policy``
+     - ``str``
+     - No
+     - ``'first'``
+     - Use 'first' to check the first wavevector or 'all' to compare every sampled mode across shared meshes.
+   * - ``tracking``
+     - ``bool | ModeTracking``
+     - No
+     - ``False``
+     - Use True for defaults or pass fem.ModeTracking(...). Follows field branches across solves or a sweep.
+   * - ``reference``
+     - ``Mode set or port mapping or None``
+     - No
+     - ``None``
+     - Previous mode set, including a result from fem.load. Implies tracking. Driven antenna solves and sweeps take a mapping from port names to mode sets.
 
 Returns: a wavevector-ordered EigenfrequencySweep.
 
@@ -802,7 +827,7 @@ Returns: the initial mesh stored in ``mesh_data``.
 
 .. code-block:: python
 
-    EigenfrequencySolver3D.solve(*, num_modes=4, target_frequency=None, kpoint=None, phase_rad=None, backend='auto', eigensolver_tolerance=1e-09, check_pml=True, pml_tolerance=0.05, max_refinements=0, adaptive_tolerance=0.02)
+    EigenfrequencySolver3D.solve(*, num_modes=4, target_frequency=None, kpoint=None, phase_rad=None, backend='auto', eigensolver_tolerance=1e-09, check_pml=True, pml_tolerance=0.05, max_refinements=0, adaptive_tolerance=0.02, tracking=False, reference=None)
 
 Solve for physical complex frequencies in Hz at one Bloch phase.
 
@@ -839,7 +864,7 @@ Solve for physical complex frequencies in Hz at one Bloch phase.
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', 'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA.
    * - ``eigensolver_tolerance``
      - ``float``
      - No
@@ -865,6 +890,16 @@ Solve for physical complex frequencies in Hz at one Bloch phase.
      - No
      - ``0.02``
      - Relative mesh-to-mesh tolerance for real and imaginary frequency.
+   * - ``tracking``
+     - ``bool | ModeTracking``
+     - No
+     - ``False``
+     - Use True for defaults or pass fem.ModeTracking(...). Follows field branches across solves or a sweep.
+   * - ``reference``
+     - ``Mode set or port mapping or None``
+     - No
+     - ``None``
+     - Previous mode set, including a result from fem.load. Implies tracking. Driven antenna solves and sweeps take a mapping from port names to mode sets.
 
 Returns: the typed result stored in ``result``.
 
@@ -873,9 +908,9 @@ Returns: the typed result stored in ``result``.
 
 .. code-block:: python
 
-    EigenfrequencySolver3D.sweep(*, kpoints, num_modes=4, target_frequency=None, backend='auto', eigensolver_tolerance=1e-09, check_pml=True, pml_tolerance=0.05, max_refinements=0, adaptive_tolerance=0.02)
+    EigenfrequencySolver3D.sweep(*, kpoints, num_modes=4, target_frequency=None, backend='auto', eigensolver_tolerance=1e-09, check_pml=True, pml_tolerance=0.05, max_refinements=0, adaptive_tolerance=0.02, refinement_policy='first', tracking=False, reference=None)
 
-Solve wavevectors in input order, optionally refining once at the first point.
+Use a common mesh, refining once at the first point or verifying every point.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -905,7 +940,7 @@ Solve wavevectors in input order, optionally refining once at the first point.
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', 'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA.
    * - ``eigensolver_tolerance``
      - ``float``
      - No
@@ -925,12 +960,27 @@ Solve wavevectors in input order, optionally refining once at the first point.
      - ``int``
      - No
      - ``0``
-     - Zero uses the current mesh. A positive value refines once at the first wavevector and shares that mesh across the sweep.
+     - Zero uses the current mesh. A positive budget allows one shared update with first, or up to the requested number with all.
    * - ``adaptive_tolerance``
      - ``float | None``
      - No
      - ``0.02``
      - Relative mesh-to-mesh tolerance for real and imaginary frequency.
+   * - ``refinement_policy``
+     - ``str``
+     - No
+     - ``'first'``
+     - Use 'first' to check the first wavevector or 'all' to compare every sampled mode across shared meshes.
+   * - ``tracking``
+     - ``bool | ModeTracking``
+     - No
+     - ``False``
+     - Use True for defaults or pass fem.ModeTracking(...). Follows field branches across solves or a sweep.
+   * - ``reference``
+     - ``Mode set or port mapping or None``
+     - No
+     - ``None``
+     - Previous mode set, including a result from fem.load. Implies tracking. Driven antenna solves and sweeps take a mapping from port names to mode sets.
 
 Returns: a wavevector-ordered EigenfrequencySweep.
 
@@ -985,6 +1035,58 @@ Returned results
 
 Returns: the selected mode.
 
+``EigenfrequencyModes.by_id``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    EigenfrequencyModes.by_id(mode_id)
+
+Return a uniquely resolved branch. Missing or ambiguous IDs raise KeyError.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 18 20 12 16 34
+
+   * - Argument
+     - Type
+     - Required
+     - Default
+     - Meaning
+   * - ``mode_id``
+     - ``int``
+     - Yes
+     - ``—``
+     - Nonnegative branch ID, independent of the mode's position in this result.
+
+Returns: the native mode for a resolved branch. Raises KeyError when missing or unresolved.
+
+``EigenfrequencyModes.branch_fields``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    EigenfrequencyModes.branch_fields(mode_id)
+
+Phase-aligned fields or a Procrustes frame vector within a shared span.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 18 20 12 16 34
+
+   * - Argument
+     - Type
+     - Required
+     - Default
+     - Meaning
+   * - ``mode_id``
+     - ``int``
+     - Yes
+     - ``—``
+     - Nonnegative branch ID, independent of the mode's position in this result.
+
+Returns: phase-aligned fields for a branch, using the transported basis in a shared span.
+
 ``EigenfrequencyModes.plot``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -1017,7 +1119,7 @@ Returns: the selected mode.
      - ``'real'``
      - Displayed field quantity: 'real', 'imag', 'magnitude'/'abs', or 'phase' (static fields: 'real' or 'magnitude').
 
-Returns: a PyVista plotter for physical electric or magnetic vectors.
+Returns: a PyVista plotter for physical electric or magnetic vectors or Cartesian components.
 
 ``EigenfrequencyModes.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1067,6 +1169,32 @@ Returns: the interactive viewer window.
 
 Returns: the written HDF5 ``Path``.
 
+``EigenfrequencySweep.branch``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    EigenfrequencySweep.branch(mode_id)
+
+Modes in sweep order with None at missing and unresolved samples.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 18 20 12 16 34
+
+   * - Argument
+     - Type
+     - Required
+     - Default
+     - Meaning
+   * - ``mode_id``
+     - ``int``
+     - Yes
+     - ``—``
+     - Nonnegative branch ID, independent of the mode's position in this result.
+
+Returns: a tuple of native modes in sweep order, with None for missing or unresolved branches.
+
 ``EigenfrequencySweep.sampled_gaps``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -1074,7 +1202,7 @@ Returns: the written HDF5 ``Path``.
 
     EigenfrequencySweep.sampled_gaps()
 
-Positive intervals between adjacent frequency-ordered bands on this sample.
+Positive intervals and mesh checks between adjacent sampled bands.
 
 Returns: the requested result data.
 
@@ -1126,7 +1254,7 @@ Returns: a Matplotlib Figure.
      - ``'real'``
      - Displayed field quantity: 'real', 'imag', 'magnitude'/'abs', or 'phase' (static fields: 'real' or 'magnitude').
 
-Returns: a PyVista plotter for physical electric or magnetic vectors.
+Returns: a PyVista plotter for physical electric or magnetic vectors or Cartesian components.
 
 ``EigenfrequencySweep.show``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1195,9 +1323,40 @@ Result attributes and diagnostics
    * - ``mode.fields``
      - sampled fields
      - Physical E and H at cell centers.
+   * - ``mode.mode_id``
+     - int or None
+     - Tracked branch through a k-point sweep. The index still gives spectral rank. A shared span has ``branch_ids`` in the mode metadata.
    * - ``mode.pml_frequency_change``
      - complex Hz or None
      - Pole change under the PML strength check.
+
+Field tracking
+--------------
+
+Set ``tracking=True`` to use defaults or pass ``fem.ModeTracking(...)``. A ``reference`` enables tracking automatically. A saved case from ``fem.load`` can supply the reference. ``mode.mode_id`` identifies a branch. ``mode.tracking`` exposes status, overlaps, cluster ID and size, branch IDs, phase and symmetry labels. Use ``branch_fields(mode_id)`` to retrieve the Procrustes frame in a shared subspace.
+
+.. list-table:: fem.ModeTracking keyword arguments
+   :header-rows: 1
+   :widths: 27 13 60
+
+   * - Key
+     - Default
+     - Meaning
+   * - ``overlap_threshold``
+     - ``0.5``
+     - Minimum squared individual or worst principal cosine in (0, 1].
+   * - ``degeneracy_tolerance``
+     - ``'auto'``
+     - Initial cluster diameter of 1e-4 for linear and 1e-5 for quadratic elements, scaled by the larger of one and the spectral magnitude. A positive number fixes the search window.
+   * - ``phase_alignment``
+     - ``True``
+     - Align the scalar phase of matched fields for the viewer and branch_fields.
+   * - ``symmetry``
+     - ``'auto'``
+     - ModeSolver2D checks Cinfv and C1v through C8v. Pass None to skip symmetry or require a verified group by name.
+   * - ``symmetry_tolerance``
+     - ``0.25``
+     - Maximum sampled symmetry residual for ModeSolver2D.
 
 Persistence, errors, and backends
 ---------------------------------
@@ -1209,7 +1368,7 @@ Persistence, errors, and backends
 
     fem.load(path)
 
-Load any FEM result archive; the archive records which solver wrote it.
+Load a typed FEM archive. Sweep fields stay on disk until a case is accessed.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -1226,7 +1385,7 @@ Load any FEM result archive; the archive records which solver wrote it.
      - ``—``
      - HDF5 archive path. Saving is atomic; loading does not run a solver.
 
-Returns: a typed result. Waveguide and periodic sweep cases load on demand.
+Returns: a typed result. Sweep fields load on demand. Reopen the archive after replacing the file.
 
 - **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
-- **Backends:** ``backend='auto'`` tries the compatible GPU, then the accelerated CPU, then SciPy. SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).
+- **Backends:** ``backend='auto'`` selects by problem size, algorithm and available devices. SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

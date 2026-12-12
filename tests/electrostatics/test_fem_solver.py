@@ -12,7 +12,7 @@ pytestmark = pytest.mark.gmsh
 
 @pytest.mark.parametrize("dim", [1, 2])
 def test_default_nanoscale_capacitor_has_correct_plate_charge(dim):
-    from scipy.constants import epsilon_0
+    from fem import EPSILON_0
 
     gap = 10e-9
     height = 5e-9
@@ -25,7 +25,7 @@ def test_default_nanoscale_capacitor_has_correct_plate_charge(dim):
     x = result.coordinates[:, 0]
     np.testing.assert_array_equal(solver.fixed_mask, (x == x.min()) | (x == x.max()))
     np.testing.assert_allclose(result.potential, x / gap, atol=1e-11)
-    expected_charge = epsilon_0 * (height if dim == 2 else 1.0) / gap
+    expected_charge = EPSILON_0 * (height if dim == 2 else 1.0) / gap
     assert result.conductor_charge("drive") == pytest.approx(expected_charge, rel=1e-8, abs=0)
 
 
@@ -63,7 +63,7 @@ def test_1d_dielectric_interface_preserves_displacement() -> None:
     centers = result.coordinates[result.elements].mean(axis=1)[:, 0]
     expected_e = np.where(centers < 0.5, -1.6, -0.4)
     np.testing.assert_allclose(result.element_electric_field[:, 0], expected_e, atol=1e-10)
-    from fem.electrostatics.solver import EPSILON_0
+    from fem import EPSILON_0
     np.testing.assert_allclose(
         result.element_displacement_field[:, 0], -1.6 * EPSILON_0, rtol=1e-10,
     )

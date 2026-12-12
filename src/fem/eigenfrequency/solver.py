@@ -2,6 +2,7 @@
 
 from dataclasses import replace
 import sys
+from time import perf_counter
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -10,11 +11,14 @@ from tqdm.auto import tqdm
 
 from fem.common import materials
 from fem.common._modal_pml import matched_subspace_overlaps, weighted_field_samples
+from fem.tracking.api import ModeTracking, resolve_tracking
+from fem.tracking.sweep import track_cases
 from fem.common.constants import C_0
 from fem.common.contracts import mesh_snapshot
 from fem.common.diagonal import DiagonalMaterial
+from fem.common.eigen_validation import PencilScale
 from fem.common.errors import ConfigurationError, NoResultError, SolverError
-from fem.common.linalg import generalized_eigenpairs, resolve_eigen_backend
+from fem.common.linalg import accelerated_solve, generalized_eigenpairs, eigen_plan
 from fem.common.pml import PMLSpec
 from fem.common.progress import report_system
 from fem.common.validation import finite_real, positive_integer, positive_real, real_array
@@ -24,6 +28,7 @@ from fem.periodic.meshing_3d import discretize_3d
 from fem.periodic.scene import PeriodicScene2D, PeriodicScene3D
 from ._assembly import MaxwellSystem
 from ._constraints import seam_nodes
+from ._refinement import frequency_changes, mesh_match
 from .results import EigenfrequencyMode, EigenfrequencyModes, EigenfrequencySweep, sample_geometry
 
 
@@ -59,6 +64,7 @@ class _EigenfrequencySolver:
         self._length = max(widths)
         self._profiles = {}
         self._automatic_sides = set()
+        self._mesh_settings = {}
         self._invalidate()
         geometry.add_change_listener(self._invalidate)
 
@@ -114,6 +120,11 @@ class _EigenfrequencySolver:
             if max_element_size is None
             else positive_real(max_element_size, "max_element_size")
         )
+        data = self._discretize(size, order)
+        self._mesh_settings = dict(max_element_size=size, element_order=order)
+        return data
+
+    def _discretize(self, size, order):
         for profile in self._profiles.values():
             size = min(size, profile.thickness / 4)
         discretize = discretize_periodic_2d if len(self._physical_axes) == 2 else discretize_3d
@@ -184,6 +195,7 @@ class _EigenfrequencySolver:
 
     def _solve_modes(self, phases, target, count, tolerance, backend, strength):
         modes = []
+        rejected = []
         scale = C_0 / (2 * np.pi * self._length)
         target_value = -0.1 if target is None else (target / scale) ** 2
         lossless = self._lossless()
@@ -218,15 +230,34 @@ class _EigenfrequencySolver:
                 tolerance=tolerance,
                 backend=backend,
             )
+            if lossless and system.vector and backend in ("hybrid", "gpu"):
+                # The translated CUDA pencil can be converged while the
+                # physical transverse pair still carries higher-band leakage.
+                # One block inverse iteration on the mixed system restores
+                # both the weak Gauss constraint and a small curl residual.
+                near_null = abs(values - 1) < 1e-5
+                if np.any(near_null):
+                    vectors[:, near_null] = accelerated_solve(
+                        a + 0.1 * b,
+                        b @ vectors[:, near_null],
+                        backend,
+                    )
             static_modes = 0
+            pencil_scale = PencilScale.from_matrices(k, m)
+            gauss = a[p.shape[1] :, : p.shape[1]] if system.vector else None
+            gauss_scale = sparse_norm(gauss) if system.vector else 0.0
+            accepted_vectors = []
             accepted = 0
+            residual_limit = max(1e-7, 30 * tolerance)
             for index in np.argsort(abs(values - 1 - target_value)):
                 value = values[index] - 1
-                v = vectors[: p.shape[1], index]
-                if np.linalg.norm(v) < 1e-10:
+                v = vectors[: p.shape[1], index].copy()
+                record = dict(polarization=pol, eigenvalue=complex(value))
+                norm = np.linalg.norm(v)
+                if not np.isfinite(value) or not np.isfinite(norm) or norm < 1e-10:
+                    rejected.append(dict(record, reason="invalid eigenpair"))
                     continue
-                kv, mv = k @ v, m @ v
-                residual_scale = np.linalg.norm(kv) + abs(value) * np.linalg.norm(mv)
+                v /= norm
                 if gamma and abs(value) < 1e-10:
                     if not self.periodic_axes:
                         continue
@@ -234,26 +265,69 @@ class _EigenfrequencySolver:
                     # has two transverse branches and a static longitudinal field.
                     if len(self.periodic_axes) == 3 and static_modes >= 2:
                         continue
-                    static_modes += 1
                     value = 0j
-                    residual_scale = sparse_norm(k) * np.linalg.norm(v)
-                residual = np.linalg.norm(kv - value * mv) / max(
-                    residual_scale, np.finfo(float).tiny
-                )
-                if residual > max(1e-7, 30 * tolerance):
+                # Recover a mass-orthogonal basis within each repeated lossless
+                # eigenspace. Never rotate lossy or PML modes in this metric.
+                if lossless:
+                    for prior, vector, mass_vector in accepted_vectors:
+                        if abs(prior - value) <= 1e-10 * max(1.0, abs(value)):
+                            v -= vector * np.vdot(mass_vector, v)
+                    if np.linalg.norm(v) < 1e-8:
+                        rejected.append(dict(record, reason="dependent eigenvector"))
+                        continue
+                kv, mv = k @ v, m @ v
+                norm = np.linalg.norm(v)
+                diagnostics = pencil_scale.residuals(kv, mv, value, norm)
+                if lossless:
+                    mass = float(np.vdot(v, mv).real)
+                    if mass <= 0 or not np.isfinite(mass):
+                        rejected.append(dict(record, reason="nonpositive field mass"))
+                        continue
+                    # A Rayleigh refinement must not turn a mismatched higher
+                    # eigenvector into a plausible substitute for this branch.
+                    near_zero = abs(value) < 1e-2 and (value != 0 or not gamma)
+                    if near_zero and diagnostics["residual"] <= residual_limit:
+                        value = system.lossless_rayleigh(p @ v, mass)
+                        diagnostics = pencil_scale.residuals(kv, mv, value, norm)
+                residual = diagnostics["residual"]
+                if gauss_scale:
+                    diagnostics["gauss_residual"] = float(
+                        np.linalg.norm(gauss @ v) / (gauss_scale * norm)
+                    )
+                if not (
+                    residual <= residual_limit
+                    and diagnostics.get("gauss_residual", 0.0) <= residual_limit
+                ):
+                    rejected.append(dict(record, reason="physical residual", **diagnostics))
                     continue
                 frequency = complex(scale * np.sqrt(complex(value)))
                 if lossless:
                     if abs(frequency.imag) > max(1.0, frequency.real) * 1e-7:
+                        rejected.append(dict(record, reason="nonreal lossless frequency"))
                         continue
                     frequency = complex(frequency.real)
+                    accepted_vectors.append((value, v / np.sqrt(mass), mv / np.sqrt(mass)))
+                if value == 0:
+                    static_modes += 1
                 fields, fraction = system.fields(p @ v, frequency)
-                modes.append(EigenfrequencyMode(frequency, pol, residual, fields, fraction))
+                mode = EigenfrequencyMode(frequency, pol, residual, fields, fraction)
+                modes.append((mode, diagnostics))
                 accepted += 1
                 if accepted >= count and not self._profiles and target is None:
                     break
-        modes.sort(key=lambda mode: abs(mode.frequency - (target or 0)))
-        return modes, method
+        modes.sort(key=lambda pair: abs(pair[0].frequency - (target or 0)))
+        if lossless and len(modes) >= count:
+            # A valid higher mode cannot establish that the requested branch
+            # was recovered. Retry via the refinement budget or fail explicitly.
+            limit = abs(modes[count - 1][0].frequency - (target or 0))
+            for item in rejected:
+                raw = scale * np.sqrt(item["eigenvalue"])
+                if np.isfinite(raw) and abs(raw - (target or 0)) < limit * (1 - 1e-8):
+                    raise _InsufficientModes(
+                        f"Unresolved {item['polarization']} branch near {raw:.8g} Hz "
+                        f"({item['reason']}). Refine the mesh or adjust the target."
+                    )
+        return modes, method, rejected
 
     def _check_pml(self, modes, other, tolerance, system):
         # Pair resonances by frequency and polarization. Keep only poles whose
@@ -287,11 +361,16 @@ class _EigenfrequencySolver:
         return stable
 
     def _solve_once(self, phases, count, target, tol, selected, check_pml, ptol):
-        modes, method = self._solve_modes(phases, target, count, tol, selected, 1.0)
+        pairs, method, rejected = self._solve_modes(phases, target, count, tol, selected, 1.0)
+        modes = [mode for mode, _ in pairs]
+        diagnostics = [report for _, report in pairs]
         if self._profiles and check_pml:
-            other, _ = self._solve_modes(phases, target, count, tol, selected, 1.35)
+            alternate, _, _ = self._solve_modes(phases, target, count, tol, selected, 1.35)
+            other = [mode for mode, _ in alternate]
             system = self._system(self._polarizations[0], target, 1.0)
             modes = self._check_pml(modes, other, ptol, system)
+            by_field = {id(mode.fields): report for mode, report in pairs}
+            diagnostics = [by_field[id(mode.fields)] for mode in modes]
         if len(modes) < count:
             raise _InsufficientModes(
                 f"Found {len(modes)} accepted modes of {count} requested. "
@@ -305,6 +384,13 @@ class _EigenfrequencySolver:
             },
             method=method,
             backend=str(selected),
+            mode_diagnostics=tuple(diagnostics[:count]),
+            rejected_candidates=tuple(rejected),
+            residual_tolerance=max(1e-7, 30 * tol),
+            mesh_settings=dict(self._mesh_settings),
+            effective_max_element_size=self.mesh_data.info.requested_maximum_edge,
+            element_order=self.mesh_data.info.element_order,
+            quadrature_order=self._system(self._polarizations[0], target, 1.0).quadrature_order,
             periodic_axes=self.periodic_axes,
             target_frequency=target,
             pml_checked=bool(self._profiles and check_pml),
@@ -326,6 +412,7 @@ class _EigenfrequencySolver:
         pml_tolerance,
         max_refinements,
         adaptive_tolerance,
+        refinement_policy="first",
     ):
         count = positive_integer(num_modes, "num_modes")
         target = (
@@ -339,45 +426,52 @@ class _EigenfrequencySolver:
         convergence = positive_real(adaptive_tolerance, "adaptive_tolerance")
         if not isinstance(check_pml, bool):
             raise ConfigurationError("check_pml must be a boolean.")
+        if refinement_policy not in ("first", "all"):
+            raise ConfigurationError("refinement_policy must be 'first' or 'all'.")
         if self._automatic_sides and target is None:
             raise ConfigurationError("Automatic PML strength requires target_frequency in Hz.")
-        selected = resolve_eigen_backend(backend)
         if self.mesh_data is None:
-            self.mesh()
+            self.mesh(**self._mesh_settings)
 
         def solve_point(phase):
-            return self._solve_once(phase, count, target, tol, selected, check_pml, ptol)
+            started = perf_counter()
+            system = self._system(self._polarizations[0], target, 1.0)
+            plan = eigen_plan(
+                backend,
+                dofs=system.basis.N,
+                dimension=len(self._physical_axes),
+                modes=count + 5,
+                nnz=system.k.nnz + system.m.nnz,
+            )
+            case = self._solve_once(phase, count, target, tol, plan.backend, check_pml, ptol)
+            return replace(
+                case,
+                solve_info=dict(
+                    case.solve_info,
+                    requested_backend=str(backend), **plan.diagnostics(),
+                    ndofs=system.basis.N,
+                    solve_seconds=perf_counter() - started,
+                ),
+            )
 
-        if not sweep:
-            return (self._refine_at(phases[0], solve_point, budget, convergence),)
-
-        cases = []
-        with tqdm(total=len(phases), desc="Bloch sweep", unit="kpt") as bar:
-            bar.set_postfix_str(f"k={_format_kpoint(phases[0])}")
-            first = self._refine_at(phases[0], solve_point, min(budget, 1), convergence)
-            cases.append(first)
-            bar.update()
-            for phase in phases[1:]:
-                bar.set_postfix_str(f"k={_format_kpoint(phase)}")
-                case = solve_point(phase)
-                case.solve_info.update(
-                    mesh_refinements=first.solve_info["mesh_refinements"], mesh_converged=None
-                )
-                cases.append(case)
-                bar.update()
-        return tuple(cases)
-
-    def _refine_at(self, phase, solve_point, budget, tolerance):
+        first_only = sweep and refinement_policy == "first"
+        if first_only:
+            budget = min(budget, 1)
         previous = None
         for step in range(budget + 1):
             if step:
                 info = self.mesh_data.info
-                self.mesh(
-                    max_element_size=info.requested_maximum_edge / 2,
-                    element_order=info.element_order,
-                )
+                self._discretize(info.requested_maximum_edge / 2, info.element_order)
+            samples = phases[:1] if first_only and step < budget else phases
+            cases = []
             try:
-                case = solve_point(phase)
+                with tqdm(
+                    total=len(samples), desc="Bloch sweep", unit="kpt", disable=not sweep
+                ) as bar:
+                    for phase in samples:
+                        bar.set_postfix_str(f"k={_format_kpoint(phase)}")
+                        cases.append(solve_point(phase))
+                        bar.update()
             except _InsufficientModes as exc:
                 if step == budget:
                     raise
@@ -387,12 +481,32 @@ class _EigenfrequencySolver:
                 )
                 previous = None
                 continue
-            converged = (
-                self._frequencies_converged(previous, case, tolerance)
-                if previous is not None
-                else None
+            if previous is not None:
+                match = mesh_match(previous[0].mesh_data, cases[0].mesh_data)
+            for index, case in enumerate(cases):
+                report = dict(mesh_converged=None)
+                if previous is not None and index < len(previous):
+                    report = frequency_changes(previous[index], case, match, convergence)
+                reason = "fixed_mesh" if not budget else "refinement_limit"
+                if report["mesh_converged"]:
+                    reason = "converged"
+                elif first_only and index:
+                    reason = "shared_mesh"
+                cases[index] = replace(
+                    case,
+                    solve_info=dict(
+                        case.solve_info,
+                        mesh_refinements=step,
+                        refinement_policy=refinement_policy if sweep else "single",
+                        max_refinements=budget,
+                        adaptive_tolerance=convergence,
+                        stopping_reason=reason,
+                        **report,
+                    ),
+                )
+            converged = all(
+                case.solve_info["mesh_converged"] for case in (cases[:1] if first_only else cases)
             )
-            case.solve_info.update(mesh_refinements=step, mesh_converged=converged)
             if budget:
                 status = (
                     "converged"
@@ -403,33 +517,12 @@ class _EigenfrequencySolver:
                 )
                 tqdm.write(
                     f"{type(self).__name__}  refinement {step}/{budget}  "
-                    f"frequency_tolerance={tolerance:g}  {status}",
+                    f"frequency_tolerance={convergence:g}  {status}",
                     file=sys.stderr,
                 )
             if converged or step == budget:
-                return case
-            previous = case
-
-    @staticmethod
-    def _frequencies_converged(old, new, tolerance):
-        delta = new.frequencies[None, :] - old.frequencies[:, None]
-        scale = np.maximum(abs(old.frequencies), 1.0)
-        cost = abs(delta) / scale[:, None]
-        for i, left in enumerate(old):
-            for j, right in enumerate(new):
-                if left.polarization != right.polarization:
-                    cost[i, j] = np.inf
-        try:
-            rows, cols = linear_sum_assignment(cost)
-        except ValueError:
-            return False
-        return bool(
-            np.all(cost[rows, cols] <= tolerance)
-            and np.all(
-                abs(delta[rows, cols].imag)
-                <= np.maximum(tolerance * abs(old.frequencies.imag), 1e-12 * scale)
-            )
-        )
+                return tuple(cases)
+            previous = cases
 
     def solve(
         self,
@@ -444,10 +537,13 @@ class _EigenfrequencySolver:
         pml_tolerance=0.05,
         max_refinements=0,
         adaptive_tolerance=0.02,
+        tracking: bool | ModeTracking=False,
+        reference=None,
     ):
         """Solve for physical complex frequencies in Hz at one Bloch phase."""
         phases = self._phases(kpoint, phase_rad)
-        (self.result,) = self._run(
+        config = resolve_tracking(tracking,reference)
+        (case,) = self._run(
             (phases,),
             sweep=False,
             num_modes=num_modes,
@@ -459,6 +555,7 @@ class _EigenfrequencySolver:
             max_refinements=max_refinements,
             adaptive_tolerance=adaptive_tolerance,
         )
+        self.result = track_cases(self, [case], config, reference)[0] if config else case
         for i, mode in enumerate(self.result):
             tqdm.write(
                 f"mode={i}  polarization={mode.polarization}  frequency={mode.frequency:.8g} Hz  "
@@ -479,8 +576,12 @@ class _EigenfrequencySolver:
         pml_tolerance=0.05,
         max_refinements=0,
         adaptive_tolerance=0.02,
+        refinement_policy="first",
+        tracking: bool | ModeTracking=False,
+        reference=None,
     ):
-        """Solve wavevectors in input order, optionally refining once at the first point."""
+        """Use a common mesh, refining once at the first point or verifying every point."""
+        config = resolve_tracking(tracking,reference)
         points = real_array(kpoints, "kpoints")
         if points.ndim != 2 or points.shape[1] != len(self.periodic_axes) or not len(points):
             raise ConfigurationError(
@@ -489,6 +590,7 @@ class _EigenfrequencySolver:
         cases = self._run(
             2 * np.pi * points,
             sweep=True,
+            refinement_policy=refinement_policy,
             num_modes=num_modes,
             target_frequency=target_frequency,
             backend=backend,
@@ -498,6 +600,8 @@ class _EigenfrequencySolver:
             max_refinements=max_refinements,
             adaptive_tolerance=adaptive_tolerance,
         )
+        if config is not None:
+            cases = track_cases(self, cases, config, reference)
         self.result = EigenfrequencySweep(cases, self._lossless() and target_frequency is None)
         frequencies = self.result.frequencies.real
         tqdm.write(

@@ -59,6 +59,6 @@ def test_sparse_qep_elimination_handles_complex_and_singular_mass(monkeypatch):
     nearest = reference[np.argsort(abs(reference - target))[:3]]
     for value in nearest:
         assert np.min(abs(values - value)) < 1e-8
-    for value, vector in zip(values, vectors.T):
+    for value, vector in zip(values, vectors.T, strict=True):
         terms = [a0 @ vector, value * (a1 @ vector), value**2 * (a2 @ vector)]
         assert np.linalg.norm(sum(terms)) / sum(np.linalg.norm(t) for t in terms) < 1e-8

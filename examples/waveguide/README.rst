@@ -16,7 +16,7 @@ Start with a single frequency to inspect the modes. The dispersion examples
 repeat the calculation across a frequency band.
 
 1. `1d_parallel_plate_waveguide.py <1d_parallel_plate_waveguide.py>`_ — 1D modes and analytic cutoff checks. Single solve.
-2. `2d_rectangular_waveguide.py <2d_rectangular_waveguide.py>`_ — Second-order vector elements and the TE10 cutoff. Single solve.
+2. `2d_rectangular_waveguide.py <2d_rectangular_waveguide.py>`_ — Continue TE10 at a new frequency using a saved reference and compare the effective index with the analytical result.
 3. `1d_dielectric_slab.py <1d_dielectric_slab.py>`_ — Guided modes in a dielectric slab. Single solve.
 4. `2d_leaky_slab.py <2d_leaky_slab.py>`_ — A rectangular core leaks through a finite silica buffer into a high-index substrate terminated by a PML. Single solve.
 5. `2d_copper_microstrip.py <2d_copper_microstrip.py>`_ — A copper microstrip with a surface-impedance boundary. Single solve.
@@ -29,16 +29,14 @@ Set the output folder in `view_result.py <post_processing/view_result.py>`_ to r
 Higher-order modes and symmetry
 --------------------------------
 
-These are simple geometry / mesh / solve / show scripts. Each solves 24 modes
-at 60 GHz and prints the effective index, polarization, irrep, and mirror partner.
+Both scripts solve at 60 GHz and print the effective index, polarization, irrep, and mirror partner.
 Use the viewer's mode selector to inspect each mode and its field components.
 
 * `2d_square_waveguide.py <2d_square_waveguide.py>`_ solves a 20 mm square PEC
-  guide with ``track_modes=True`` and the default tracking options.
+  guide with 24 modes and ``tracking=True``.
 * `2d_cylindrical_waveguide.py <2d_cylindrical_waveguide.py>`_ solves a circular
   PEC guide of radius 10 mm. A clipped conductor fills the model corners. It
-  demonstrates a partial ``track_options={"degeneracy_tolerance": 1e-3}``
-  configuration; omitted settings keep their defaults.
+  requests 26 modes to include both TM12 partners in the TE02 coincidence.
 
 From the repository folder::
 
@@ -46,11 +44,10 @@ From the repository folder::
     python examples/waveguide/2d_cylindrical_waveguide.py
 
 Change ``num_modes`` to request more or fewer modes. Both examples use
-second-order elements and adaptive refinement. The detected C8v subgroup in the
-circular example is a finite subgroup of the circle's continuous symmetry.
-The `tracking API reference <../../docs/api/waveguide.rst>`_ documents every
-``track_options`` key and its default. Set ``track_modes=False`` to disable
-tracking, or omit ``show()`` for a headless run.
+second-order elements and adaptive refinement. The circular example requires verified
+``Cinfv`` symmetry. It reports the angular order and whether the mirror
+partner was resolved. See the `tracking API reference <../../docs/api/waveguide.rst>`_
+for the options in ``fem.ModeTracking``.
 
 Dispersion sweeps
 -----------------

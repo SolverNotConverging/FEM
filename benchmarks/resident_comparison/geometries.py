@@ -7,7 +7,6 @@ explicit new fixtures using the same PeriodicModeSolver3D assembly path.
 from __future__ import annotations
 
 from pathlib import Path
-import runpy
 
 from fem import PeriodicModeSolver3D, Material, materials, shapes
 

@@ -8,19 +8,21 @@ import re
 from pathlib import Path
 
 from fem import __version__
+from fem.common.schema import SCHEMA
 
 ROOT = Path(__file__).resolve().parents[1]
 
 DIRECT_BACKEND_DESCRIPTION = (
     "'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. "
-    "'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA."
+    "'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', "
+    "'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA."
 )
 
 DESCRIPTIONS = {
     "index": "Zero-based mode index.",
     "neff": "Effective indices with shape (frequencies, modes), or a vector for a single mode.",
     "show": "Open the plot window when true.",
-    "connect": "Connect adjacent frequency samples when true; preserve mode ordering before connecting.",
+    "connect": "Connect adjacent samples of the same tracked branch or, without tracking, of the same rank. None connects only tracked branches.",
     "frequency": "Operating frequency in hertz; finite and positive.",
     "x_range": "Physical x extent or increasing bounds, in metres.",
     "y_range": "Physical y extent or increasing bounds, in metres.",
@@ -114,8 +116,12 @@ DESCRIPTIONS = {
     "polarization": "2D polarization: 'TE', 'TM', or 'both' (for result filtering, 'TE' or 'TM').",
     "transition_width": "Distance in metres over which local mesh sizing transitions to background size.",
     "propagation_ratio_tolerance": "Minimum real-power fraction used to classify a mode as propagating.",
-    "track_modes": "Retain symmetry labels and overlap-matched mode IDs/phases across 2D solves and remeshing.",
-    "track_options": "Optional partial mapping overriding symmetry ('auto'), degeneracy_tolerance (1e-5), overlap_threshold (0.5), or symmetry_tolerance (0.25).",
+    "tracking": "Use True for defaults or pass fem.ModeTracking(...). Follows field branches across solves or a sweep.",
+    "selection": "Physical mode filters set by fem.ModeSelection(...). Use this in place of separate direction, power ratio and PML limits.",
+    "reference": "Previous mode set, including a result from fem.load. Implies tracking. Driven antenna solves and sweeps take a mapping from port names to mode sets.",
+    "mode_id": "Nonnegative branch ID, independent of the mode's position in this result.",
+    "polarization_axis": "Optional real two-vector for the first channel of a fundamental pair, in the remaining Cartesian axes in order.",
+    "rank": "One-based numerical port channel.",
     "max_pml_fraction": "Maximum permitted modal PML energy fraction; None disables PML-mode filtering.",
     "ncv": "Arnoldi subspace dimension; None selects automatically.",
     "max_iterations": "CPU: maximum ARPACK iterations. GPU: maximum Arnoldi operator applications (None allows 13 cycles).",
@@ -136,7 +142,10 @@ TYPES = {
     "center": "tuple[float, ...]",
     "clip": "bool",
     "component": "str | None",
-    "connect": "bool",
+    "connect": "bool | None",
+    "reference": "Mode set or port mapping or None",
+    "mode_id": "int",
+    "polarization_axis": "array-like | None",
     "consecutive_checks": "int",
     "cross_section": "Shape",
     "density": "float",
@@ -247,7 +256,7 @@ FAMILY_OVERVIEW = {
     "fem.eigenfrequency": (
         "Cavity and Bloch resonances with frequency-independent complex diagonal materials and Cartesian PML.",
         "Optional uniform refinement with max_refinements=0 by default.",
-        "a PyVista plotter for physical electric or magnetic vectors",
+        "a PyVista plotter for physical electric or magnetic vectors or Cartesian components",
     ),
     "fem.electrostatics": (
         "Static electric potential, fields, charges, and energies in 1D, 2D, and 3D. "
@@ -287,6 +296,7 @@ RESULT_ATTRIBUTES = {
         ("``mode.frequency``", "complex Hz", "Resonance and temporal decay with positive imaginary part for loss."),
         ("``mode.quality_factor``", "float", "Total Q from the complex pole."),
         ("``mode.fields``", "sampled fields", "Physical E and H at cell centers."),
+        ("``mode.mode_id``", "int or None", "Tracked branch through a k-point sweep. The index still gives spectral rank. A shared span has ``branch_ids`` in the mode metadata."),
         ("``mode.pml_frequency_change``", "complex Hz or None", "Pole change under the PML strength check."),
     ],
     "fem.electrostatics": [
@@ -301,14 +311,16 @@ RESULT_ATTRIBUTES = {
         ("``modes[i]`` / ``modes.neff`` / ``modes.beta``", "Mode / complex arrays", "Zero-based mode access, dimensionless complex effective index, and propagation constant (rad/m)."),
         ("``mode.alpha`` / ``mode.residual``", "float", "Amplitude attenuation ``-Im(beta)`` (Np/m) and algebraic eigenproblem residual."),
         ("``mode.fields``", "SampledFields", "Sampled E (V/m) and H (A/m) components (``Ex``, ``Ey``, ``Ez``, ``Hx``, ``Hy``, ``Hz``)."),
-        ("``mode.metadata``", "Mapping", "Mode diagnostics including 2D tracking/symmetry fields when ``track_modes=True``."),
+        ("``mode.metadata``", "Mapping", "Tracking diagnostics and symmetry fields when available. The branch ID ``mode.mode_id`` can be absent for an unresolved subspace."),
         ("``sweep.frequencies`` / ``sweep.neff``", "float array / tuple of complex arrays", "Ascending frequencies (Hz) and one effective-index array per case. HDF5 sweeps load cases lazily."),
         ("``mesh_data`` / ``solve_info``", "MeshSnapshot / Mapping", "Read-only mesh view, PML convergence flags, and adaptive refinement history."),
     ],
     "fem.periodic": [
         ("``modes[i]`` / ``modes.neff`` / ``modes.beta``", "PeriodicMode / complex arrays", "Zero-based Bloch mode access, complex effective index, and propagation constant (rad/m)."),
+        ("``mode.native_neff`` / ``mode.native_fields``", "complex / sampled envelope", "Index and envelope in the gauge of the finite-element coefficients and pencil residual."),
         ("``mode.alpha`` / ``mode.pml_fraction`` / ``mode.residual``", "float", "Attenuation ``-Im(beta)`` (Np/m), PML energy fraction, and QEP residual."),
         ("``mode.fields``", "PeriodicSampledFields", "Sampled periodic field envelopes (Bloch phase ``exp(-i*beta*z)`` is stored separately)."),
+        ("``mode.mode_id``", "int or None", "Field identity in a tracked sweep. An unresolved span lists ``branch_ids`` in the mode metadata."),
         ("``mode.period`` / ``mode.bloch_multiplier``", "float / complex", "Unit-cell period (m) and Floquet multiplier ``exp(-i*beta*L)``."),
         ("``sweep.frequencies`` / ``sweep.neff``", "float array / tuple of complex arrays", "Ascending frequencies (Hz) and one effective-index array per case. HDF5 sweeps load cases lazily."),
         ("``mesh_data`` / ``solve_info``", "MeshSnapshot / Mapping", "Read-only mesh view, PML convergence flags, and adaptive refinement history."),
@@ -324,6 +336,7 @@ RESULT_ATTRIBUTES = {
     "fem.antenna": [
         ("``s_parameters`` / ``active_s_parameters``", "complex arrays", "Multiport S-matrix (rows receive, columns launch) and active reflection ``(Sa)_i / a_i``."),
         ("``modal_s_parameters`` / ``channels`` / ``outgoing``", "dict / tuple / dict", "Outgoing rows for all retained propagating modes, ``(port, mode)`` ordering, and coherent waves."),
+        ("``port_modes[name]``", "ModeSet", "Native port eigenpairs and the transformation from channels to native modes. Use ``channel_fields(rank)`` for the physical channel at the reference plane."),
         ("``port_voltage`` / ``port_current``", "dict[str, complex]", "Peak complex terminal voltage (V) and current (A) at each discrete gap port."),
         ("``radiated_power`` / ``accepted_power`` / ``incident_power``", "float (W)", "Integrated NF2FF radiated power, net port accepted power, and total incident power."),
         ("``electric_field`` / ``magnetic_field`` / ``surface_current``", "complex arrays", "Cell-averaged E (V/m), H (A/m), and conductor surface currents (A/m)."),
@@ -342,7 +355,7 @@ def _clean_annotation(text):
     text = str(text)
     if text.startswith("<class '") and text.endswith("'>"):
         text = text[8:-2]
-    text = text.replace("typing.", "").replace("fem.common.pml.", "").replace("fem.common.shapes.", "")
+    text = text.replace("typing.", "").replace("fem.tracking.api.", "").replace("fem.common.pml.", "").replace("fem.common.shapes.", "")
     text = re.sub(r"Union\[(.+),\s*NoneType\]", r"\1 | None", text)
     text = re.sub(r"Union\[(.+)\]", lambda m: " | ".join(part.strip() for part in m.group(1).split(",")), text)
     text = text.replace("NoneType", "None")
@@ -461,8 +474,8 @@ def render_references():
             "Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates ``result``.\n"
             f"- **Adaptive defaults:** {adaptive_text}\n"
             f"- **Plotting and display:** ``plot()`` returns {plot_result_type} without opening a window. "
-            "``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).\n"
-            "- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``1.0``). "
+            "With the ``viewer`` extra, ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).\n"
+            f"- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``{SCHEMA}``). "
             "Reopen any saved archive with ``fem.load(path)`` without re-solving.\n\n"
         )
 
@@ -600,7 +613,8 @@ def render_references():
                         )
                         if method == "sweep":
                             returned = "a wavevector-ordered EigenfrequencySweep"
-                            descriptions["max_refinements"] = "Zero uses the current mesh. A positive value refines once at the first wavevector and shares that mesh across the sweep."
+                            descriptions["max_refinements"] = "Zero uses the current mesh. A positive budget allows one shared update with first, or up to the requested number with all."
+                            descriptions["refinement_policy"] = "Use 'first' to check the first wavevector or 'all' to compare every sampled mode across shared meshes."
                         elif method == "add_pml":
                             returned = "the configured PML profile"
                     elif package == "fem.electrostatics":
@@ -640,6 +654,10 @@ def render_references():
                             "plot": plot_result_type,
                             "show": "the interactive viewer window",
                             "mode": "the selected mode",
+                            "by_id": "the native mode for a resolved branch. Raises KeyError when missing or unresolved",
+                            "branch_fields": "phase-aligned fields for a branch, using the transported basis in a shared span",
+                            "branch": "a tuple of native modes in sweep order, with None for missing or unresolved branches",
+                            "channel_fields": "the reference-plane ``SampledFields`` for a numerical waveguide port",
                             "by_polarization": "a filtered mode collection",
                             "from_results": "a ``PeriodicSweepResult``",
                             "plot_dispersion": "a Matplotlib Figure",
@@ -655,43 +673,46 @@ def render_references():
             widths="28 22 50",
         )
 
-        if package == "fem.waveguide":
-            out += section("ModeSolver2D tracking options")
+        if package in ("fem.waveguide", "fem.periodic", "fem.eigenfrequency", "fem.antenna"):
+            out += section("Field tracking")
             out += (
-                "``ModeSolver2D.solve(track_modes=True)`` identifies symmetry sectors and tracks mode IDs "
-                "across remeshing and adaptive refinement within one solver instance. Pass a partial mapping "
-                "to ``track_options`` to override any subset of the defaults below:\n\n"
+                "Set ``tracking=True`` to use defaults or pass ``fem.ModeTracking(...)``. "
+                "A ``reference`` enables tracking automatically. A saved case from ``fem.load`` "
+                "can supply the reference. ``mode.mode_id`` identifies a branch. "
+                "``mode.tracking`` exposes status, overlaps, cluster ID and size, branch IDs, phase and symmetry labels. "
+                "Use ``branch_fields(mode_id)`` to retrieve the Procrustes frame in a shared subspace.\n\n"
             )
             out += _table(
-                "Supported track_options keys",
-                ("Key", "Default", "Meaning"),
+                "fem.ModeTracking keyword arguments", ("Key","Default","Meaning"),
                 [
-                    ("``symmetry``", "``'auto'``", "Detect a centred coordinate-aligned Cnv subgroup (n=1..8), pass ``None`` for overlap-only tracking, or declare ``'C1v'`` through ``'C8v'``."),
-                    ("``degeneracy_tolerance``", "``1e-5``", "Positive relative effective-index cluster diameter scaled by ``max(1, abs(neff))``."),
-                    ("``overlap_threshold``", "``0.5``", "Minimum squared individual or principal-angle overlap in (0, 1] to retain IDs and align subspaces."),
-                    ("``symmetry_tolerance``", "``0.25``", "Maximum sampled symmetry-subspace residual for assigning a resolved irrep and mirror partner."),
-                ],
-                widths="24 14 62",
+                    ("``overlap_threshold``","``0.5``","Minimum squared individual or worst principal cosine in (0, 1]."),
+                    ("``degeneracy_tolerance``","``'auto'``","Initial cluster diameter of 1e-4 for linear and 1e-5 for quadratic elements, scaled by the larger of one and the spectral magnitude. A positive number fixes the search window."),
+                    ("``phase_alignment``","``True``","Align the scalar phase of matched fields for the viewer and branch_fields."),
+                    ("``symmetry``","``'auto'``","ModeSolver2D checks Cinfv and C1v through C8v. Pass None to skip symmetry or require a verified group by name."),
+                    ("``symmetry_tolerance``","``0.25``","Maximum sampled symmetry residual for ModeSolver2D."),
+                ], widths="27 13 60",
             )
-            out += (
-                ".. code-block:: python\n\n"
-                "    modes = solver.solve(num_modes=24, track_modes=True)\n"
-                "    modes = solver.solve(num_modes=24, track_modes=True, track_options={\n"
-                "        'symmetry': 'C4v', 'degeneracy_tolerance': 1e-4, 'overlap_threshold': 0.8,\n"
-                "    })\n\n"
-                "Tracked modes record ``mode_id``, ``symmetry_irrep``, ``symmetry_partner``, ``tracking_overlap``, "
-                "``subspace_overlap``, and longitudinal field fractions in ``mode.metadata``. Geometry edits or "
-                "``track_modes=False`` clear the live tracking reference.\n\n"
+        if package in ("fem.waveguide","fem.periodic","fem.antenna"):
+            out += _table(
+                "fem.ModeSelection keyword arguments", ("Key","Default","Meaning"),
+                [
+                    ("``direction``","``'forward'``","Forward includes right-decaying modes. Backward includes left-decaying modes. All includes indeterminate roots. The 1D scalar solver and numerical ports support forward only."),
+                    ("``propagating_only``","``False``","Exclude evanescent and indeterminate roots."),
+                    ("``propagation_ratio_tolerance``","``1e-3``","Minimum absolute ratio of real to complex power magnitude."),
+                    ("``max_pml_fraction``","``0.5``","Upper bound on the energy-like fraction in the PML. None disables this bound."),
+                    ("``max_pml_growth``","``1.1``","Maximum outer-to-inner RMS field ratio at excited PML faces. None disables this bound."),
+                    ("``brillouin_zone``","``'first'``","Periodic propagation only. Search one reciprocal interval and report the index and envelope in the first zone. Use 'extended' for a particular spatial harmonic."),
+                ], widths="30 13 57",
             )
 
         out += section("Persistence, errors, and backends")
-        out += entry("fem.load", fem_load, "a typed result. Waveguide and periodic sweep cases load on demand")
+        out += entry("fem.load", fem_load, "a typed result. Sweep fields load on demand. Reopen the archive after replacing the file")
         out += (
             "- **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; "
             "unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures "
             "raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; "
             "invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).\n"
-            "- **Backends:** ``backend='auto'`` tries the compatible GPU, then the accelerated CPU, then SciPy. "
+            "- **Backends:** ``backend='auto'`` selects by problem size, algorithm and available devices. "
             "SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. "
             "``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).\n"
         )

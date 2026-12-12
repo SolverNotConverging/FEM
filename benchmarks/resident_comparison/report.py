@@ -77,7 +77,7 @@ def main():
     import matplotlib.pyplot as plt
     names={'iris':'Iris filter','siw':'SIW filter','perforated_waveguide':'Perforated waveguide','dielectric_rod':'Patched dielectric rod'}
     fig,axes=plt.subplots(2,2,figsize=(11,8),constrained_layout=True)
-    for ax,(problem,label) in zip(axes.flat,names.items()):
+    for ax,(problem,label) in zip(axes.flat,names.items(), strict=True):
         for backend,legend in (('cpu_eigs','CPU ARPACK'),('gpu_hybrid','Hybrid CUDA'),('gpu_resident','Resident CUDA')):
             selected=sorted((r for r in rows if r['problem']==problem and r['backend']==backend),key=lambda r:r['field_dofs'])
             ax.errorbar([r['field_dofs'] for r in selected],[r['median_seconds'] for r in selected],
@@ -90,9 +90,9 @@ def main():
     fig,axes=plt.subplots(1,2,figsize=(11,4.5),constrained_layout=True)
     for problem,label in names.items():
         selected=sorted((r for r in grouped if r['problem']==problem),key=lambda r:r['field_dofs'])
-        for ax,key in zip(axes,('resident_speedup_vs_cpu','resident_speedup_vs_hybrid')):
+        for ax,key in zip(axes,('resident_speedup_vs_cpu','resident_speedup_vs_hybrid'), strict=True):
             ax.plot([r['field_dofs'] for r in selected],[r[key] for r in selected],'o-',label=label)
-    for ax,title in zip(axes,('CPU / resident CUDA','Hybrid / resident CUDA')):
+    for ax,title in zip(axes,('CPU / resident CUDA','Hybrid / resident CUDA'), strict=True):
         ax.axhline(1,color='black',ls='--');ax.set(xscale='log',xlabel='Reduced FEM DOFs',ylabel='Speedup (>1 favors resident)',title=title)
         ticks=[v for v in [2000,5000,10000,20000,50000,100000,200000] if v<=max(r['field_dofs'] for r in grouped)*1.1]
         ax.set_xticks(ticks,labels=[f'{v//1000}k' for v in ticks]);ax.tick_params(axis='x',which='minor',labelbottom=False)

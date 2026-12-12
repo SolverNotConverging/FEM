@@ -40,16 +40,31 @@ dielectric plus copper loss.
 | `fem.ScatteringSolver2D`, `fem.ScatteringSolver3D` | Plane-wave fields and bistatic RCS for 2D TE/TM and 3D targets | [Guide](docs/solvers/scattering.rst) | [Examples](examples/scattering/README.rst) |
 | `fem.AntennaSolver3D` | Numerical waveguide and discrete ports, active S-parameters, directivity, gain and realized gain | [Guide](docs/solvers/antenna.rst) | [Examples](examples/antenna/README.rst) |
 
+## Following a mode
+
+Use `tracking=True` on a modal sweep, or pass a previous result as
+`reference=` to continue a branch at another frequency. For example,
+`solver.solve(frequency=10.1e9, num_modes=1, reference=modes)` continues the
+microstrip solution above. A saved case loaded with `fem.load` works too.
+
+Use `case.by_id(i)` for a resolved eigenvector and `case.branch_fields(i)`
+for the continuous field through a degenerate subspace. Periodic propagation
+uses the first Brillouin zone by default. See the
+[mode tracking guide](docs/conventions.md#mode-identity) for selection,
+phase alignment and port references.
+
 ## Install
 
-Install FEM from the GitHub checkout. SPARTA, CUDA and PyPardiso are completely optional.
-The standard installation runs all solvers on the CPU with SciPy.
+For the example above, install FEM with the optional interactive viewer.
 
 ```sh
-git clone https://github.com/SolverNotConverging/FEM.git
-cd FEM
-python -m pip install -e .
+git clone https://github.com/SolverNotConverging/Electromagnetics-FEM.git
+cd Electromagnetics-FEM
+python -m pip install -e ".[viewer]"
 ```
+
+Use `python -m pip install -e .` for batch solves and archive inspection.
+The `vtk` extra supports scripted PyVista plots and VTK export without Qt.
 
 For GPU acceleration, choose one CUDA extra to match your NVIDIA runtime. Both
 install CuPy and cuDSS and require a compatible GPU and driver. The `pardiso`
@@ -63,9 +78,11 @@ python -m pip install -e ".[pardiso]"
 python -m pip install -e ".[sparta]"  # ARM64 CPU and Apple Metal
 ```
 
-For sparse solves, `backend="auto"` tries the device GPU, then the accelerated CPU,
-then SciPy. Apple Silicon uses SPARTA Metal and SPARTA CPU. NVIDIA GPUs use
-CUDA/cuDSS. ARM64 CPUs use SPARTA, and x86-64 CPUs use PARDISO when available.
+With `backend="auto"` small problems stay on CPU. Larger sparse solves use
+available accelerators according to system size, architecture and memory.
+Use `scipy`, `pardiso`, `cuda-hybrid`, `cuda-resident`, `sparta-cpu` or
+`sparta-metal` to require a particular path. Check `result.solve_info` for
+the method that ran.
 [CPU/GPU acceleration guide](docs/acceleration.md)
 
 FEM supports Python 3.11–3.13 on Windows, Linux and macOS.
@@ -73,18 +90,23 @@ Try `python examples/waveguide/1d_parallel_plate_waveguide.py`.
 
 ## Viewing results
 
-Each solver has a dedicated results view in the VTK-based FEM viewer. Call
-`show()` on a result or sweep to open it.
+With the `viewer` extra installed, call `show()` on a result or sweep to
+inspect the fields and diagnostics.
 
 ```python
 result.show()
 ```
 
 Use **Component** to switch between the fields and outputs available for your
-solver. The **Mesh** and **Material** toggles control overlays, and sweeps add a
-frequency selector. Reopen a saved archive with `fem view result.h5` or
+solver. **Mesh** and **Material** control the overlays. **Solve details**
+shows the method, residuals and refinement history. Choose **Lock colour
+scale** to compare cases, and **Probe / line cut** to inspect sample values
+or save them as CSV. Sweeps add a frequency or wavevector selector.
+
+Reopen a saved archive with `fem view result.h5` or
 `fem.load("result.h5").show()`. For 3D scattering, use
-`result.export_vtk("case.vtm")` to export a ParaView dataset.
+`result.export_vtk("case.vtm")` to export a ParaView dataset with the
+`vtk` or `viewer` extra.
 
 **Copper microstrip waveguide.** The magnitude of `Ey` at 10 GHz, with the mesh
 and material regions overlaid.

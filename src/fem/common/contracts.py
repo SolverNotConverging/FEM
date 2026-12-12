@@ -174,6 +174,11 @@ class SolverMixin:
 
 
 class ElectromagneticSolverMixin(SolverMixin):
+    def __setattr__(self, name, value):
+        if name == "frequency" and name in vars(self):
+            raise ConfigurationError("The frequency is fixed. Construct a new solver or run a sweep.")
+        super().__setattr__(name, value)
+
     def add_pml(
         self, *, thickness: float | Literal["auto"] = "auto", order: int = 3,
         sigma_max: float = 5.0, direction: str = "all",
@@ -199,7 +204,38 @@ class ElectromagneticSolverMixin(SolverMixin):
     @property
     def wavelength(self):
         """Free-space wavelength in metres, derived from frequency in hertz."""
-        return 299_792_458.0 / self.frequency
+        from .constants import C_0
+        return C_0 / self.frequency
+
+
+class IndexedMode:
+    """A local position within one returned mode collection."""
+
+    __slots__ = ()
+    index: int
+
+    @property
+    def mode_id(self) -> int | None:
+        """Field identity, or None for untracked or ambiguous individual vectors."""
+        return self.metadata.get("mode_id")
+
+    @property
+    def tracking(self):
+        """Read-only identity and subspace diagnostics, including the untracked state."""
+        from fem.tracking.api import ModeIdentity
+        return ModeIdentity.from_metadata(self.metadata)
+
+    @property
+    def rank(self) -> int:
+        """One-based position for engineering labels, independent of tracking ID."""
+        return self.index + 1
+
+
+def indexed_modes(modes):
+    """Reindex only displaced modes, such as after filtering by polarization."""
+    from dataclasses import replace
+    return tuple(mode if mode.index == i else replace(mode, index=i)
+                 for i, mode in enumerate(modes))
 
 
 class ResultMixin:
@@ -207,17 +243,26 @@ class ResultMixin:
     # Explicit diagnostic fields prevent unrelated metadata from entering the
     # public solve report just because its name starts with "solver".
     _diagnostic_keys = frozenset({
+        "mode_tracking", "next_mode_id", "truncated_degenerate_cluster", "symmetry_group", "degeneracy_tolerance",
+        "requested_backend", "selection_reason", "fallback_reason", "linear_backward_errors", "precision",
+        "ndofs", "element_order", "quadrature_order", "solve_seconds", "rejected_candidates",
+        "mode_diagnostics", "gauss_convention", "warnings", "factorizer", "gpu_execution",
         "adaptive_history", "adaptive_residual", "adaptive_converged",
         "max_refinements", "adaptive_tolerance", "mesh_adaptation_frequency", "mesh_adaptation_frequencies", "backend", "eigensolver",
         "method", "methods", "candidate_count", "neff_guess",
-        "requested_direction", "residual_tolerance", "divergence_tolerance",
+        "requested_direction", "brillouin_zone", "residual_tolerance", "divergence_tolerance",
         "pml_converged", "pml_history", "pml_profiles", "pml_tolerances",
     })
 
     @property
     def solve_info(self):
-        return MappingProxyType({key: value for key, value in self.metadata.items()
-            if key in self._diagnostic_keys})
+        from .diagnostics import SolveInfo
+        values = {key: value for key, value in self.metadata.items() if key in self._diagnostic_keys}
+        if hasattr(self, "backend"):
+            values.setdefault("backend", self.backend)
+        if "brillouin_zone" in values:
+            values["period"] = self.period
+        return SolveInfo(values)
 
     def _result_api(self):
         family = type(self).__module__.rsplit(".", 1)[0]

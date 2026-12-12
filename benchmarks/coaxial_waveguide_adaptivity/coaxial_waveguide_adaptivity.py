@@ -159,7 +159,7 @@ def save_report(output, rows, histories, meshes):
     figure.tight_layout()
     figure.savefig(output / 'convergence.png', dpi=160)
     figure = Figure(figsize=(10, 5))
-    for ax, index in zip(figure.subplots(1, 2), (0, len(meshes)-1)):
+    for ax, index in zip(figure.subplots(1, 2), (0, len(meshes)-1), strict=True):
         points, cells = meshes[index]
         ax.triplot(points[:, 0]*1e3, points[:, 1]*1e3, cells, lw=.3, color='#34678a')
         ax.set_aspect('equal')

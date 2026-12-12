@@ -27,6 +27,8 @@ substrate::
 from ._version import __version__
 from .antenna import AntennaResult, AntennaSolver3D, AntennaSweep
 from .common import materials, shapes
+from .common.backend_policy import refresh_capabilities
+from .common.diagnostics import SolveInfo
 from .common.constants import C_0, EPSILON_0, MU_0, TIME_CONVENTION
 from .common.dispersion import plot_dispersion
 from .common.errors import (
@@ -42,6 +44,7 @@ from .common.errors import (
 from .common.materials import GoodConductor, Material, SurfaceImpedance
 from .common.persistence import load
 from .common.viewer import show
+from .tracking.api import ModeIdentity, ModeSelection, ModeTracking
 from .eigenfrequency import EigenfrequencySolver2D, EigenfrequencySolver3D
 from .electrostatics import ElectrostaticResult, ElectrostaticSolver
 from .periodic import (
@@ -74,6 +77,9 @@ __all__ = [
     "Material",
     "MeshError",
     "Mode",
+    "ModeIdentity",
+    "ModeSelection",
+    "ModeTracking",
     "ModeSet",
     "WaveguideSweepResult",
     "ModeSolver1D",
@@ -89,6 +95,8 @@ __all__ = [
     "ScatteringSolver2D",
     "ScatteringSolver3D",
     "SolverError",
+    "SolveInfo",
+    "refresh_capabilities",
     "SurfaceImpedance",
     "__version__",
     "load",

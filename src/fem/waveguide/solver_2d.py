@@ -18,8 +18,10 @@ from fem.common import materials
 from .scene import WaveguideScene2D
 
 from fem.common.modal_sweep import ModalSolverMixin
+from fem.tracking.api import DEFAULT_SELECTION, ModeSelection, ModeTracking, resolve_selection
+from fem.tracking.selection import CODES, accept_direction, accept_pml, classify, waveguide_pml
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Sequence
 from dataclasses import asdict, replace
 from typing import Any, Literal
 
@@ -427,7 +429,8 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             impedance_boundaries=impedance_boundaries,
         )
 
-    def _solve_cross_section(self, mesh_data, material_at, num_modes, target, impedance_boundaries, quadrature_order, backend):
+    def _solve_cross_section(self, mesh_data, material_at, num_modes, target, impedance_boundaries, quadrature_order, backend,
+                             *, gap, selection=DEFAULT_SELECTION):
         """Solve on an existing conforming port mesh without remeshing its trace."""
         self._mesh_data = mesh_data
         self._discretized_revision = self.geometry.revision
@@ -437,7 +440,8 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             element_order=mesh_data.info.element_order, quadrature_order=quadrature_order,
         )
         return self._solve_once(neff_guess=target, num_modes=num_modes, backend=backend,
-                                dense_linearization_limit=120)
+                                dense_linearization_limit=120, complete_port_cluster=True,
+                                degeneracy_tolerance=gap, selection=selection)
 
     def refine(self, factor: float = 2.0) -> FEMMesh2D:
         """Remesh with ``factor`` times the density and rebuild the system.
@@ -619,29 +623,17 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         data = self._field_data(system, full, neff)
         complex_power = complex(data["power"])
         real_power = float(complex_power.real)
-        propagating = (
-            abs(complex_power) > np.finfo(float).tiny
-            and abs(real_power) / abs(complex_power) >= propagation_ratio_tolerance
-        )
+        direction, propagating = classify(complex_power, neff, propagation_ratio_tolerance)
         if propagating:
             scale = 1.0 / np.sqrt(abs(real_power))
             normalization = "unit-power"
             classification = "propagating"
-            direction = "forward" if real_power > 0.0 else "backward"
         else:
             if data["energy_like"] <= np.finfo(float).tiny:
                 raise SolverError("A FEM eigenvector has zero flux and zero energy-like norm.")
             scale = 1.0 / np.sqrt(float(data["energy_like"]))
             normalization = "energy-like"
             classification = "evanescent"
-            tolerance = 1e-10 * max(1.0, abs(neff))
-            if neff.imag < -tolerance:
-                direction = "right-decaying"
-            elif neff.imag > tolerance:
-                direction = "left-decaying"
-            else:
-                direction = "indeterminate"
-
         full = np.asarray(full * scale, dtype=np.complex128)
         pivot = full[int(np.argmax(np.abs(full)))]
         if not preserve_phase and abs(pivot) > 0.0:
@@ -697,48 +689,60 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             metadata={
                 "classification": classification,
                 "direction": direction,
+                **waveguide_pml(self, data["coordinates"], abs(system.basis.dx), values,
+                                self._physical_integration_mask(data["coordinates"])),
                 "coefficient_vector": full,
                 "eigensolver": method,
             },
         )
         return mode, full, direction
 
-    @staticmethod
-    def _direction_matches(direction: str, requested: Direction) -> bool:
-        if requested == "all":
-            return True
-        if requested == "forward":
-            return direction in ("forward", "right-decaying")
-        return direction in ("backward", "left-decaying")
-
-    def solve(self, *, neff_guess: complex | None=None, num_modes: int=4, direction: Direction='forward', eigensolver_tolerance: float=1e-10, residual_tolerance: float=1e-08, divergence_tolerance: float=1e-07, propagation_ratio_tolerance: float=0.001, dense_linearization_limit: int=700, backend: str="auto", max_refinements: int=2, adaptive_tolerance: float=0.05, max_elements: int | None=None, max_dofs: int | None=None, track_modes: bool=False, track_options: Mapping[str, Any] | None=None):
-        """Solve modes, optionally identifying symmetry sectors and tracking fields.
-
-        ``track_modes=True`` retains identities across solves/remeshing until
-        the geometry changes, using automatic symmetry detection by default.
-        Optional ``track_options`` overrides symmetry, degeneracy_tolerance,
-        overlap_threshold, and symmetry_tolerance. Omitted keys use defaults.
-        Basis rotations must pass the original residual and divergence checks.
-        """
-        from ._mode_identity import tracking_options
-        tracking = tracking_options(track_modes, track_options)
-        from fem.common.linalg import resolve_eigen_backend
-        backend = resolve_eigen_backend(backend)
+    def solve(
+        self, *,
+        frequency: float | None = None,
+        neff_guess: complex | None = None,
+        num_modes: int = 4,
+        direction: Direction = "forward",
+        eigensolver_tolerance: float = 1e-10,
+        residual_tolerance: float = 1e-08,
+        divergence_tolerance: float = 1e-07,
+        propagation_ratio_tolerance: float = 0.001,
+        dense_linearization_limit: int = 700,
+        backend: str = "auto",
+        max_refinements: int = 2,
+        adaptive_tolerance: float = 0.05,
+        max_elements: int | None = None,
+        max_dofs: int | None = None,
+        selection: ModeSelection | None = None,
+        tracking: bool | ModeTracking = False,
+        reference=None,
+    ):
+        """Solve propagation modes, optionally continuing a previous mode set."""
         from .adaptive import solve_2d
-        options = {'neff_guess': neff_guess, 'num_modes': num_modes, 'direction': direction, 'eigensolver_tolerance': eigensolver_tolerance, 'residual_tolerance': residual_tolerance, 'divergence_tolerance': divergence_tolerance, 'propagation_ratio_tolerance': propagation_ratio_tolerance, 'dense_linearization_limit': dense_linearization_limit, 'backend': backend, 'track_modes': track_modes, **tracking}
-        return self._finish_result(solve_2d(self, (), options, max_refinements, adaptive_tolerance, max_elements, max_dofs))
-
+        selection = resolve_selection(selection, direction, propagation_ratio_tolerance)
+        options = {
+            "neff_guess": neff_guess,
+            "num_modes": num_modes,
+            "eigensolver_tolerance": eigensolver_tolerance,
+            "residual_tolerance": residual_tolerance,
+            "divergence_tolerance": divergence_tolerance,
+            "dense_linearization_limit": dense_linearization_limit,
+            "backend": backend,
+        }
+        return self._solve_modes(
+            solve_2d, options, (max_refinements, adaptive_tolerance, max_elements, max_dofs),
+            frequency=frequency, tracking=tracking, reference=reference, selection=selection,
+        )
 
     def _solve_once(
         self,
         neff_guess: complex | None = None,
         num_modes: int | None = None,
         *,
-        direction: Direction = "forward",
+        selection: ModeSelection = DEFAULT_SELECTION,
         eigensolver_tolerance: float = 1e-10,
         residual_tolerance: float = 1e-8,
         divergence_tolerance: float = 1e-7,
-        propagation_ratio_tolerance: float = 1e-3,
         dense_linearization_limit: int = 700,
         backend: str = "auto",
         symmetry: str | None = None,
@@ -746,6 +750,9 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         track_modes: bool = False,
         overlap_threshold: float = .5,
         symmetry_tolerance: float = .25,
+        complete_port_cluster: bool = False,
+        estimate_mesh_gap: bool = False,
+        phase_alignment: bool = True,
     ) -> ModeSet:
         """Solve the assembled QEP and return validated full-vector modes."""
 
@@ -754,14 +761,21 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         _positive_real(degeneracy_tolerance, 'degeneracy_tolerance')
         if not isinstance(track_modes, (bool, np.bool_)):
             raise ConfigurationError('track_modes must be boolean.')
+        direction = selection.direction
+        propagation_ratio_tolerance = selection.propagation_ratio_tolerance
         group = detect_symmetry(self, symmetry)
         identify = symmetry is not None or track_modes
-        reference_key = (self.geometry.revision, self.frequency, symmetry, direction)
+        reference_key = (self.geometry.revision, self.frequency, symmetry, group.name, direction)
         previous = self._mode_reference
         if not track_modes or previous is None or previous[0] != reference_key:
             previous = None
         else:
             previous = previous[1]
+        circular_gap = (min(1e-3, 10.*degeneracy_tolerance)
+                        if estimate_mesh_gap and group.radius is not None else None)
+        estimate_mesh_gap = (estimate_mesh_gap and previous is not None
+                             and system.ndofs > previous["ndofs"])
+        search_gap = max(degeneracy_tolerance, circular_gap or 0., 1e-3 if estimate_mesh_gap else 0.)
         requested = _positive_integer(
             num_modes, "num_modes"
         )
@@ -782,6 +796,14 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         target = self._default_guess(system) if raw_guess is None else _finite_complex(
             raw_guess, "neff_guess"
         )
+        from fem.common.linalg import eigen_plan
+        request = str(backend)
+        plan = eigen_plan(backend, dofs=system.ndofs, dimension=2,
+                          modes=max(4 * requested, requested + 12), quadratic=True,
+                          nnz=system.A0.nnz + system.A1.nnz + system.A2.nnz)
+        backend = plan.backend
+        if request == "pardiso":
+            dense_limit = 0
         report_system(self, system.basis.mesh, system.quadrature_order, system.full_size, system.ndofs, backend,
                       frequency=self.frequency, direction=direction, requested_modes=requested)
         candidate_count = max(4 * requested, requested + 12)
@@ -799,12 +821,16 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         accepted_reduced: list[ComplexArray] = []
         rejected_residual = 0
         rejected_divergence = 0
-        rejected_direction = 0
+        rejected_direction = rejected_pml = 0
         for neff, raw_vector in zip(values, vectors.T, strict=True):
-            if identify and len(accepted) >= requested:
+            if (identify or complete_port_cluster) and len(accepted) >= requested:
                 radius = abs(accepted[requested-1].neff-target)
-                if abs(neff-target) > radius + degeneracy_tolerance*max(1., abs(neff)):
+                if abs(neff-target) > radius + search_gap*max(1., abs(neff)):
                     break
+                if complete_port_cluster and not any(
+                        abs(neff-item.neff) <= degeneracy_tolerance*max(1.,abs(neff),abs(item.neff))
+                        for item in accepted[:requested]):
+                    continue
             vector_norm = float(np.linalg.norm(raw_vector))
             if not np.isfinite(neff) or vector_norm <= np.finfo(float).tiny:
                 continue
@@ -845,13 +871,16 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
                 )
             except SolverError:
                 continue
-            if not self._direction_matches(mode_direction, direction):
+            if not accept_pml(mode.pml_fraction, mode.metadata.get("pml_rms_ratio", 0.), selection):
+                rejected_pml += 1
+                continue
+            if not accept_direction(CODES[mode_direction], selection):
                 rejected_direction += 1
                 continue
             accepted.append(mode)
             coefficients.append(coefficient)
             accepted_reduced.append(vector)
-            if len(accepted) == requested and not identify:
+            if len(accepted) == requested and not (identify or complete_port_cluster):
                 break
 
         if len(accepted) < requested:
@@ -859,7 +888,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
                 f"Requested {requested} {direction} FEM mode(s) near neff={target!r}, "
                 f"but only {len(accepted)} passed validation. Rejected: "
                 f"eigen-residual={rejected_residual}, Gauss-law={rejected_divergence}, "
-                f"direction={rejected_direction}. Try a closer neff_guess, a finer mesh, "
+                f"PML={rejected_pml}, direction={rejected_direction}. Try a closer neff_guess, a finer mesh, "
                 "or direction='all'."
             )
 
@@ -870,7 +899,8 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
                 self, system, [mode.neff for mode in accepted], np.column_stack(accepted_reduced),
                 symmetry=group, tolerance=float(degeneracy_tolerance),
                 residual_tolerance=float(residual_tolerance), divergence_tolerance=float(divergence_tolerance),
-                track=bool(track_modes), reference=previous,
+                track=bool(track_modes), reference=previous, estimate_mesh_gap=estimate_mesh_gap,
+                phase_alignment=phase_alignment, circular_gap=circular_gap,
                 directions=[mode.metadata['direction'] for mode in accepted],
                 overlap_threshold=overlap_threshold, symmetry_tolerance=symmetry_tolerance)
             accepted, coefficients, accepted_reduced = [], [], []
@@ -881,8 +911,10 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
                     system.divergence_residual(system.expand(vector), value),
                     propagation_ratio_tolerance=float(propagation_ratio_tolerance),
                     method=method, index=index, preserve_phase=True)
-                if not self._direction_matches(mode_direction, direction):
+                if not accept_direction(CODES[mode_direction], selection):
                     raise SolverError('A modal subspace rotation changed the requested propagation direction.')
+                if not accept_pml(mode.pml_fraction, mode.metadata.get("pml_rms_ratio", 0.), selection):
+                    raise SolverError('A modal subspace rotation exceeded the requested PML limits.')
                 data = self._field_data(system, coefficient, value)
                 fields = data['fields']
                 weights = system.basis.dx*self._physical_integration_mask(data['coordinates'])
@@ -895,7 +927,8 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
                 accepted_reduced.append(vector)
             selected_clusters = [item['degenerate_cluster'] for item in identities[:requested]]
             identity_metadata = dict(symmetry_group=group.name,
-                symmetry_detection='sampled-continuous-scene' if symmetry is not None else 'disabled',
+                symmetry_detection=('concentric-cad' if group.radius is not None else
+                                    'sampled-continuous-scene' if symmetry is not None else 'disabled'),
                 degeneracy_tolerance=float(degeneracy_tolerance), track_modes=bool(track_modes),
                 track_options=dict(symmetry=symmetry, degeneracy_tolerance=float(degeneracy_tolerance),
                                    overlap_threshold=overlap_threshold, symmetry_tolerance=symmetry_tolerance),
@@ -906,7 +939,9 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             # must not claim mode IDs or reorder a later refinement.
             next_reference = {**next_reference, 'samples': next_reference['samples'][:, :requested],
                 'labels': next_reference['labels'][:requested],
+                'values': next_reference['values'][:requested],
                 'polarizations': next_reference['polarizations'][:requested],
+                'directions': next_reference['directions'][:requested],
                 'clusters': next_reference['clusters'][:requested],
                 'mode_ids': next_reference['mode_ids'][:requested]}
 
@@ -916,9 +951,12 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             frequency=self.frequency,
             k0=self.k0,
             dimension=2,
-            backend=backend,
+            backend="cpu" if method.startswith("dense") else backend,
             metadata={
                 **identity_metadata,
+                "ndofs": system.full_size, "element_order": self.mesh_data.info.element_order,
+                "quadrature_order": system.quadrature_order,
+                "requested_backend": request, **plan.diagnostics(), "gauss_convention": "amplitude",
                 "method": method,
                 "candidate_count": int(values.size),
                 "neff_guess": target,

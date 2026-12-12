@@ -41,10 +41,6 @@ class GeometryHandle:
 
 class SceneMixin:
     """Store physical objects; family adapters implement native insertion/removal."""
-    def __setattr__(self, name, value):
-        if name == 'frequency' and name in self.__dict__ and self.__dict__[name] != value:
-            raise ConfigurationError('frequency is fixed for this solver; construct a new solver or use the supported sweep operation.')
-        super().__setattr__(name, value)
     def _init_scene(self, *, background_material):
         if not isinstance(background_material, materials.Material):
             raise ConfigurationError('background_material must be a bulk Material object.')

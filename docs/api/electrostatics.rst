@@ -15,8 +15,8 @@ Static electric potential, fields, charges, and energies in 1D, 2D, and 3D. Perm
 - **Units and keywords:** Lengths are in metres, frequencies in hertz, and constitutive values are relative. Solver configuration uses keyword arguments.
 - **Lifecycle:** Call ``mesh()`` to discretize (or let ``solve()`` build the mesh automatically), ``solve()`` to compute results, and ``show()``, ``plot()``, or ``save(path)`` explicitly. Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates ``result``.
 - **Adaptive defaults:** ``max_refinements=2``, ``adaptive_tolerance=0.05``.
-- **Plotting and display:** ``plot()`` returns a PyVista plotter in 3D or a Matplotlib Figure in 1D/2D without opening a window. ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
-- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``1.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
+- **Plotting and display:** ``plot()`` returns a PyVista plotter in 3D or a Matplotlib Figure in 1D/2D without opening a window. With the ``viewer`` extra, ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
+- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``2.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
 
 Supported exports
 -----------------
@@ -463,7 +463,7 @@ Returns: the configured geometry handle.
 
     ElectrostaticSolver.set_potential(*, geometry, potential, name=None)
 
-Prescribe volts on a conductor handle, shape, or named domain boundary.
+Bind volts to a conductor handle, fixed shape or named domain boundary.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -499,7 +499,7 @@ Returns: the prescribed-potential assignment.
 
     ElectrostaticSolver.add_charge_density(*, geometry, density, name=None)
 
-Assign volume charge density in C/m^3 to a dielectric handle or shape.
+Bind charge to a moving dielectric handle or a fixed spatial shape in C/m³.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -759,7 +759,7 @@ Solve with bounded, solution-driven local refinement by default.
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', 'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA.
 
 Returns: the typed result stored in ``result``.
 
@@ -932,7 +932,7 @@ Persistence, errors, and backends
 
     fem.load(path)
 
-Load any FEM result archive; the archive records which solver wrote it.
+Load a typed FEM archive. Sweep fields stay on disk until a case is accessed.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -949,7 +949,7 @@ Load any FEM result archive; the archive records which solver wrote it.
      - ``—``
      - HDF5 archive path. Saving is atomic; loading does not run a solver.
 
-Returns: a typed result. Waveguide and periodic sweep cases load on demand.
+Returns: a typed result. Sweep fields load on demand. Reopen the archive after replacing the file.
 
 - **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
-- **Backends:** ``backend='auto'`` tries the compatible GPU, then the accelerated CPU, then SciPy. SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).
+- **Backends:** ``backend='auto'`` selects by problem size, algorithm and available devices. SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

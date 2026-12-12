@@ -4,6 +4,7 @@ Hybrid CPU Ritz extraction is selected by auto; resident CUDA Ritz extraction
 requires an explicit gpu selection.
 """
 from pathlib import Path
+from .backend_policy import cuda_probe
 
 import numpy as np
 
@@ -145,6 +146,7 @@ def iterate_hybrid(operator, target, shift, count, tolerance, ncv, max_iteration
     return cp.asnumpy(values[indices]), cp.asnumpy(vectors[:vector_rows, indices])
 
 
+@cuda_probe
 def probe_hybrid_available():
     """Check custom CUDA kernels and CPU Ritz extraction without CUDA geev/SVD."""
     import cupy as cp

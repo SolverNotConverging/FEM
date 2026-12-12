@@ -5,7 +5,7 @@ import pyvista as pv
 
 from ._modal_phase import _samples, _scalar_frames, sample_points
 from ._vector_plot import aligned_components, cell_vector_samples
-from .viewer import _hex, _region_colours, _spatial_points, cell_materials
+from ._view_scene import _hex, _region_colours, _spatial_points, cell_materials
 
 
 def _surface(points, cells, axes):
@@ -211,7 +211,7 @@ class PlanarModeView:
                                                   reset_camera=False, render=False)
             self.material.position = (0., 0., self.span*5e-6) if self.axes == "xy" else (0., -self.span*5e-6, 0.)
             self.legend = self.plotter.add_legend([[label.replace("εr", "eps_r"), _hex(colour)]
-                                                   for label, colour in zip(labels, colours)],
+                                                   for label, colour in zip(labels, colours, strict=True)],
                                                   face="rectangle", loc="upper left")
         material_visible = material and self.material is not None
         if self.material is not None:

@@ -15,8 +15,8 @@ Plane-wave scattering and bistatic RCS in vacuum for 2D TE/TM and 3D targets sur
 - **Units and keywords:** Lengths are in metres, frequencies in hertz, and constitutive values are relative. Solver configuration uses keyword arguments.
 - **Lifecycle:** Call ``mesh()`` to discretize (or let ``solve()`` build the mesh automatically), ``solve()`` to compute results, and ``show()``, ``plot()``, or ``save(path)`` explicitly. Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates ``result``.
 - **Adaptive defaults:** ``max_refinements=8``, ``adaptive_tolerance=0.02`` (plus automatic PML layer-doubling checks).
-- **Plotting and display:** ``plot()`` returns a PyVista plotter for 3D or full vector views, or a Matplotlib Figure for 2D planar fields and RCS without opening a window. ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
-- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``1.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
+- **Plotting and display:** ``plot()`` returns a PyVista plotter for 3D or full vector views, or a Matplotlib Figure for 2D planar fields and RCS without opening a window. With the ``viewer`` extra, ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
+- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``2.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
 
 Supported exports
 -----------------
@@ -442,7 +442,7 @@ Refine the physical mesh by residual and the PML by observable change.
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', 'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA.
    * - ``max_refinements``
      - ``int``
      - No
@@ -915,7 +915,7 @@ Refine the physical mesh by residual and the PML by observable change.
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', 'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA.
    * - ``max_refinements``
      - ``int``
      - No
@@ -1162,7 +1162,7 @@ Persistence, errors, and backends
 
     fem.load(path)
 
-Load any FEM result archive; the archive records which solver wrote it.
+Load a typed FEM archive. Sweep fields stay on disk until a case is accessed.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -1179,7 +1179,7 @@ Load any FEM result archive; the archive records which solver wrote it.
      - ``—``
      - HDF5 archive path. Saving is atomic; loading does not run a solver.
 
-Returns: a typed result. Waveguide and periodic sweep cases load on demand.
+Returns: a typed result. Sweep fields load on demand. Reopen the archive after replacing the file.
 
 - **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
-- **Backends:** ``backend='auto'`` tries the compatible GPU, then the accelerated CPU, then SciPy. SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).
+- **Backends:** ``backend='auto'`` selects by problem size, algorithm and available devices. SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

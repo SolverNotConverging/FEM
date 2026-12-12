@@ -8,7 +8,7 @@ def add_shape(gmsh, shape, origin, scale):
     occ = gmsh.model.occ
     dim = shape.dimension
     origin = tuple(origin)
-    def point(p): return tuple((v-o)*scale for v, o in zip(p, origin))
+    def point(p): return tuple((v-o)*scale for v, o in zip(p, origin, strict=True))
     def one(items):
         found = [item for item in items if item[0] == dim]
         if len(found) != 1:
@@ -42,10 +42,10 @@ def add_shape(gmsh, shape, origin, scale):
         x, y, z = point((*shape.center, shape.z_range[0]))
         return 3, occ.addCylinder(x, y, z, 0., 0., (shape.z_range[1]-shape.z_range[0])*scale, shape.radius*scale)
     if isinstance(shape, s.Box):
-        return 3, occ.addBox(*point(shape.bounds[::2]), *(scale*(b-a) for a, b in zip(shape.bounds[::2], shape.bounds[1::2])))
+        return 3, occ.addBox(*point(shape.bounds[::2]), *(scale*(b-a) for a, b in zip(shape.bounds[::2], shape.bounds[1::2], strict=True)))
     if isinstance(shape, s.Rectangle):
         x, y = point(shape.bounds[::2])
-        dx, dy = (scale*(b-a) for a, b in zip(shape.bounds[::2], shape.bounds[1::2]))
+        dx, dy = (scale*(b-a) for a, b in zip(shape.bounds[::2], shape.bounds[1::2], strict=True))
         radius = shape.radius*scale if isinstance(shape, s.RoundedRectangle) else 0.
         return 2, occ.addRectangle(x, y, 0., dx, dy, roundedRadius=radius)
     if isinstance(shape, s.Sphere):
@@ -65,6 +65,6 @@ def add_shape(gmsh, shape, origin, scale):
         return item
     if isinstance(shape, s.Polygon):
         points = [occ.addPoint(*point(p), 0.) for p in shape.points]
-        edges = [occ.addLine(a, b) for a, b in zip(points, (*points[1:], points[0]))]
+        edges = [occ.addLine(a, b) for a, b in zip(points, (*points[1:], points[0]), strict=True)]
         return 2, occ.addPlaneSurface([occ.addCurveLoop(edges)])
     raise GeometryError(f'No CAD representation for {type(shape).__name__}.')

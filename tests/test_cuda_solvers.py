@@ -14,6 +14,9 @@ def cuda_ritz(monkeypatch):
     from fem.common import _gpu_arnoldi as arnoldi
     if not resident.is_available():
         pytest.skip('CUDA geev unavailable')
+    # Exercise automatic CUDA execution independently of the small-mesh policy.
+    from fem.common.backend_policy import Workload
+    monkeypatch.setattr(Workload, "prefer_host", lambda work: False)
     original = resident.refined_gpu
     calls = []
 
@@ -56,7 +59,11 @@ def test_waveguide_cuda(dim, backend, cuda_ritz):
     solver = ModeSolver1D(frequency=c, x_range=1.) if dim == 1 else ModeSolver2D(frequency=c, x_range=1., y_range=.5)
     solver.mesh(resolution=24 if dim == 1 else (5, 3))
     cpu = solver.solve(num_modes=1, neff_guess=.86, max_refinements=0, backend="cpu")
-    gpu = solver.solve(num_modes=1, neff_guess=.86, max_refinements=0, backend=backend)
+    # Dense LAPACK has priority on the small 1D reference. Exercise sparse
+    # automatic selection here and check the dense default separately below.
+    options = {"dense_limit": 4} if dim == 1 else {}
+    gpu = solver.solve(num_modes=1, neff_guess=.86, max_refinements=0, backend=backend, **options)
+    assert gpu.backend == ("hybrid" if backend == "auto" else backend)
     np.testing.assert_allclose(gpu[0].neff, cpu[0].neff, rtol=1e-6, atol=1e-7)
     assert gpu[0].residual < 1e-7
 
@@ -83,6 +90,21 @@ def test_plane_wave_cudss(polarization):
     if polarization == "vector":
         np.testing.assert_allclose(cpu.surface_current_vertices, gpu.surface_current_vertices,
                                    rtol=1e-7, atol=1e-9)
+
+
+@pytest.mark.parametrize("backend", ["cuda-hybrid", "cuda-resident"])
+def test_periodic_cuda_first_zone_preserves_forward_power(backend, cuda_ritz):
+    from fem import PeriodicModeSolver3D
+    solver = PeriodicModeSolver3D(frequency=c, x_range=1., y_range=.49, z_range=(.23, .83))
+    solver.mesh(max_element_size=.16, element_order=1)
+    options = dict(num_modes=1, neff_guess=.82, eigensolver="sparse", max_refinements=0)
+    cpu = solver.solve(backend="cpu", tracking=True, **options)
+    gpu = solver.solve(backend=backend, reference=cpu, **options)
+    mode = gpu.by_id(0)
+    assert mode.neff.real < 0 < mode.native_neff.real
+    assert mode.direction == "forward" and mode.power.real > 0
+    assert mode.tracking.overlap > .99999
+    np.testing.assert_allclose(gpu.neff, cpu.neff, rtol=1e-6)
 
 
 @pytest.mark.parametrize("dim", [2, 3])
@@ -143,15 +165,15 @@ def test_metal_sphere_cudss_backscatter_against_mie(impedance, order, half, size
     assert result.radar_cross_section(-result.direction)[0] == pytest.approx(expected, rel=tolerance)
 
 
-def test_default_backend_uses_available_gpu(cuda_ritz):
+def test_default_backend_keeps_small_mesh_on_cpu():
     from fem.common.linalg import resolve_backend
     from fem.waveguide import ModeSolver1D
     assert resolve_backend() == "hybrid"
     solver = ModeSolver1D(frequency=c, x_range=1.)
     solver.mesh(resolution=24)
     result = solver.solve(num_modes=1, neff_guess=.86, max_refinements=0)
-    assert result.backend == "hybrid"
-    assert all(method == "cudss-hybrid-shift-invert" for method in result.metadata["methods"].values())
+    assert result.backend == "cpu"
+    assert all(method == "dense-generalized" for method in result.metadata["methods"].values())
 
 
 @pytest.mark.parametrize('case', ['pec_lossy', 'pec_sibc', 'pec_sibc_lossy'])

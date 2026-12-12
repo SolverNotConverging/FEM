@@ -24,7 +24,7 @@ def test_dispersion_has_real_and_signed_imaginary_values_per_mode(scatter):
         assert len(real_artists) == len(imag_artists) == 2
         if scatter:
             assert not real_axis.lines and not imag_axis.lines
-        for mode, (real, imag) in enumerate(zip(real_artists, imag_artists)):
+        for mode, (real, imag) in enumerate(zip(real_artists, imag_artists, strict=True)):
             assert real.get_label() == imag.get_label() == f'Mode {mode}'
             if scatter:
                 np.testing.assert_array_equal(real.get_facecolors(), imag.get_facecolors())

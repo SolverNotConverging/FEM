@@ -7,8 +7,8 @@
       "EigenfrequencySolver3D": ["__init__", "add_geometry", "add_box", "add_sphere", "add_cylinder", "add_pml", "mesh", "solve", "sweep", "show"]
     },
     "results": {
-      "EigenfrequencyModes": ["mode", "plot", "show", "save"],
-      "EigenfrequencySweep": ["sampled_gaps", "plot_dispersion", "plot", "show", "save"]
+      "EigenfrequencyModes": ["mode", "by_id", "branch_fields", "plot", "show", "save"],
+      "EigenfrequencySweep": ["branch", "sampled_gaps", "plot_dispersion", "plot", "show", "save"]
     },
     "documentation": "docs/api"
   },
@@ -79,12 +79,15 @@
       ]
     },
     "results": {
-      "WaveguideSweepResult": ["plot", "plot_dispersion", "show", "save"],
+      "WaveguideSweepResult": ["branch", "plot", "plot_dispersion", "show", "save"],
       "ModeSet": [
+        "by_id",
+        "branch_fields",
         "plot",
         "show",
         "save",
         "mode",
+        "channel_fields",
         "by_polarization"
       ]
     },
@@ -149,6 +152,8 @@
     },
     "results": {
       "PeriodicModeSet": [
+        "by_id",
+        "branch_fields",
         "plot",
         "show",
         "save",
@@ -156,6 +161,7 @@
         "by_polarization"
       ],
       "PeriodicSweepResult": [
+        "branch",
         "from_results",
         "plot_dispersion",
         "plot",

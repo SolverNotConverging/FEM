@@ -15,8 +15,8 @@ Driven 3D antennas and multiport RF structures fed by numerical waveguide ports 
 - **Units and keywords:** Lengths are in metres, frequencies in hertz, and constitutive values are relative. Solver configuration uses keyword arguments.
 - **Lifecycle:** Call ``mesh()`` to discretize (or let ``solve()`` build the mesh automatically), ``solve()`` or ``sweep()`` to compute results, and ``show()``, ``plot()``, or ``save(path)`` explicitly. Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates ``result``.
 - **Adaptive defaults:** ``max_refinements=8``, ``adaptive_tolerance=None`` (uses a residual tolerance of 0.02 by default). Use ``configure_s_parameter_convergence`` to check complex S-parameter changes.
-- **Plotting and display:** ``plot()`` returns a Matplotlib Figure for S-parameters or a PyVista plotter for 3D fields, currents, and patterns without opening a window. ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
-- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``1.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
+- **Plotting and display:** ``plot()`` returns a Matplotlib Figure for S-parameters or a PyVista plotter for 3D fields, currents, and patterns without opening a window. With the ``viewer`` extra, ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
+- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``2.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
 
 Supported exports
 -----------------
@@ -239,9 +239,9 @@ Returns: None.
 
 .. code-block:: python
 
-    AntennaSolver3D.add_waveguide_port(*, name, axis, position, cross_section, mode=1, num_modes=None, amplitude=1.0, phase_deg=0.0)
+    AntennaSolver3D.add_waveguide_port(*, name, axis, position, cross_section, mode=1, num_modes=None, polarization_axis=None, amplitude=1.0, phase_deg=0.0)
 
-Assign a numerical wave port. Mode 1 is the highest effective-index forward mode.
+Assign a wave port, retaining close partners of the requested channels.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -282,6 +282,11 @@ Assign a numerical wave port. Mode 1 is the highest effective-index forward mode
      - No
      - ``None``
      - Retained termination mode count; None defaults to the selected mode rank.
+   * - ``polarization_axis``
+     - ``array-like | None``
+     - No
+     - ``None``
+     - Optional real two-vector for the first channel of a fundamental pair, in the remaining Cartesian axes in order.
    * - ``amplitude``
      - ``float``
      - No
@@ -351,7 +356,7 @@ Returns: None.
 
 .. code-block:: python
 
-    AntennaSolver3D.solve_port_modes(*, port, frequency=None, backend='cpu')
+    AntennaSolver3D.solve_port_modes(*, port, frequency=None, backend='cpu', tracking=False, reference=None, selection=None)
 
 Compute the selected port's 2D ModeSet for inspection before a driven solve.
 
@@ -378,7 +383,22 @@ Compute the selected port's 2D ModeSet for inspection before a driven solve.
      - ``str``
      - No
      - ``'cpu'``
-     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', 'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA.
+   * - ``tracking``
+     - ``bool | ModeTracking``
+     - No
+     - ``False``
+     - Use True for defaults or pass fem.ModeTracking(...). Follows field branches across solves or a sweep.
+   * - ``reference``
+     - ``Mode set or port mapping or None``
+     - No
+     - ``None``
+     - Previous mode set, including a result from fem.load. Implies tracking. Driven antenna solves and sweeps take a mapping from port names to mode sets.
+   * - ``selection``
+     - ``ModeSelection | None``
+     - No
+     - ``None``
+     - Physical mode filters set by fem.ModeSelection(...). Use this in place of separate direction, power ratio and PML limits.
 
 Returns: a 2D waveguide ``ModeSet``.
 
@@ -645,7 +665,7 @@ Returns: None.
 
 .. code-block:: python
 
-    AntennaSolver3D.solve(*, backend='auto', max_refinements=8, adaptive_tolerance=None, max_elements=None, max_dofs=None, pml_tolerance=None, pml_observable=None, max_pml_refinements=3)
+    AntennaSolver3D.solve(*, backend='auto', max_refinements=8, adaptive_tolerance=None, max_elements=None, max_dofs=None, pml_tolerance=None, pml_observable=None, max_pml_refinements=3, tracking=False, reference=None)
 
 Adapt against all independent port excitations, then report their coherent superposition.
 
@@ -662,7 +682,7 @@ Adapt against all independent port excitations, then report their coherent super
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', 'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA.
    * - ``max_refinements``
      - ``int``
      - No
@@ -698,6 +718,16 @@ Adapt against all independent port excitations, then report their coherent super
      - No
      - ``3``
      - Maximum PML shell doublings within the overall refinement budget.
+   * - ``tracking``
+     - ``bool | ModeTracking``
+     - No
+     - ``False``
+     - Use True for defaults or pass fem.ModeTracking(...). Follows field branches across solves or a sweep.
+   * - ``reference``
+     - ``Mode set or port mapping or None``
+     - No
+     - ``None``
+     - Previous mode set, including a result from fem.load. Implies tracking. Driven antenna solves and sweeps take a mapping from port names to mode sets.
 
 Returns: an ``AntennaResult``.
 
@@ -706,7 +736,7 @@ Returns: an ``AntennaResult``.
 
 .. code-block:: python
 
-    AntennaSolver3D.sweep(*, frequencies, backend='auto', max_refinements=8, adaptive_tolerance=None, max_elements=None, max_dofs=None, pml_tolerance=None, pml_observable=None, max_pml_refinements=3, adaptation_frequencies=None)
+    AntennaSolver3D.sweep(*, frequencies, backend='auto', max_refinements=8, adaptive_tolerance=None, max_elements=None, max_dofs=None, pml_tolerance=None, pml_observable=None, max_pml_refinements=3, adaptation_frequencies=None, tracking=False, reference=None)
 
 Adapt at representative frequencies and evaluate all ports on the final shared mesh.
 
@@ -728,7 +758,7 @@ Adapt at representative frequencies and evaluate all ports on the final shared m
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', 'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA.
    * - ``max_refinements``
      - ``int``
      - No
@@ -769,6 +799,16 @@ Adapt at representative frequencies and evaluate all ports on the final shared m
      - No
      - ``None``
      - Optional sweep frequencies at which to adapt before the highest frequency.
+   * - ``tracking``
+     - ``bool | ModeTracking``
+     - No
+     - ``False``
+     - Use True for defaults or pass fem.ModeTracking(...). Follows field branches across solves or a sweep.
+   * - ``reference``
+     - ``Mode set or port mapping or None``
+     - No
+     - ``None``
+     - Previous mode set, including a result from fem.load. Implies tracking. Driven antenna solves and sweeps take a mapping from port names to mode sets.
 
 Returns: an ``AntennaSweep``.
 
@@ -1041,6 +1081,9 @@ Result attributes and diagnostics
    * - ``modal_s_parameters`` / ``channels`` / ``outgoing``
      - dict / tuple / dict
      - Outgoing rows for all retained propagating modes, ``(port, mode)`` ordering, and coherent waves.
+   * - ``port_modes[name]``
+     - ModeSet
+     - Native port eigenpairs and the transformation from channels to native modes. Use ``channel_fields(rank)`` for the physical channel at the reference plane.
    * - ``port_voltage`` / ``port_current``
      - dict[str, complex]
      - Peak complex terminal voltage (V) and current (A) at each discrete gap port.
@@ -1060,6 +1103,60 @@ Result attributes and diagnostics
      - MeshSnapshot / dict
      - Read-only mesh view (including ``nf2ff_bounds``) and physical/PML refinement history.
 
+Field tracking
+--------------
+
+Set ``tracking=True`` to use defaults or pass ``fem.ModeTracking(...)``. A ``reference`` enables tracking automatically. A saved case from ``fem.load`` can supply the reference. ``mode.mode_id`` identifies a branch. ``mode.tracking`` exposes status, overlaps, cluster ID and size, branch IDs, phase and symmetry labels. Use ``branch_fields(mode_id)`` to retrieve the Procrustes frame in a shared subspace.
+
+.. list-table:: fem.ModeTracking keyword arguments
+   :header-rows: 1
+   :widths: 27 13 60
+
+   * - Key
+     - Default
+     - Meaning
+   * - ``overlap_threshold``
+     - ``0.5``
+     - Minimum squared individual or worst principal cosine in (0, 1].
+   * - ``degeneracy_tolerance``
+     - ``'auto'``
+     - Initial cluster diameter of 1e-4 for linear and 1e-5 for quadratic elements, scaled by the larger of one and the spectral magnitude. A positive number fixes the search window.
+   * - ``phase_alignment``
+     - ``True``
+     - Align the scalar phase of matched fields for the viewer and branch_fields.
+   * - ``symmetry``
+     - ``'auto'``
+     - ModeSolver2D checks Cinfv and C1v through C8v. Pass None to skip symmetry or require a verified group by name.
+   * - ``symmetry_tolerance``
+     - ``0.25``
+     - Maximum sampled symmetry residual for ModeSolver2D.
+
+.. list-table:: fem.ModeSelection keyword arguments
+   :header-rows: 1
+   :widths: 30 13 57
+
+   * - Key
+     - Default
+     - Meaning
+   * - ``direction``
+     - ``'forward'``
+     - Forward includes right-decaying modes. Backward includes left-decaying modes. All includes indeterminate roots. The 1D scalar solver and numerical ports support forward only.
+   * - ``propagating_only``
+     - ``False``
+     - Exclude evanescent and indeterminate roots.
+   * - ``propagation_ratio_tolerance``
+     - ``1e-3``
+     - Minimum absolute ratio of real to complex power magnitude.
+   * - ``max_pml_fraction``
+     - ``0.5``
+     - Upper bound on the energy-like fraction in the PML. None disables this bound.
+   * - ``max_pml_growth``
+     - ``1.1``
+     - Maximum outer-to-inner RMS field ratio at excited PML faces. None disables this bound.
+   * - ``brillouin_zone``
+     - ``'first'``
+     - Periodic propagation only. Search one reciprocal interval and report the index and envelope in the first zone. Use 'extended' for a particular spatial harmonic.
+
 Persistence, errors, and backends
 ---------------------------------
 
@@ -1070,7 +1167,7 @@ Persistence, errors, and backends
 
     fem.load(path)
 
-Load any FEM result archive; the archive records which solver wrote it.
+Load a typed FEM archive. Sweep fields stay on disk until a case is accessed.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -1087,7 +1184,7 @@ Load any FEM result archive; the archive records which solver wrote it.
      - ``—``
      - HDF5 archive path. Saving is atomic; loading does not run a solver.
 
-Returns: a typed result. Waveguide and periodic sweep cases load on demand.
+Returns: a typed result. Sweep fields load on demand. Reopen the archive after replacing the file.
 
 - **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
-- **Backends:** ``backend='auto'`` tries the compatible GPU, then the accelerated CPU, then SciPy. SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).
+- **Backends:** ``backend='auto'`` selects by problem size, algorithm and available devices. SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

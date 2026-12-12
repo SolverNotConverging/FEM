@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from uuid import uuid4
+from fem.mesh.gmsh_session import gmsh_session
 
 import numpy as np
 from fem.common._mesh_sizing import append_size_view, curve_size_fields, size_view
@@ -13,7 +13,7 @@ from skfem import MeshTri
 from fem.common.validation import positive_integer
 from ._box_faces import pair_box_faces
 from .exceptions import ConfigurationError, MeshError
-from .geometry import Circle, GeometryModel2D, Polygon, Rectangle
+from .geometry import Circle, GeometryModel2D, Polygon, Rectangle, _material_scale
 
 
 @dataclass(frozen=True, slots=True)
@@ -52,14 +52,6 @@ class FEMPeriodicMesh2D:
         top = self.nodes[self.slave_nodes, 1]
         bottom = self.nodes[self.master_nodes, 1]
         return float(np.median(top - bottom))
-
-
-def _material_scale(material: object) -> float:
-    """Return the largest local relative wavenumber scale ``|sqrt(eps*mu)|``."""
-
-    epsilon = np.asarray(getattr(material, "eps_r"), dtype=np.complex128)
-    mu = np.asarray(getattr(material, "mu_r"), dtype=np.complex128)
-    return float(np.sqrt(np.max(np.abs(epsilon)) * np.max(np.abs(mu))))
 
 
 def _add_occ_shape(gmsh: object, shape: object, origin: tuple[float, float], scale: float) -> tuple[int, int]:
@@ -195,254 +187,220 @@ def discretize_periodic_2d(
     width = xmax - xmin
     period = zmax - zmin
     scale = 1.0 / max(width, period)
-    owned = not bool(gmsh.isInitialized())
-    model_name = f"fem_periodic_2d_{uuid4().hex}"
-    previous_model = ""
-    model_added = False
-    previous_options = {}
-    view = None
-    try:
-        if owned:
-            gmsh.initialize()
-            gmsh.option.setNumber("General.Terminal", 0)
-        else:
-            options = ("Mesh.ElementOrder", "Mesh.MeshSizeMax", "Mesh.MeshSizeMin",
-                       "Mesh.MeshSizeFromCurvature", "Mesh.MeshSizeExtendFromBoundary", "Mesh.MeshSizeFromPoints")
-            previous_options = {key: gmsh.option.getNumber(key) for key in options}
-            try:
-                previous_model = str(gmsh.model.getCurrent())
-            except Exception:
-                previous_model = ""
-        gmsh.model.add(model_name)
-        model_added = True
-        occ = gmsh.model.occ
-        # CAD strips bound the normal cell extent independently of tangential size.
-        cuts = {xmin, xmax}
-        layers = []
-        for pml in geometry.pmls:
-            for side in pml.sides("x"):
-                edges = pml.mesh_cuts((xmin, xmax), side, pml_layers)
-                cuts.update(edges)
-                layers.extend(zip(edges[:-1], edges[1:], strict=True))
-        cuts = sorted(cuts)
-        bases = [(2, occ.addRectangle((a - xmin) * scale, 0., 0., (b - a) * scale, period * scale))
-                 for a, b in zip(cuts[:-1], cuts[1:], strict=True)]
-        objects = [*geometry.regions, *geometry.boundaries, *geometry.refinements]
-        inputs = bases + [
-            _add_occ_shape(gmsh, item.shape, (xmin, zmin), scale)
-            for item in objects
-        ]
-        if len(inputs) > 1:
-            fragments, provenance = occ.fragment(
-                [inputs[0]], inputs[1:], removeObject=True, removeTool=True
-            )
-            if len(provenance) != len(inputs):
-                raise MeshError("Gmsh returned incomplete fragment provenance.")
-            all_surfaces = [int(tag) for dimension, tag in fragments if dimension == 2]
-        else:
-            all_surfaces = [bases[0][1]]
-            provenance = [bases]
-        occ.synchronize()
-
-        descendants: dict[int, set[int]] = {}
-        for item_index, item in enumerate(objects, start=len(bases)):
-            descendants[item.id] = {
-                int(tag) for dimension, tag in provenance[item_index] if dimension == 2
-            }
-        boundary_surfaces = {
-            boundary.id: set(descendants[boundary.id])
-            for boundary in geometry.boundaries
-        }
-        boundary_curves = {
-            identifier: _boundary_curves(gmsh, sorted(surfaces))
-            for identifier, surfaces in boundary_surfaces.items()
-        }
-        removed = set().union(*boundary_surfaces.values()) if boundary_surfaces else set()
-        if removed:
-            occ.remove([(2, surface) for surface in sorted(removed)], recursive=False)
-            occ.synchronize()
-        solve_surfaces = [surface for surface in all_surfaces if surface not in removed]
-        if not solve_surfaces:
-            raise MeshError("Boundary objects remove the entire periodic cell.")
-
-        physical_names: dict[int, str] = {1: "background"}
-        material_for_surface: dict[int, int] = {surface: 1 for surface in solve_surfaces}
-        for tag, region in enumerate(geometry.regions, start=2):
-            physical_names[tag] = region.name
-            for surface in descendants[region.id] & set(solve_surfaces):
-                material_for_surface[surface] = tag
-        for tag in sorted(set(material_for_surface.values())):
-            surfaces = [surface for surface, value in material_for_surface.items() if value == tag]
-            group = gmsh.model.addPhysicalGroup(2, surfaces)
-            gmsh.model.setPhysicalName(2, group, physical_names[tag])
-
-        curve_groups: dict[str, set[int]] = {"periodic_master": set(), "periodic_slave": set()}
-        walls, axis_pairs = pair_box_faces(
-            gmsh, 2, _boundary_curves(gmsh, solve_surfaces),
-            (width * scale, period * scale), periodic_axes,
-        )
-        periodic_pairs = axis_pairs.get(1, [])
-        curve_groups["periodic_slave"].update(slave for slave, _ in periodic_pairs)
-        curve_groups["periodic_master"].update(master for _, master in periodic_pairs)
-        curve_groups[f"outer_{geometry.outer_boundary}"] = walls
-        for axis, pairs in axis_pairs.items():
-            if label_axes:
-                curve_groups[f"axis{axis}-"] = {master for _, master in pairs}
-                curve_groups[f"axis{axis}+"] = {slave for slave, _ in pairs}
-        for boundary in geometry.boundaries:
-            curves = boundary_curves[boundary.id]
-            curve_groups.setdefault(boundary.kind, set()).update(curves)
-            curve_groups[boundary.name] = curves
-
-        # Low-index background regions retain the requested coarse size.
-        # Higher local wavenumber regions receive proportionally more elements
-        # per wavelength, while explicit refinement regions remain overrides.
-        fields: list[int] = []
-        target_sizes = [maximum]
-        background_scale = max(_material_scale(geometry.background), np.finfo(float).tiny)
-        solve_set = set(solve_surfaces)
-        for region in geometry.regions:
-            surfaces = sorted(descendants[region.id] & solve_set)
-            if not surfaces:
-                continue
-            ratio = _material_scale(region.material) / background_scale
-            target = maximum / max(1.0, ratio)
-            if target >= maximum * (1.0 - 1e-12):
-                continue
-            field = gmsh.model.mesh.field.add("Constant")
-            gmsh.model.mesh.field.setNumber(field, "VIn", target * scale)
-            gmsh.model.mesh.field.setNumber(field, "VOut", maximum * scale)
-            gmsh.model.mesh.field.setNumbers(field, "SurfacesList", surfaces)
-            fields.append(field)
-            target_sizes.append(target)
-        for refinement in geometry.refinements:
-            surfaces = sorted(descendants[refinement.id] & solve_set)
-            if not surfaces:
-                continue
-            target = min(maximum, refinement.max_element_size)
-            field = gmsh.model.mesh.field.add("Constant")
-            gmsh.model.mesh.field.setNumber(field, "VIn", target * scale)
-            gmsh.model.mesh.field.setNumber(field, "VOut", maximum * scale)
-            gmsh.model.mesh.field.setNumbers(field, "SurfacesList", surfaces)
-            fields.append(field)
-            target_sizes.append(target)
-
-        # Resolve the field singularity and conductor-edge current crowding
-        # with a smooth distance field around internal and outer PEC curves.
-        pec_curve_groups = (
-            (sorted(set(curve_groups.get("pec", set()))), 0.3),
-            (sorted(set(curve_groups.get("outer_pec", set()))), 0.6),
-        )
-        for pec_curves, refinement_factor in pec_curve_groups:
-            if not pec_curves:
-                continue
-            distance = gmsh.model.mesh.field.add("Distance")
-            gmsh.model.mesh.field.setNumbers(distance, "CurvesList", pec_curves)
-            gmsh.model.mesh.field.setNumber(distance, "Sampling", 80)
-            threshold = gmsh.model.mesh.field.add("Threshold")
-            pec_target = maximum * refinement_factor
-            gmsh.model.mesh.field.setNumber(threshold, "InField", distance)
-            gmsh.model.mesh.field.setNumber(threshold, "SizeMin", pec_target * scale)
-            gmsh.model.mesh.field.setNumber(threshold, "SizeMax", maximum * scale)
-            gmsh.model.mesh.field.setNumber(threshold, "DistMin", 0.25 * maximum * scale)
-            gmsh.model.mesh.field.setNumber(threshold, "DistMax", 2.0 * maximum * scale)
-            fields.append(threshold)
-            target_sizes.append(pec_target)
-        fields.extend(curve_size_fields(gmsh, geometry_tolerance, scale, maximum))
-        if adaptive_sizes is not None:
-            target_sizes.append(float(np.min(adaptive_sizes[1])))
-            view = size_view(gmsh, adaptive_sizes, (xmin, zmin), scale)
-            append_size_view(gmsh, view, fields)
-        if len(fields) == 1:
-            gmsh.model.mesh.field.setAsBackgroundMesh(fields[0])
-        elif fields:
-            combined = gmsh.model.mesh.field.add("Min")
-            gmsh.model.mesh.field.setNumbers(combined, "FieldsList", fields)
-            gmsh.model.mesh.field.setAsBackgroundMesh(combined)
-        gmsh.option.setNumber("Mesh.ElementOrder", 1)
-        gmsh.option.setNumber("Mesh.MeshSizeMax", maximum * scale)
-        gmsh.option.setNumber(
-            "Mesh.MeshSizeMin", 1e-12 if geometry_tolerance is not None else max(min(target_sizes) * scale * 0.05, 1e-12)
-        )
-        gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
-        gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
-        gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 24)
-        gmsh.model.mesh.generate(2)
-
-        node_tags, coordinates, _ = gmsh.model.mesh.getNodes()
-        all_points = np.asarray(coordinates, dtype=float).reshape(-1, 3)[:, :2] / scale
-        all_points += np.asarray((xmin, zmin))
-        all_lookup = {int(tag): index for index, tag in enumerate(node_tags)}
-        element_tags, connectivity = gmsh.model.mesh.getElementsByType(2)
-        if len(element_tags) == 0:
-            raise MeshError("Gmsh generated no first-order triangles.")
-        raw = np.asarray(connectivity, dtype=np.int64).reshape(-1, 3)
-        used_tags = np.unique(raw)
-        points = np.asarray([all_points[all_lookup[int(tag)]] for tag in used_tags], dtype=float)
-        lookup = {int(tag): index for index, tag in enumerate(used_tags)}
-        triangles = np.fromiter(
-            (lookup[int(tag)] for tag in raw.ravel()), dtype=np.int64, count=raw.size
-        ).reshape(-1, 3)
-
-        element_to_material: dict[int, int] = {}
-        for surface, material_tag in material_for_surface.items():
-            surface_elements, _ = gmsh.model.mesh.getElementsByType(2, int(surface))
-            element_to_material.update((int(element), material_tag) for element in surface_elements)
+    with gmsh_session(gmsh) as occ:
         try:
-            element_materials = np.fromiter(
-                (element_to_material[int(element)] for element in element_tags),
-                dtype=np.int32,
-                count=len(element_tags),
-            )
-        except KeyError as exc:
-            raise MeshError("Gmsh lost a material association while meshing.") from exc
+            # CAD strips bound the normal cell extent independently of tangential size.
+            cuts = {xmin, xmax}
+            layers = []
+            for pml in geometry.pmls:
+                for side in pml.sides("x"):
+                    edges = pml.mesh_cuts((xmin, xmax), side, pml_layers)
+                    cuts.update(edges)
+                    layers.extend(zip(edges[:-1], edges[1:], strict=True))
+            cuts = sorted(cuts)
+            bases = [(2, occ.addRectangle((a - xmin) * scale, 0., 0., (b - a) * scale, period * scale))
+                     for a, b in zip(cuts[:-1], cuts[1:], strict=True)]
+            objects = [*geometry.regions, *geometry.boundaries, *geometry.refinements]
+            inputs = bases + [
+                _add_occ_shape(gmsh, item.shape, (xmin, zmin), scale)
+                for item in objects
+            ]
+            if len(inputs) > 1:
+                fragments, provenance = occ.fragment(
+                    [inputs[0]], inputs[1:], removeObject=True, removeTool=True
+                )
+                if len(provenance) != len(inputs):
+                    raise MeshError("Gmsh returned incomplete fragment provenance.")
+                all_surfaces = [int(tag) for dimension, tag in fragments if dimension == 2]
+            else:
+                all_surfaces = [bases[0][1]]
+                provenance = [bases]
+            occ.synchronize()
 
-        periodic_node_map: dict[int, int] = {}
-        for slave_curve, _ in periodic_pairs:
-            _, slave_tags, master_tags, _ = gmsh.model.mesh.getPeriodicNodes(
-                1, int(slave_curve), True
-            )
-            for slave_tag, master_tag in zip(slave_tags, master_tags, strict=True):
-                if int(slave_tag) in lookup and int(master_tag) in lookup:
-                    slave_node = lookup[int(slave_tag)]
-                    master_node = lookup[int(master_tag)]
-                    previous = periodic_node_map.setdefault(slave_node, master_node)
-                    if previous != master_node:
-                        raise MeshError(
-                            "Gmsh returned conflicting master nodes at a periodic curve junction."
-                        )
-        if periodic_pairs and not periodic_node_map:
-            raise MeshError("Gmsh produced no periodic node correspondence.")
-        slave_nodes = np.asarray(sorted(periodic_node_map), dtype=np.int64)
-        master_nodes = np.asarray(
-            [periodic_node_map[int(slave)] for slave in slave_nodes], dtype=np.int64
-        )
+            descendants: dict[int, set[int]] = {}
+            for item_index, item in enumerate(objects, start=len(bases)):
+                descendants[item.id] = {
+                    int(tag) for dimension, tag in provenance[item_index] if dimension == 2
+                }
+            boundary_surfaces = {
+                boundary.id: set(descendants[boundary.id])
+                for boundary in geometry.boundaries
+            }
+            boundary_curves = {
+                identifier: _boundary_curves(gmsh, sorted(surfaces))
+                for identifier, surfaces in boundary_surfaces.items()
+            }
+            removed = set().union(*boundary_surfaces.values()) if boundary_surfaces else set()
+            if removed:
+                occ.remove([(2, surface) for surface in sorted(removed)], recursive=False)
+                occ.synchronize()
+            solve_surfaces = [surface for surface in all_surfaces if surface not in removed]
+            if not solve_surfaces:
+                raise MeshError("Boundary objects remove the entire periodic cell.")
 
-        centers_x = points[triangles, 0].mean(axis=1)
-        for a, b in layers:
-            if not np.any((min(a, b) < centers_x) & (centers_x < max(a, b))):
-                raise MeshError("A requested PML layer has no active triangles.")
-        mesh = MeshTri(points.T, triangles.T)
-        groups = _facet_groups(mesh, lookup, gmsh, curve_groups)
-    except (MeshError, ConfigurationError):
-        raise
-    except Exception as exc:
-        raise MeshError(f"Gmsh failed to generate the 2D periodic mesh: {exc}") from exc
-    finally:
-        if view is not None:
-            gmsh.view.remove(view)
-        if owned:
-            gmsh.finalize()
-        elif model_added:
+            physical_names: dict[int, str] = {1: "background"}
+            material_for_surface: dict[int, int] = {surface: 1 for surface in solve_surfaces}
+            for tag, region in enumerate(geometry.regions, start=2):
+                physical_names[tag] = region.name
+                for surface in descendants[region.id] & set(solve_surfaces):
+                    material_for_surface[surface] = tag
+            for tag in sorted(set(material_for_surface.values())):
+                surfaces = [surface for surface, value in material_for_surface.items() if value == tag]
+                group = gmsh.model.addPhysicalGroup(2, surfaces)
+                gmsh.model.setPhysicalName(2, group, physical_names[tag])
+
+            curve_groups: dict[str, set[int]] = {"periodic_master": set(), "periodic_slave": set()}
+            walls, axis_pairs = pair_box_faces(
+                gmsh, 2, _boundary_curves(gmsh, solve_surfaces),
+                (width * scale, period * scale), periodic_axes,
+            )
+            periodic_pairs = axis_pairs.get(1, [])
+            curve_groups["periodic_slave"].update(slave for slave, _ in periodic_pairs)
+            curve_groups["periodic_master"].update(master for _, master in periodic_pairs)
+            curve_groups[f"outer_{geometry.outer_boundary}"] = walls
+            for axis, pairs in axis_pairs.items():
+                if label_axes:
+                    curve_groups[f"axis{axis}-"] = {master for _, master in pairs}
+                    curve_groups[f"axis{axis}+"] = {slave for slave, _ in pairs}
+            for boundary in geometry.boundaries:
+                curves = boundary_curves[boundary.id]
+                curve_groups.setdefault(boundary.kind, set()).update(curves)
+                curve_groups[boundary.name] = curves
+
+            # Low-index background regions retain the requested coarse size.
+            # Higher local wavenumber regions receive proportionally more elements
+            # per wavelength, while explicit refinement regions remain overrides.
+            fields: list[int] = []
+            target_sizes = [maximum]
+            background_scale = max(_material_scale(geometry.background), np.finfo(float).tiny)
+            solve_set = set(solve_surfaces)
+            for region in geometry.regions:
+                surfaces = sorted(descendants[region.id] & solve_set)
+                if not surfaces:
+                    continue
+                ratio = _material_scale(region.material) / background_scale
+                target = maximum / max(1.0, ratio)
+                if target >= maximum * (1.0 - 1e-12):
+                    continue
+                field = gmsh.model.mesh.field.add("Constant")
+                gmsh.model.mesh.field.setNumber(field, "VIn", target * scale)
+                gmsh.model.mesh.field.setNumber(field, "VOut", maximum * scale)
+                gmsh.model.mesh.field.setNumbers(field, "SurfacesList", surfaces)
+                fields.append(field)
+                target_sizes.append(target)
+            for refinement in geometry.refinements:
+                surfaces = sorted(descendants[refinement.id] & solve_set)
+                if not surfaces:
+                    continue
+                target = min(maximum, refinement.max_element_size)
+                field = gmsh.model.mesh.field.add("Constant")
+                gmsh.model.mesh.field.setNumber(field, "VIn", target * scale)
+                gmsh.model.mesh.field.setNumber(field, "VOut", maximum * scale)
+                gmsh.model.mesh.field.setNumbers(field, "SurfacesList", surfaces)
+                fields.append(field)
+                target_sizes.append(target)
+
+            # Resolve the field singularity and conductor-edge current crowding
+            # with a smooth distance field around internal and outer PEC curves.
+            pec_curve_groups = (
+                (sorted(set(curve_groups.get("pec", set()))), 0.3),
+                (sorted(set(curve_groups.get("outer_pec", set()))), 0.6),
+            )
+            for pec_curves, refinement_factor in pec_curve_groups:
+                if not pec_curves:
+                    continue
+                distance = gmsh.model.mesh.field.add("Distance")
+                gmsh.model.mesh.field.setNumbers(distance, "CurvesList", pec_curves)
+                gmsh.model.mesh.field.setNumber(distance, "Sampling", 80)
+                threshold = gmsh.model.mesh.field.add("Threshold")
+                pec_target = maximum * refinement_factor
+                gmsh.model.mesh.field.setNumber(threshold, "InField", distance)
+                gmsh.model.mesh.field.setNumber(threshold, "SizeMin", pec_target * scale)
+                gmsh.model.mesh.field.setNumber(threshold, "SizeMax", maximum * scale)
+                gmsh.model.mesh.field.setNumber(threshold, "DistMin", 0.25 * maximum * scale)
+                gmsh.model.mesh.field.setNumber(threshold, "DistMax", 2.0 * maximum * scale)
+                fields.append(threshold)
+                target_sizes.append(pec_target)
+            fields.extend(curve_size_fields(gmsh, geometry_tolerance, scale, maximum))
+            if adaptive_sizes is not None:
+                target_sizes.append(float(np.min(adaptive_sizes[1])))
+                view = size_view(gmsh, adaptive_sizes, (xmin, zmin), scale)
+                append_size_view(gmsh, view, fields)
+            if len(fields) == 1:
+                gmsh.model.mesh.field.setAsBackgroundMesh(fields[0])
+            elif fields:
+                combined = gmsh.model.mesh.field.add("Min")
+                gmsh.model.mesh.field.setNumbers(combined, "FieldsList", fields)
+                gmsh.model.mesh.field.setAsBackgroundMesh(combined)
+            gmsh.option.setNumber("Mesh.ElementOrder", 1)
+            gmsh.option.setNumber("Mesh.MeshSizeMax", maximum * scale)
+            gmsh.option.setNumber(
+                "Mesh.MeshSizeMin", 1e-12 if geometry_tolerance is not None else max(min(target_sizes) * scale * 0.05, 1e-12)
+            )
+            gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
+            gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 24)
+            gmsh.model.mesh.generate(2)
+
+            node_tags, coordinates, _ = gmsh.model.mesh.getNodes()
+            all_points = np.asarray(coordinates, dtype=float).reshape(-1, 3)[:, :2] / scale
+            all_points += np.asarray((xmin, zmin))
+            all_lookup = {int(tag): index for index, tag in enumerate(node_tags)}
+            element_tags, connectivity = gmsh.model.mesh.getElementsByType(2)
+            if len(element_tags) == 0:
+                raise MeshError("Gmsh generated no first-order triangles.")
+            raw = np.asarray(connectivity, dtype=np.int64).reshape(-1, 3)
+            used_tags = np.unique(raw)
+            points = np.asarray([all_points[all_lookup[int(tag)]] for tag in used_tags], dtype=float)
+            lookup = {int(tag): index for index, tag in enumerate(used_tags)}
+            triangles = np.fromiter(
+                (lookup[int(tag)] for tag in raw.ravel()), dtype=np.int64, count=raw.size
+            ).reshape(-1, 3)
+
+            element_to_material: dict[int, int] = {}
+            for surface, material_tag in material_for_surface.items():
+                surface_elements, _ = gmsh.model.mesh.getElementsByType(2, int(surface))
+                element_to_material.update((int(element), material_tag) for element in surface_elements)
             try:
-                gmsh.model.setCurrent(model_name)
-                gmsh.model.remove()
-                for key, value in previous_options.items():
-                    gmsh.option.setNumber(key, value)
-                if previous_model:
-                    gmsh.model.setCurrent(previous_model)
-            except Exception:
-                pass
+                element_materials = np.fromiter(
+                    (element_to_material[int(element)] for element in element_tags),
+                    dtype=np.int32,
+                    count=len(element_tags),
+                )
+            except KeyError as exc:
+                raise MeshError("Gmsh lost a material association while meshing.") from exc
+
+            periodic_node_map: dict[int, int] = {}
+            for slave_curve, _ in periodic_pairs:
+                _, slave_tags, master_tags, _ = gmsh.model.mesh.getPeriodicNodes(
+                    1, int(slave_curve), True
+                )
+                for slave_tag, master_tag in zip(slave_tags, master_tags, strict=True):
+                    if int(slave_tag) in lookup and int(master_tag) in lookup:
+                        slave_node = lookup[int(slave_tag)]
+                        master_node = lookup[int(master_tag)]
+                        previous = periodic_node_map.setdefault(slave_node, master_node)
+                        if previous != master_node:
+                            raise MeshError(
+                                "Gmsh returned conflicting master nodes at a periodic curve junction."
+                            )
+            if periodic_pairs and not periodic_node_map:
+                raise MeshError("Gmsh produced no periodic node correspondence.")
+            slave_nodes = np.asarray(sorted(periodic_node_map), dtype=np.int64)
+            master_nodes = np.asarray(
+                [periodic_node_map[int(slave)] for slave in slave_nodes], dtype=np.int64
+            )
+
+            centers_x = points[triangles, 0].mean(axis=1)
+            for a, b in layers:
+                if not np.any((min(a, b) < centers_x) & (centers_x < max(a, b))):
+                    raise MeshError("A requested PML layer has no active triangles.")
+            mesh = MeshTri(points.T, triangles.T)
+            groups = _facet_groups(mesh, lookup, gmsh, curve_groups)
+        except (MeshError, ConfigurationError):
+            raise
+        except Exception as exc:
+            raise MeshError(f"Gmsh failed to generate the 2D periodic mesh: {exc}") from exc
 
     # Verify the geometric correspondence independently of Gmsh's metadata.
     tolerance_physical = 2e-8 * max(width, period)

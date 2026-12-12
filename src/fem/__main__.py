@@ -6,19 +6,31 @@ from . import __version__
 
 
 def _inspect(path: Path) -> int:
-    from fem.common.persistence import load
+    from fem.common.archive import archive_summary
 
-    result = load(path)
-    print(f"path={path.resolve()}")
-    print(f"type={type(result).__name__}")
-    for name in ("dimension", "frequency", "frequencies", "ndofs"):
-        value = getattr(result, name, None)
-        if value is not None:
-            print(f"{name}={value}")
-    try:
-        print(f"count={len(result)}")
-    except TypeError:
-        pass
+    path = path.expanduser().resolve()
+    summary = archive_summary(path)
+    print(f"path={path}")
+    for name, value in summary.items():
+        print(f"{name}={value}")
+    return 0
+
+
+def _info() -> int:
+    from fem.common.errors import BackendCapabilityError
+    from fem.common.linalg import DIRECT_SOLVE_METHODS, resolve_backend, resolve_eigen_backend
+
+    print(f"FEM {__version__}")
+    print("Backend availability before mesh size and memory checks")
+    print(f"Sparse direct  {DIRECT_SOLVE_METHODS[resolve_backend()]}")
+    print(f"Sparse modal   {resolve_eigen_backend()}")
+    for request in ("pardiso", "cuda-hybrid", "cuda-resident", "sparta-cpu", "sparta-metal"):
+        try:
+            resolve_eigen_backend(request)
+        except BackendCapabilityError as exc:
+            print(f"{request:<15} unavailable ({exc})")
+        else:
+            print(f"{request:<15} ready")
     return 0
 
 
@@ -26,22 +38,23 @@ def main(argv=None):
     parser = argparse.ArgumentParser(prog="fem", description="FEM electromagnetic solvers")
     parser.add_argument("--version", action="version", version=f"FEM {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
-    commands.add_parser("info", help="print version and automatic solver backend")
+    commands.add_parser("info", help="print version and direct and modal solver capabilities")
     view = commands.add_parser("view", help="open a result archive in the interactive viewer")
     view.add_argument("path", type=Path)
     inspect = commands.add_parser("inspect", help="print a short summary of a result archive")
     inspect.add_argument("path", type=Path)
     args = parser.parse_args(argv)
     if args.command == "info":
-        from fem.common.linalg import resolve_backend
-        print(f"FEM {__version__}")
-        print(f"Automatic solver backend: {resolve_backend()}")
-        return 0
+        return _info()
     if args.command == "view":
         from fem.common.viewer import show
         show(args.path)
         return 0
-    return _inspect(args.path)
+    from fem.common.errors import PersistenceError
+    try:
+        return _inspect(args.path)
+    except PersistenceError as exc:
+        parser.error(str(exc))
 
 
 if __name__ == "__main__":

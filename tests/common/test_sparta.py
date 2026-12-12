@@ -15,7 +15,7 @@ _real_probe = _sparta.is_available
     ("cpu", {"sparta-cpu"}, "sparta-cpu", ["sparta-cpu"]),
     ("cpu", set(), "cpu", ["sparta-cpu"]),
     ("gpu", {"sparta-metal"}, "sparta-metal", ["sparta-metal"]),
-    ("gpu", {"sparta-cpu"}, "cpu", ["sparta-metal"]),
+    ("gpu", {"sparta-cpu"}, None, ["sparta-metal"]),
     ("auto", {"sparta-metal"}, "sparta-metal", ["sparta-metal"]),
     ("auto", {"sparta-cpu"}, "sparta-cpu", ["sparta-metal", "sparta-cpu"]),
     ("auto", set(), "cpu", ["sparta-metal", "sparta-cpu"]),
@@ -28,6 +28,11 @@ def test_apple_selection(monkeypatch, resolver, request_name, available, expecte
     monkeypatch.setattr(linalg, "machine", lambda: "arm64")
     monkeypatch.setattr(linalg, "system", lambda: "Darwin")
     monkeypatch.setattr(_sparta, "is_available", probe)
+    if expected is None:
+        with pytest.raises(linalg.BackendCapabilityError):
+            resolver(request_name)
+        assert calls == probes
+        return
     warning = (pytest.warns(RuntimeWarning) if request_name != "cpu" and expected == "cpu"
                else nullcontext())
     with warning:

@@ -78,7 +78,7 @@ def configure_dll_search():
 
 
 class CudssFactor:
-    def __init__(self, matrix):
+    def __init__(self, matrix, columns=None):
         import cupy as cp
 
         self.cp = cp
@@ -116,8 +116,9 @@ class CudssFactor:
         self.matrix.sum_duplicates()
         self.matrix.sort_indices()
         size = self.matrix.shape[0]
-        self.rhs = cp.empty(size, dtype=cp.complex128)
-        self.solution = cp.empty_like(self.rhs)
+        shape = size if columns is None else (size, columns)
+        self.rhs = cp.empty(shape, dtype=cp.complex128, order="F")
+        self.solution = cp.empty_like(self.rhs, order="F")
         try:
             self._call("cudssCreate", ct.byref(self.handle))
             self._call("cudssSetStream", self.handle, self.stream.ptr)
@@ -132,7 +133,7 @@ class CudssFactor:
                        self.matrix.indices.data.ptr, self.matrix.data.data.ptr,
                        offset_type, index_type, 5, 0, 0, 0)
             for wrapper, buffer in ((self.x, self.solution), (self.b, self.rhs)):
-                self._call("cudssMatrixCreateDn", ct.byref(wrapper), size, 1,
+                self._call("cudssMatrixCreateDn", ct.byref(wrapper), size, columns or 1,
                            size, buffer.data.ptr, 5, 0)
             self._execute(3)  # symbolic analysis
             self._execute(4)  # numeric factorization

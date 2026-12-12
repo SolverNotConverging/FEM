@@ -12,7 +12,8 @@ from .contracts import ElectromagneticSolverMixin
 from .errors import ConfigurationError
 from .progress import adaptation_samples, frequency_steps
 from .pml import PMLSpec
-from .validation import real_array
+from .validation import positive_real, real_array
+from fem.tracking.api import ModeSelection, ModeTracking, resolve_tracking
 
 
 class ModalSolverMixin(RFAdaptivityMixin, ElectromagneticSolverMixin):
@@ -40,6 +41,44 @@ class ModalSolverMixin(RFAdaptivityMixin, ElectromagneticSolverMixin):
     def _solve_modal_mesh(self, **options):
         from ._modal_pml import checked_solve
         return checked_solve(self, options)
+
+    def _solve_modes(self, runner, options, adaptation, *, frequency, tracking, reference, selection,
+                     periodic_dimension=None):
+        """Solve at an optional new frequency without changing the owner's discretization."""
+        from fem.tracking.sweep import track_cases, report_native, sync_reference
+        full_vector = hasattr(self, "_mode_reference")
+        config = resolve_tracking(tracking, reference, waveguide=full_vector)
+        frequency = self.frequency if frequency is None else positive_real(frequency, "frequency")
+        owner = self if frequency == self.frequency else self._frequency_case(frequency)
+        if reference is not None and owner is self:
+            owner = copy(self)
+            owner._gpu_resident_session = owner._gpu_resident_estimate = None
+        if full_vector and reference is not None:
+            owner._mode_reference = None
+        if full_vector and config is not None:
+            order = owner.mesh_data.info.element_order if owner.mesh_data is not None else 2
+            options.update(track_modes=True, symmetry=config.symmetry,
+                           degeneracy_tolerance=config.gap(order),
+                           estimate_mesh_gap=config.degeneracy_tolerance == "auto",
+                           overlap_threshold=config.overlap_threshold,
+                           symmetry_tolerance=config.symmetry_tolerance,
+                           phase_alignment=config.phase_alignment)
+        options["selection"] = selection
+        prefix = (owner,) if periodic_dimension is None else (owner, periodic_dimension)
+        result = owner._finish_result(runner(*prefix, (), options, *adaptation))
+        if config is not None:
+            if full_vector and reference is None:
+                result = report_native(owner,result)
+            else:
+                result, = track_cases(owner, [result], config, reference)
+                if full_vector:
+                    sync_reference(owner, result)
+        if owner is not self and frequency == self.frequency:
+            self._publish_solution(owner)
+        if frequency == self.frequency:
+            self.modes = result
+        self._result = result
+        return result
 
     def configure_mode_refinement(self, weights=None):
         """Set relative error weights in returned mode order. Zero excludes a mode from adaptation."""
@@ -78,6 +117,7 @@ class ModalSolverMixin(RFAdaptivityMixin, ElectromagneticSolverMixin):
 
     def _frequency_case(self, frequency, *, resize=True):
         case = copy(self)
+        case._gpu_resident_session = case._gpu_resident_estimate = None
         case._pml_strength_step = 0
         # Frequency is immutable for the public solver. Each working copy owns
         # its frequency-dependent operators but shares the physical mesh.
@@ -141,12 +181,34 @@ class ModalSolverMixin(RFAdaptivityMixin, ElectromagneticSolverMixin):
             self._mesh_impl(**options)
         return True
 
-    def sweep(self, *, frequencies, max_refinements=2, adaptive_tolerance=0.05, adaptation_frequencies=None, **solve_options):
-        """Return a frequency sweep with modes in increasing frequency order on the final mesh."""
+    def _publish_solution(self, accepted):
+        """Adopt an accepted discretization at this frequency, never an owner's caches."""
+        from fem.adaptivity._state import DISCRETIZATION
+        for field in DISCRETIZATION:
+            if field in vars(accepted):
+                setattr(self, field, vars(accepted)[field])
+        self._gpu_resident_session = self._gpu_resident_estimate = None
+        self._symmetry_cache = None
+
+    def sweep(self, *, frequencies, max_refinements=2, adaptive_tolerance=0.05, adaptation_frequencies=None,
+              tracking: bool | ModeTracking=False, reference=None, selection: ModeSelection | None=None, **solve_options):
+        """Solve on the final mesh. Optional field tracking preserves native result order."""
+        from fem.tracking.sweep import track_cases, sync_reference
+        full_vector = hasattr(self, "_mode_reference")
+        config = resolve_tracking(tracking, reference, waveguide=full_vector)
+        solve_options["selection"] = selection
+        if full_vector:
+            solve_options["tracking"] = config or False
         fs = real_array(frequencies, "frequencies")
         if fs.ndim != 1 or not len(fs) or np.any(fs <= 0) or np.any(np.diff(fs) <= 0):
             raise ConfigurationError("Sweep frequencies must be positive and strictly increasing.")
-        high = self if self.frequency == fs[-1] else self._frequency_case(fs[-1])
+        # The high-frequency case runs first. Publish only after every case
+        # succeeds, so a later failure leaves the owner's previous solve usable.
+        high = copy(self) if self.frequency == fs[-1] else self._frequency_case(fs[-1])
+        high._gpu_resident_session = high._gpu_resident_estimate = None
+        high._symmetry_cache = None
+        if full_vector and reference is not None:
+            high._mode_reference = None
         from fem.adaptivity.policy import validate_controls
         remaining, _ = validate_controls(max_refinements, adaptive_tolerance, ConfigurationError)
         samples = adaptation_samples(fs, adaptation_frequencies)
@@ -168,11 +230,6 @@ class ModalSolverMixin(RFAdaptivityMixin, ElectromagneticSolverMixin):
             if frequency == high.frequency:
                 last = high.solve(max_refinements=remaining, adaptive_tolerance=adaptive_tolerance,
                                   **solve_options)
-                if high is not self and self.frequency == frequency:
-                    # A sweep ending at the owner's frequency publishes its accepted
-                    # mesh and operators. Keep the original geometry and its listeners.
-                    self.__dict__.update({k: v for k, v in vars(high).items() if k != "geometry"})
-                    high = self
             else:
                 case = high._frequency_case(frequency)
                 modes = case.solve(max_refinements=0, adaptive_tolerance=adaptive_tolerance, **solve_options)
@@ -182,11 +239,19 @@ class ModalSolverMixin(RFAdaptivityMixin, ElectromagneticSolverMixin):
         results.append(high._finish_result(replace(last, metadata={
             **last.metadata, "mesh_adaptation_frequency": high.frequency, "mesh_adaptation_frequencies": adapted,
         })))
+        if config is not None:
+            results = track_cases(high, results, config, reference)
+            high.modes = results[-1]
+            if full_vector:
+                sync_reference(high, results[-1])
         from fem.periodic.results import PeriodicModeSet
         if isinstance(last, PeriodicModeSet):
             from fem.periodic.result_api import PeriodicSweepResult
-            self._result = PeriodicSweepResult.from_results(results)
+            sweep = PeriodicSweepResult.from_results(results)
         else:
             from fem.waveguide.result_api import WaveguideSweepResult
-            self._result = WaveguideSweepResult(results)
-        return self._result
+            sweep = WaveguideSweepResult(results)
+        if self.frequency == high.frequency:
+            self._publish_solution(high)
+        self._result = sweep
+        return sweep

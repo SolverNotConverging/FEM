@@ -116,7 +116,8 @@ def test_top_level_exports_every_shared_tool_once():
     import fem.common
 
     for name in ("Material", "GoodConductor", "SurfaceImpedance", "materials", "shapes",
-                 "EPSILON_0", "MU_0", "C_0", "FEMError", "load", "show", "plot_dispersion"):
+                 "EPSILON_0", "MU_0", "C_0", "FEMError", "load", "show", "plot_dispersion",
+                 "SolveInfo", "refresh_capabilities"):
         assert name in fem.__all__
     for name in ("Material", "materials", "shapes", "C_0"):
         assert getattr(fem, name) is getattr(fem.common, name)

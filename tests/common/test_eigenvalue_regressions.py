@@ -33,7 +33,7 @@ def test_nonnormal_nearby_roots_keep_parallel_eigenvectors(backend, separation, 
     # Near-defective eigenvalues are sensitive; test the physical residual as
     # well as the root region and legitimate nonorthogonality of these modes.
     assert np.max(abs(values-1.)) < 1e-4
-    for value, vector in zip(values, vectors.T):
+    for value, vector in zip(values, vectors.T, strict=True):
         av = matrix @ vector
         residual = np.linalg.norm(av-value*vector)/(np.linalg.norm(av)+abs(value)*np.linalg.norm(vector))
         assert residual < 1e-9
@@ -50,5 +50,5 @@ def test_repeated_and_clustered_roots_retain_invariant_subspace(backend, separat
     assert np.linalg.matrix_rank(vectors, tol=1e-7) == 2
     target = np.eye(30, dtype=complex)[:, :2]
     assert max(subspace_angles(target, vectors)) < 1e-7
-    for value, vector in zip(values, vectors.T):
+    for value, vector in zip(values, vectors.T, strict=True):
         assert np.linalg.norm((roots-value)*vector) < 1e-8

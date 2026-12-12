@@ -75,6 +75,7 @@ def test_result_diagnostics_are_explicit_and_include_execution_details():
 
     assert dict(Result().solve_info) == {
         "backend": "python", "method": "dense", "adaptive_converged": True,
+        "device": "cpu", "factorizer": "lapack", "precision": "complex128",
     }
 
 

@@ -13,7 +13,8 @@ from fem.common.discretization import DEFAULT_QUADRATURE_ORDER, field_orders
 from fem.adaptivity import run_adaptive
 from fem.adaptivity.driven import AbsorberCheck, driven_residual
 from fem.common.errors import ConfigurationError, GeometryError, SolverError
-from fem.common.linalg import DIRECT_SOLVE_METHODS, accelerated_solve, resolve_backend
+from fem.common.diagnostics import check_linear_solution
+from fem.common.linalg import DIRECT_SOLVE_METHODS, accelerated_solve, direct_plan
 from fem.common.materials import bulk_values
 from fem.common.nf2ff import interface_facets
 from fem.common.radiation_pml import shell_matrix
@@ -21,7 +22,7 @@ from fem.common.tet_hcurl import conductor_current, tetrahedral_element
 from fem.common.validation import positive_real, real_array
 from fem.common._mesh_sizing import mesh_preset
 
-from .meshing import RadiationBoxSolver, build_mesh
+from fem.mesh.radiation import RadiationBoxSolver, build_mesh
 from .results import ScatteringResult
 
 
@@ -87,7 +88,7 @@ class _PlaneWaveSolver(RadiationBoxSolver):
     def _configure(self, frequency, ranges, direction, pml_thickness, pml_layers):
         self.frequency = positive_real(frequency, "frequency")
         self._configure_pml(pml_thickness, pml_layers)
-        self._ranges = tuple(bounds(v, f"{axis}_range") for axis, v in zip("xyz", ranges))
+        self._ranges = tuple(bounds(v, f"{axis}_range") for axis, v in zip("xyz", ranges, strict=False))
         self.direction = _unit(direction, len(ranges), "direction")
         self._regions = []
         self._refinements = []
@@ -140,14 +141,13 @@ class _PlaneWaveSolver(RadiationBoxSolver):
               max_elements=None, max_dofs=None, pml_tolerance=None, pml_observable=None,
               max_pml_refinements=3):
         """Refine the physical mesh by residual and the PML by observable change."""
-        selected = resolve_backend(backend)
         absorber = AbsorberCheck(adaptive_tolerance if pml_tolerance is None else pml_tolerance,
                                  pml_observable, max_pml_refinements)
-        return run_adaptive(self, lambda: self._solve_once(selected), lambda result: self._estimate,
+        return run_adaptive(self, lambda: self._solve_once(backend), lambda result: self._estimate,
                             self._refine_driven, max_refinements=max_refinements, max_elements=max_elements, max_dofs=max_dofs,
                             adaptive_tolerance=adaptive_tolerance, error_type=ConfigurationError, absorber=absorber)
 
-    def _solve_once(self, selected):
+    def _solve_once(self, request):
         if self._mesh is None:
             self.mesh(preset=self._mesh_preset, max_element_size=None if self._mesh_auto_materials else self._size,
                       wavelength_elements=self._wavelength_elements, **self._physics_mesh_options, **self._mesh_orders)
@@ -211,7 +211,7 @@ class _PlaneWaveSolver(RadiationBoxSolver):
             if not pec or self.polarization == "TE":
                 natural_walls.append((facets, admittance))
                 @LinearForm(dtype=complex)
-                def metal_load(v, w):
+                def metal_load(v, w, admittance=admittance):
                     u, du = incident(w.x), incident_derivative(w.x)
                     if vector:
                         trace = dot(u, v) - dot(u, w.n) * dot(v, w.n)
@@ -232,6 +232,9 @@ class _PlaneWaveSolver(RadiationBoxSolver):
                         k * (self.direction @ delta) / (2 * np.pi))
                 else:
                     coeff[fixed] = -phase(basis.doflocs[:, fixed])
+        free = basis.complement_dofs(prescribed)
+        plan = direct_plan(request, dofs=free.size, dimension=mesh.dim(), nnz=matrix.nnz)
+        selected = plan.backend
         if pec_traces:
             # Project the complete incident tangential trace onto the edge
             # and face space. Assemble all touching PEC patches together.
@@ -250,16 +253,18 @@ class _PlaneWaveSolver(RadiationBoxSolver):
 
             mass = asm(trace_mass, face)[trace_dofs][:, trace_dofs]
             coeff[trace_dofs] = _solve_trace(mass, asm(trace_load, face)[trace_dofs], selected)
-        free = basis.complement_dofs(prescribed)
         report_system(self, mesh, quadrature, basis.N, free.size, selected,
                       frequency=self.frequency, polarization=self.polarization, physical_elements=len(tags))
         rhs = rhs - matrix @ coeff
-        if np.any(rhs[free]):
+        errors = (0.,)
+        has_load = bool(np.any(rhs[free]))
+        if has_load:
             reduced = matrix[free][:, free]
             if selected == "cpu":
                 coeff[free] = spsolve(reduced.tocsc(), rhs[free])
             else:
                 coeff[free] = accelerated_solve(reduced, rhs[free], selected)
+            errors = check_linear_solution(reduced, coeff[free], rhs[free])
         if not np.isfinite(coeff).all():
             raise SolverError("The plane-wave linear solve returned nonfinite coefficients.")
 
@@ -309,8 +314,11 @@ class _PlaneWaveSolver(RadiationBoxSolver):
         self.result = ScatteringResult(self.frequency, self.polarization, self.direction.copy(),
                                        self.mesh_data, incoming, scattered, positions, current,
                                        moment, {"backend": selected, "ndofs": basis.N,
+                                                "element_order": order, "quadrature_order": quadrature,
+                                                "requested_backend": str(request), **plan.diagnostics(),
+                                                "linear_backward_errors": errors,
                                                 "electric_vector": self.electric_vector.copy() if vector else None,
-                                                "method": DIRECT_SOLVE_METHODS[selected]},
+                                                "method": DIRECT_SOLVE_METHODS[selected] if has_load else "zero-load"},
                                        current_facets=current_facets, surface_current_vertices=current_vertices,
                                        incident_transverse=incident_transverse, scattered_transverse=scattered_transverse,
                                        scattered_h=scattered_h)

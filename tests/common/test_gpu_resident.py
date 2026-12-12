@@ -71,7 +71,7 @@ def test_resident_periodic_fields_estimator_and_cache(cuda, monkeypatch, tmp_pat
     assert actual[0].polarization == reference[0].polarization
     assert actual.metadata['adaptive_residual'] == pytest.approx(
         reference.metadata['adaptive_residual'], rel=1e-10)
-    assert actual[0].residual < 1e-8 and actual[0].gauss_residual < 1e-6
+    assert actual[0].residual < 1e-8 and actual[0].gauss_residual < 1e-3
     assert actual.metadata['gpu_resident'] is True
     assert actual.metadata['gpu_execution']['ritz_backend'] == 'cusolver-geev-svd'
     cached = solver._gpu_resident_session
@@ -112,7 +112,7 @@ def test_resident_pml_leaky_modes_and_saved_fields(cuda, tmp_path):
     np.testing.assert_allclose(result.neff, reference.neff, rtol=1e-8, atol=1e-9)
     assert result.metadata['adaptive_residual'] == pytest.approx(
         reference.metadata['adaptive_residual'], rel=1e-9)
-    for actual, expected in zip(result, reference):
+    for actual, expected in zip(result, reference, strict=True):
         assert actual.pml_fraction == pytest.approx(expected.pml_fraction, rel=1e-8)
         np.testing.assert_allclose(actual.coefficients, expected.coefficients, rtol=1e-7, atol=1e-8)
     path = tmp_path/'resident.h5'

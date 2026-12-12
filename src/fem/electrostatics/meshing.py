@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from itertools import combinations
-from threading import Lock
 from types import MappingProxyType
-from uuid import uuid4
+from fem.mesh.gmsh_session import gmsh_session
 
 import numpy as np
 from fem.common._mesh_sizing import append_size_view, curve_size_fields, size_view
@@ -18,7 +17,6 @@ from .geometry import Circle, GeometryModel, Interval, Polygon, Rectangle
 
 FloatArray = NDArray[np.float64]
 IntArray = NDArray[np.int64]
-_GMSH_LOCK = Lock()
 
 
 @dataclass(frozen=True, slots=True)
@@ -120,49 +118,6 @@ def _material_targets(
     )
 
 
-def _gmsh_session(gmsh: object) -> tuple[bool, str, dict[str, float]]:
-    owned = not bool(gmsh.isInitialized())
-    if owned:
-        gmsh.initialize()
-    option_names = (
-        "General.Terminal",
-        "Mesh.ElementOrder",
-        "Mesh.MeshSizeMax",
-        "Mesh.MeshSizeMin",
-        "Mesh.MeshSizeExtendFromBoundary",
-        "Mesh.MeshSizeFromPoints",
-        "Mesh.MeshSizeFromCurvature",
-    )
-    previous = {} if owned else {name: float(gmsh.option.getNumber(name)) for name in option_names}
-    return owned, "" if owned else str(gmsh.model.getCurrent()), previous
-
-
-def _finish_gmsh(
-    gmsh: object,
-    owned: bool,
-    previous_model: str,
-    previous_options: dict[str, float],
-    model_name: str,
-    model_added: bool,
-) -> None:
-    if owned:
-        gmsh.finalize()
-        return
-    if model_added:
-        try:
-            gmsh.model.setCurrent(model_name)
-            gmsh.model.remove()
-            if previous_model:
-                gmsh.model.setCurrent(previous_model)
-        except Exception:
-            pass
-    for name, value in previous_options.items():
-        try:
-            gmsh.option.setNumber(name, value)
-        except Exception:
-            pass
-
-
 def discretize_1d(
     geometry: GeometryModel,
     *,
@@ -219,15 +174,8 @@ def discretize_1d(
     gmsh = _import_gmsh()
     xmin, xmax = geometry.x_span
     scale = 1.0 / (xmax - xmin)
-    model_name = f"electrostatic_1d_{uuid4().hex}"
-    with _GMSH_LOCK:
-        owned, previous_model, previous_options = _gmsh_session(gmsh)
-        model_added = False
+    with gmsh_session(gmsh) as occ:
         try:
-            gmsh.option.setNumber("General.Terminal", 0)
-            gmsh.model.add(model_name)
-            model_added = True
-            occ = gmsh.model.occ
             point_tags = [
                 occ.addPoint((coordinate - xmin) * scale, 0.0, 0.0, point_sizes[index] * scale)
                 for index, coordinate in enumerate(ordered)
@@ -262,8 +210,6 @@ def discretize_1d(
             raise
         except Exception as exc:
             raise MeshError(f"Gmsh failed to generate the 1D electrostatic mesh: {exc}") from exc
-        finally:
-            _finish_gmsh(gmsh, owned, previous_model, previous_options, model_name, model_added)
 
     order = np.argsort(points[:, 0])
     inverse = np.empty_like(order)
@@ -362,7 +308,7 @@ def _fragment_regions(gmsh, geometry, spans, origin, scale):
         xs, ys = map(sorted, cuts)
         domain = [(2, occ.addRectangle((x-origin[0])*scale, (y-origin[1])*scale, 0.,
                                         (x1-x)*scale, (y1-y)*scale))
-                  for x, x1 in zip(xs, xs[1:]) for y, y1 in zip(ys, ys[1:])]
+                  for x, x1 in zip(xs, xs[1:], strict=False) for y, y1 in zip(ys, ys[1:], strict=False)]
         tools = [shape for shape in shapes if not isinstance(shape, Rectangle)]
     else:
         domain = [add_shape(gmsh, Box(bounds=spans), origin, scale)]
@@ -421,18 +367,10 @@ def discretize_simplices(
     origin = np.array([lo for lo, _ in spans])
     scale = 1.0 / max(hi - lo for lo, hi in spans)
     gmsh = _import_gmsh()
-    model_name = f"electrostatic_{dim}d_{uuid4().hex}"
     element_type = 2 if dim == 2 else 4
 
-    with _GMSH_LOCK:
-        owned, previous_model, previous_options = _gmsh_session(gmsh)
-        model_added = False
-        view = None
+    with gmsh_session(gmsh):
         try:
-            gmsh.option.setNumber("General.Terminal", 0)
-            gmsh.model.add(model_name)
-            model_added = True
-
             regions, membership = _fragment_regions(gmsh, geometry, spans, origin, scale)
             has_curves = any(gmsh.model.getType(dim - 1, tag) != ("Line" if dim == 2 else "Plane")
                              for _, tag in gmsh.model.getEntities(dim - 1))
@@ -559,10 +497,6 @@ def discretize_simplices(
             raise
         except Exception as exc:
             raise MeshError(f"Gmsh failed to generate the {dim}D electrostatic mesh: {exc}") from exc
-        finally:
-            if view is not None:
-                gmsh.view.remove(view)
-            _finish_gmsh(gmsh, owned, previous_model, previous_options, model_name, model_added)
 
     try:
         from skfem import MeshTet, MeshTri

@@ -40,7 +40,7 @@ def capture(*args):
 def configurations():
     return [dict(name=f'{problem}-{level}', problem=problem, size=size)
             for problem, sizes in MESHES.items()
-            for level, size in zip(('coarse', 'medium', 'fine', 'large'), sizes)]
+            for level, size in zip(('coarse', 'medium', 'fine', 'large'), sizes, strict=True)]
 
 
 def worker(case, output, repeats):

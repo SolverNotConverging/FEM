@@ -6,104 +6,94 @@ execute callbacks, or deserialize executable objects.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from contextlib import contextmanager
 from dataclasses import fields, is_dataclass
-from pathlib import Path
+import hashlib
 import os
-import tempfile
+from pathlib import Path
 
-import h5py
 import numpy as np
 
+from .archive import atomic_h5, read_archive
 from .errors import PersistenceError
+from .schema import FAMILIES, write_envelope
 
-FORMAT = "fem-results"
-SCHEMA = "1.0"
-EM_CONVENTION = "exp(+i*omega*t)"
-_FAMILIES = {
-    "eigenfrequency": "fem.eigenfrequency",
-    "antenna": "fem.antenna",
-    "electrostatics": "fem.electrostatics",
-    "waveguide_modes": "fem.waveguide",
-    "periodic_modes": "fem.periodic",
-    "plane_wave_scattering": "fem.scattering",
-}
+__all__ = ["atomic_h5", "load", "read_archive", "read_value", "write_envelope", "write_value"]
 
 
 def load(path: str | os.PathLike[str]):
-    """Load any FEM result archive; the archive records which solver wrote it."""
+    """Load a typed FEM archive. Sweep fields stay on disk until a case is accessed."""
     from importlib import import_module
 
     path = Path(path).expanduser()
-    try:
-        with h5py.File(path, "r") as handle:
-            family = handle.attrs.get("solver_family")
-    except OSError as exc:
-        raise PersistenceError(f"Cannot open {path}: {exc}") from exc
-    if family not in _FAMILIES:
-        raise PersistenceError(f"Incompatible FEM archive {path}: solver_family={family!r}.")
-    return import_module(f"{_FAMILIES[family]}.result_api").load_result(path)
+    with read_archive(path) as handle:
+        module = FAMILIES[handle.attrs["solver_family"]].module
+    return import_module(f"{module}.result_api").load_result(path)
 
 
-def write_envelope(handle, *, family, kind, dimension, representation, static=False):
-    handle.attrs.update(format=FORMAT, schema=SCHEMA, solver_family=family,
-        result_kind=kind, units="SI", dimension=int(dimension),
-        time_convention="static" if static else EM_CONVENTION,
-        field_representation=representation)
+def content_digest(value):
+    """Fingerprint a complete snapshot, including its labels, settings and geometry."""
+    digest = hashlib.sha256()
 
+    def visit(item):
+        if isinstance(item, np.ndarray):
+            digest.update(repr(("array", item.dtype.str, item.shape)).encode())
+            digest.update(np.ascontiguousarray(item))
+        elif isinstance(item, Mapping):
+            digest.update(f"mapping:{len(item)}:".encode())
+            for key, entry in item.items():
+                visit(key)
+                visit(entry)
+        elif isinstance(item, (tuple, list)):
+            digest.update(f"sequence:{len(item)}:".encode())
+            for entry in item:
+                visit(entry)
+        elif is_dataclass(item):
+            digest.update(type(item).__name__.encode())
+            for descriptor in fields(item):
+                visit(getattr(item, descriptor.name))
+        else:
+            raw = repr((type(item).__name__, item)).encode()
+            digest.update(f"scalar:{len(raw)}:".encode())
+            digest.update(raw)
 
-def validate_envelope(handle, *, family, static=False):
-    expected = {"format": FORMAT, "schema": SCHEMA, "solver_family": family,
-                "units": "SI", "time_convention": "static" if static else EM_CONVENTION}
-    for name, value in expected.items():
-        actual = handle.attrs.get(name)
-        if not isinstance(actual, str) or actual != value:
-            raise PersistenceError(f"Incompatible FEM archive: {name} must be {value!r}; "
-                                   f"received {handle.attrs.get(name)!r}. Legacy archives are unsupported.")
-    if "field_representation" not in handle.attrs or "dimension" not in handle.attrs or "result_kind" not in handle.attrs:
-        raise PersistenceError("Incomplete FEM archive envelope.")
-    representations = {"eigenfrequency": "physical-bloch-field", "antenna": "power-waves-and-huygens-currents",
-        "waveguide_modes": "sampled-fields; exp(-i*beta*z)",
-        "periodic_modes": "periodic-envelope", "plane_wave_scattering": "plane-wave-phasors",
-        "electrostatics": "nodal-potential; nodal-and-cell-fields"}
-    if handle.attrs["field_representation"] != representations[family]:
-        raise PersistenceError("Incompatible spatial field representation.")
-    dimension = handle.attrs["dimension"]
-    dimensions = {"eigenfrequency": (2, 3), "antenna": (3,), "waveguide_modes": (1, 2), "periodic_modes": (0, 2, 3),
-                  "plane_wave_scattering": (2, 3), "electrostatics": (1, 2, 3)}
-    if isinstance(dimension, (bool, np.bool_)) or not isinstance(dimension, (int, np.integer)) or dimension not in dimensions[family]:
-        raise PersistenceError("Invalid archive mesh dimension.")
-
-
-@contextmanager
-def atomic_h5(path):
-    target = Path(path).expanduser().resolve()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    fd, temporary = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=target.parent)
-    os.close(fd)
-    try:
-        with h5py.File(temporary, "w") as handle:
-            yield handle
-            handle.flush()
-        os.replace(temporary, target)
-    except Exception:
-        Path(temporary).unlink(missing_ok=True)
-        raise
+    visit(value)
+    return digest.hexdigest()
 
 
 def write_value(parent, name, value):
     """Store arrays, scalars, mappings, sequences, and data records only."""
-    group = parent.create_group(name)
+    from .contracts import MeshSnapshot
+
+    # Link equal snapshots by content. Frequency cases can use distinct Python
+    # objects, and even equivalent coordinates can carry different region tags.
+    if isinstance(value, MeshSnapshot):
+        snapshots = parent.file.require_group("mesh_snapshots")
+        key = content_digest(value)
+        if key in snapshots:
+            parent[name] = snapshots[key]
+            return
+        group = snapshots.create_group(key)
+        parent[name] = group
+    else:
+        group = parent.create_group(name)
     if value is None:
         group.attrs["type"] = "none"
     elif isinstance(value, (str, bytes)):
         group.attrs.update(type="text", value=value.decode() if isinstance(value, bytes) else str(value))
-    elif isinstance(value, (bool, int, float, complex, np.number, np.ndarray)):
+    elif isinstance(value, (bool, int, float, complex, np.bool_, np.number, np.ndarray)):
         array = np.asarray(value)
         if array.dtype.kind not in "biufc":
             raise PersistenceError(f"Unsupported array dtype {array.dtype} at {group.name}.")
         group.attrs["type"] = "array" if isinstance(value, np.ndarray) else "scalar"
-        group.create_dataset("value", data=array, **({"compression": "gzip", "shuffle": True} if array.ndim and array.size > 256 else {}))
+        if array.ndim and array.size > 256:
+            # Sampled field records can embed the same mesh arrays in every mode.
+            pool = parent.file.require_group("arrays")
+            key = content_digest(array)
+            if key not in pool:
+                pool.create_dataset(key, data=array, compression="gzip", shuffle=True, fletcher32=True)
+            group["value"] = pool[key]
+        else:
+            group.create_dataset("value", data=array)
     elif isinstance(value, Mapping):
         group.attrs["type"] = "mapping"
         for index, (key, item) in enumerate(value.items()):
@@ -130,10 +120,27 @@ def read_value(group, registry):
     if tag == "scalar": return group["value"][()].item()
     if tag == "sequence": return tuple(read_value(group[str(i)], registry) for i in range(len(group)))
     if tag == "mapping":
-        return {read_value(entry["key"], registry): read_value(entry["value"], registry) for entry in group.values()}
+        items = {}
+        for i in range(len(group)):
+            entry = group[str(i)]
+            key = read_value(entry["key"], registry)
+            if key in items:
+                raise PersistenceError(f"Duplicate mapping key at {entry.name}.")
+            items[key] = read_value(entry["value"], registry)
+        return items
     if tag == "record":
         name = group.attrs.get("record")
         if name not in registry:
             raise PersistenceError(f"Unsupported record type {name!r}.")
         return registry[name](**{key: read_value(value, registry) for key, value in group.items()})
     raise PersistenceError(f"Unsupported data tag {tag!r} at {group.name}.")
+
+
+def read_reports(handle):
+    """Restore diagnostic snapshots directly from the index, independently of field arrays."""
+    from .diagnostics import SolveInfo
+
+    reports = handle["index/solve_info"]
+    if len(reports) != handle.attrs["case_count"]:
+        raise PersistenceError("Inconsistent number of case reports.")
+    return tuple(SolveInfo(read_value(reports[str(i)], {})) for i in range(len(reports)))

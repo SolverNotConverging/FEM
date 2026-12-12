@@ -71,25 +71,32 @@ class ScatteringResult(ResultMixin):
             raise ConfigurationError("Observation directions must be nonzero.")
         k = 2 * np.pi * self.frequency / C_0
         sigma = np.empty(len(directions))
-        for i, n in enumerate(directions / norms):
-            phase = np.exp(1j * k * np.einsum("ij,j->i", self._positions, n))
-            current = np.einsum("i,ij->j", phase, self._current)
-            moment = np.einsum("i,ij->j", phase, self._moment)
+        # Bound the complex phase table to roughly 8 MiB, even for a fine 3D monitor.
+        batch = max(1, min(128, (512 * 1024) // max(1, len(self._positions))))
+        for start in range(0, len(directions), batch):
+            rows = slice(start, start + batch)
+            n = directions[rows] / norms[rows]
+            phase = np.exp(1j * k * np.einsum("ij,kj->ik", n, self._positions))
+            current = np.einsum("ij,jk->ik", phase, self._current)
+            moment = np.einsum("ij,jk->ik", phase, self._moment)
             if self.dimension == 2:
-                amplitude = current[0] - 1j * k * (n @ moment)
-                sigma[i] = abs(amplitude)**2 / (4 * k)
+                amplitude = current[:, 0] - 1j * k * np.einsum("ij,ij->i", n, moment)
+                sigma[rows] = abs(amplitude)**2 / (4 * k)
             else:
-                amplitude = current - n * (n @ current) + 1j * k * np.cross(n, moment)
-                sigma[i] = np.vdot(amplitude, amplitude).real / (4 * np.pi)
+                normal = np.einsum("ij,ij->i", n, current)
+                amplitude = current - n * normal[:, None] + 1j * k * np.cross(n, moment)
+                sigma[rows] = np.sum(np.abs(amplitude)**2, axis=1) / (4 * np.pi)
         return sigma
 
     def vtk_datasets(self):
         """Return volume field vectors, a radial RCS surface and any conductor currents."""
-        import pyvista as pv
-
         if self.dimension != 3:
             raise ConfigurationError("VTK datasets require a 3D result.")
-        from fem.common.viewer import _tetra_grid
+        try:
+            import pyvista as pv
+        except ImportError as exc:
+            raise ImportError('Install "electromagnetics-fem[vtk]" for VTK export.') from exc
+        from fem.common._view_scene import _tetra_grid
         from .visualization import rcs_surface
 
         grid = _tetra_grid(self.mesh_data)

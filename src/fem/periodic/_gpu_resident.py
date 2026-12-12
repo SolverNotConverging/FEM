@@ -6,7 +6,6 @@ only after the independent polynomial/Gauss/direction/PML filters and estimator.
 """
 from dataclasses import asdict
 from time import perf_counter
-import weakref
 
 import numpy as np
 from skfem import InteriorFacetBasis
@@ -15,12 +14,13 @@ from fem.adaptivity.policy import cell_geometry, periodic_facet_pairs, seam_perm
 from fem.adaptivity._volume import derivative_operators, domain_residuals, modal_volume
 from fem.common.gpu import _runtime, quadratic_operator
 from fem.common.constants import ETA_0
-from fem.common._gpu_resident_arnoldi import iterate_device, check_resident_available
-from fem.common._gpu_arnoldi import iterate_hybrid_device, probe_hybrid_available
+from fem.common._gpu_resident_arnoldi import iterate_device
+from fem.common._gpu_arnoldi import iterate_hybrid_device
 from .assembly_3d import evaluate_material_3d
 from .exceptions import SolverError
 from .results import PeriodicMode, PeriodicModeSet, PeriodicSampledFields
-from ._pml_decay import MAX_RMS_RATIO, face_bands, rms_ratio
+from fem.tracking.selection import DIRECTIONS, accept_direction, accept_pml, direction_codes, face_bands, rms_ratio
+from ._zone import in_window
 
 class _Basis:
     def __init__(self, basis, solver):
@@ -50,7 +50,7 @@ class _Basis:
 class ResidentSystem3D:
     def __init__(self, solver, system):
         cp, csr, _ = _runtime()
-        self.solver, self.system = weakref.proxy(solver), system
+        self.period, self.system = solver.period, system
         self.device_index = cp.cuda.Device().id
         self.a0, self.a1, self.a2 = (csr(a) for a in (system.A0, system.A1, system.A2))
         self.prolongation = csr(system.prolongation.matrix)
@@ -79,26 +79,26 @@ class ResidentSystem3D:
         natural = np.union1d(groups.get("pmc", ()), groups.get("outer_pmc", ())).astype(int)
         self.natural = None
         if len(natural):
-            self.natural = (*self._trace(natural, 0), cp.asarray(mesh.f2t[0, natural]))
+            self.natural = (*self._trace(solver, natural, 0), cp.asarray(mesh.f2t[0, natural]))
         interior = np.flatnonzero(mesh.f2t[1] >= 0)
         self.interior = None
         if len(interior):
-            left = self._trace(interior, 0)
-            right = self._trace(interior, 1)
+            left = self._trace(solver, interior, 0)
+            right = self._trace(solver, interior, 1)
             self.interior = (left, right, cp.asarray(mesh.f2t[:, interior]))
         pairs = np.asarray(solver.mesh_data.periodic_node_pairs)
         seam = periodic_facet_pairs(mesh, pairs)
         self.seam = None
         if len(seam):
-            left, coords_a = self._trace(seam[:, 0], 0, with_coordinates=True)
-            right, coords_b = self._trace(seam[:, 1], 0, with_coordinates=True)
+            left, coords_a = self._trace(solver, seam[:, 0], 0, with_coordinates=True)
+            right, coords_b = self._trace(solver, seam[:, 1], 0, with_coordinates=True)
             order = cp.asarray(seam_permutation(coords_a, coords_b)[None])
             self.seam = (left, right, cp.asarray(mesh.f2t[0, seam].T), order)
         cp.cuda.get_current_stream().synchronize()
 
-    def _trace(self, facets, side, with_coordinates=False):
+    def _trace(self, solver, facets, side, with_coordinates=False):
         import cupy as cp
-        basis, solver = self.system.basis, self.solver
+        basis = self.system.basis
         mesh = basis.mesh
         fb = InteriorFacetBasis(mesh, basis.elem, facets=facets, side=side,
                                 dofs=basis.dofs, intorder=self.system.quadrature_order)
@@ -110,7 +110,7 @@ class ResidentSystem3D:
         electric, scaled_h = self.volume.fields(full, neff)
         magnetic = scaled_h/ETA_0
         power = .5*cp.sum(self.physical_weights*(electric[0]*magnetic[1].conj()-
-                                                electric[1]*magnetic[0].conj())) / self.solver.period
+                                                electric[1]*magnetic[0].conj())) / self.period
         density = cp.sum(cp.abs(self.physical_epsilon)*cp.abs(electric)**2, axis=0)+cp.sum(
             cp.abs(self.physical_mu)*cp.abs(scaled_h)**2, axis=0)
         total = cp.sum(self.weights*density).real
@@ -172,11 +172,12 @@ class ResidentSystem3D:
         components = cp.sqrt(cp.stack((interface, pde.sum(), divergence.sum(), wall)) / scale)
         return indicator, cp.sqrt(indicator.sum() / scale), components
 
-    def solve(self, *, target, requested, direction, eigensolver_tolerance, residual_tolerance,
-              divergence_tolerance, propagation_ratio_tolerance, pml_limit, ncv,
-              max_iterations, random_seed, prepare_seconds, backend="gpu"):
+    def solve(self, solver, *, requested_backend, target, requested, direction, eigensolver_tolerance, residual_tolerance,
+              divergence_tolerance, selection, ncv,
+              max_iterations, random_seed, prepare_seconds, plan):
+        backend = plan.backend
         import cupy as cp
-        system, solver = self.system, self.solver
+        system = self.system
         count = min(max(4*requested, requested+12), 2*system.ndofs-2)
         shift = target+1e-6j*max(1., abs(target))
         with quadratic_operator(self.a0, self.a1, self.a2, shift) as operator:
@@ -188,8 +189,8 @@ class ResidentSystem3D:
             qep = operator.residual(companion, values)
         full = self.prolongation @ vectors
         norm = cp.linalg.norm(vectors, axis=0)
-        gauss_denominator = ((self.g0_norm+cp.abs(values)*self.g1_norm)*norm)**2
-        gauss = cp.linalg.norm(self.g0@vectors+(self.g1@vectors)*values[None], axis=0)**2/cp.where(
+        gauss_denominator = ((self.g0_norm+cp.abs(values)*self.g1_norm)*norm)
+        gauss = cp.linalg.norm(self.g0@vectors+(self.g1@vectors)*values[None], axis=0)/cp.where(
             gauss_denominator == 0, 1., gauss_denominator)
         powers = cp.empty(count, dtype=complex)
         energy, fraction = cp.empty(count), cp.empty(count)
@@ -199,20 +200,14 @@ class ResidentSystem3D:
             powers[i], energy[i], fraction[i], polarization[i], e, h = self.physical_data(full[:, i], values[i])
             if self.pml_bands:
                 growth[i] = rms_ratio(self.pml_bands, electric=e, magnetic=h, xp=cp)
-        propagating = (cp.abs(powers) > np.finfo(float).tiny) & (
-            cp.abs(powers.real)/cp.maximum(cp.abs(powers), 1e-300) >= propagation_ratio_tolerance)
-        threshold = 1e-10*cp.maximum(1., cp.abs(values))
-        codes = cp.where(propagating, cp.where(powers.real > 0, 1, -1),
-                         cp.where(values.imag < -threshold, 2, cp.where(values.imag > threshold, -2, 0)))
+        codes = direction_codes(powers, values, selection.propagation_ratio_tolerance, cp)
+        propagating = cp.abs(codes) == 1
         valid = cp.isfinite(values) & cp.isfinite(qep) & cp.isfinite(gauss) & (
             qep <= residual_tolerance) & (gauss <= divergence_tolerance) & (propagating | (energy > 1e-300))
         valid &= cp.isfinite(iteration_residuals) & (iteration_residuals <= eigensolver_tolerance)
-        if pml_limit is not None:
-            valid &= fraction <= pml_limit
-        if self.pml_bands:
-            valid &= growth <= MAX_RMS_RATIO
-        if direction != 'all':
-            valid &= codes > 0 if direction == 'forward' else codes < 0
+        valid &= accept_pml(fraction, growth, selection)
+        valid &= in_window(solver, values, target, selection)
+        valid &= accept_direction(codes, selection)
         accepted = cp.zeros(count, dtype=bool)
         for i in range(count):
             overlap = cp.abs(vectors.conj().T@vectors[:, i])
@@ -265,13 +260,13 @@ class ResidentSystem3D:
                 mesh_points=solver.mesh_data.nodes, mesh_cells=solver.mesh_data.elements,
                 sample_element_indices=np.arange(solver.mesh_data.elements.shape[0]),
                 material=self.sample_epsilon,
-                metadata=dict(sampling='element-barycentre', time_convention='exp(+1j*omega*t - 1j*k0*neff*z)',
+                metadata=dict(sampling='cell-mean', time_convention='exp(+1j*omega*t - 1j*k0*neff*z)',
                               cell_epsilon_r=self.sample_epsilon, cell_mu_r=self.sample_mu,
                               cell_pml_fraction=self.sample_pml))
             modes.append(PeriodicMode(neff=complex(neff), k0=solver.k0, period=solver.period,
                 fields=fields, coefficients=coefficients_host[i], index=i,
                 polarization=('TE', 'TM', 'hybrid')[int(pol.real)], power=complex(power),
-                direction={1:'forward', -1:'backward', 2:'right-decaying', -2:'left-decaying', 0:'indeterminate'}[int(code.real)],
+                direction=DIRECTIONS[int(code.real)],
                 normalization='unit-power' if prop.real else 'energy-like', residual=float(residual.real),
                 gauss_residual=float(gauss_residual.real), pml_fraction=float(pml.real),
                 metadata=dict(classification='propagating' if prop.real else 'evanescent',
@@ -280,8 +275,10 @@ class ResidentSystem3D:
         execution.update(device_index=self.device_index, prepare_seconds=prepare_seconds, final_numeric_download_bytes=(
             metadata_host.nbytes+coefficients_host.nbytes+fields_host.nbytes+16))
         result = PeriodicModeSet(modes, frequency=solver.frequency, period=solver.period,
-            dimension=3, metadata=dict(backend=backend, eigensolver='cuda-resident-refined-arnoldi' if backend == 'gpu' else 'cuda-hybrid-refined-arnoldi',
+            dimension=3, metadata=dict(backend=backend, requested_backend=requested_backend, **plan.diagnostics(), gauss_convention="amplitude", eigensolver='cuda-resident-refined-arnoldi' if backend == 'gpu' else 'cuda-hybrid-refined-arnoldi',
+                ndofs=system.full_size, quadrature_order=system.quadrature_order,
                 gpu_resident=backend == "gpu", gpu_postprocessing=True, gpu_execution=execution, neff_guess=target, requested_direction=direction,
+                brillouin_zone=selection.brillouin_zone,
                 mesh=asdict(solver.mesh_data.info), mesh_element_tags=solver.mesh_data.element_tags,
                 periodic_node_pairs=solver.mesh_data.periodic_node_pairs,
                 periodic_edge_pairs=solver.mesh_data.periodic_edge_pairs, edge_nodes=solver.mesh_data.edge_nodes,
@@ -292,7 +289,10 @@ class ResidentSystem3D:
                 time_convention='exp(+1j*omega*t - 1j*k0*neff*z)'))
         components = dict(zip(("interface", "element_pde", "divergence", "natural_boundary"),
                               cp.asnumpy(worst_components).tolist(), strict=True))
-        domain_report = dict(zip(("physical_residual", "pml_residual"), cp.asnumpy(worst_domains).tolist())) if solver.geometry.pmls else {}
+        domain_report = {}
+        if solver.geometry.pmls:
+            physical, absorbing = cp.asnumpy(worst_domains).tolist()
+            domain_report = {"physical_residual": physical, "pml_residual": absorbing}
         solver._gpu_resident_estimate = (result, combined, residual_host, components, domain_report)
         solver._result, solver.modes = result, result
         solver.neff, solver.beta, solver.gamma = result.neff, result.beta, result.gamma
@@ -301,7 +301,6 @@ class ResidentSystem3D:
 
 def solve_resident(solver, system, **options):
     import cupy as cp
-    (check_resident_available if options.get("backend", "gpu") == "gpu" else probe_hybrid_available)()
     session = getattr(solver, '_gpu_resident_session', None)
     prepared = 0.
     if session is None or session.system is not system or session.device_index != cp.cuda.Device().id:
@@ -309,4 +308,4 @@ def solve_resident(solver, system, **options):
         session = ResidentSystem3D(solver, system)
         prepared = perf_counter()-start
         solver._gpu_resident_session = session
-    return session.solve(prepare_seconds=prepared, **options)
+    return session.solve(solver, prepare_seconds=prepared, **options)

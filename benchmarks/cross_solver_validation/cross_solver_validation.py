@@ -60,9 +60,11 @@ def verify_summary(rows):
     checks = []
     for row in rows:
         groups.setdefault((row['case'], row['package'], row['level']), {})[row['backend']] = row
-        for key in ('residual', 'divergence_residual', 'gauss_residual'):
+        # The weak 3D Gauss criterion is an amplitude. 1e-3 corresponds to
+        # the historical limit of 1e-6 on its square.
+        for key, limit in (('residual', 1e-8), ('divergence_residual', 1e-6),
+                           ('gauss_residual', 1e-3)):
             if key in row:
-                limit = 1e-8 if key == 'residual' else 1e-6
                 checks.append(dict(check=key,case=row['case'],passed=bool(row[key]<=limit),error=row[key]))
         if row['case'].startswith(('waveguide','periodic')):
             actual, exact = complex(*row['actual'][0]), complex(*row['exact'][0])

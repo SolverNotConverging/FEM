@@ -20,6 +20,11 @@ from fem.common.diagonal import DiagonalMaterial
 from fem.common.pml import PMLSpec
 
 
+def _material_scale(material: DiagonalMaterial) -> float:
+    """Bound the relative wavenumber using the largest diagonal magnitudes."""
+    return float(np.sqrt(np.max(np.abs(material.eps_r)) * np.max(np.abs(material.mu_r))))
+
+
 def physical_span(value: float | Sequence[float], name: str) -> tuple[float, float]:
     if np.isscalar(value):
         span = (0.0, float(value))  # type: ignore[arg-type]

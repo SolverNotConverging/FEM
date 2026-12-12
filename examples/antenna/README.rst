@@ -17,7 +17,7 @@ Lower frequencies reuse the resulting mesh. All four examples surround the
 physical box with a five-layer PML.
 
 * `Through waveguide <through_waveguide.py>`_ sweeps a dielectric-filled
-  two-port line from 7 to 9 GHz and saves the network and a frequency-response plot.
+  two-port line from 7 to 9 GHz. It seeds the input channel with the 9 GHz port solution and saves the network and a frequency-response plot.
 * `Microstrip patch <microstrip_patch.py>`_ launches the fundamental microstrip
   mode at the board edge. A continuous copper strip feeds an inset
   in the copper patch above a finite copper ground plane. The FR-4 substrate

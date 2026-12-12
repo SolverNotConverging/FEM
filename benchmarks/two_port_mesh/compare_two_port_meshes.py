@@ -34,7 +34,7 @@ def cut_lines(vertices, plane=.001):
     distance = vertices[:, :, 1] - plane
     crosses = (distance.min(axis=1) < 0) & (distance.max(axis=1) > 0)
     loops = []
-    for tetra, dy in zip(vertices[crosses], distance[crosses]):
+    for tetra, dy in zip(vertices[crosses], distance[crosses], strict=True):
         points = []
         for i, j in combinations(range(4), 2):
             if dy[i] * dy[j] < 0:

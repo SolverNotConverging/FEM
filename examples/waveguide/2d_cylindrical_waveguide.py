@@ -1,4 +1,4 @@
-"""Solve and display 24 full-vector modes of a circular PEC waveguide."""
+"""Include both TM12 partners in the TE02/TM12 triplet of a circular PEC guide."""
 from pathlib import Path
 
 import fem
@@ -22,10 +22,9 @@ solver.add_geometry(
 # Sample the transverse oscillations of the higher circular-guide modes.
 solver.mesh("Fine")
 modes = solver.solve(
-    num_modes=24,
+    num_modes=26,
     direction="forward",
-    track_modes=True,
-    track_options={"degeneracy_tolerance": 1e-3},
+    tracking=fem.ModeTracking(symmetry="Cinfv"),
     max_refinements=2,
     backend="cpu",
 )
@@ -33,8 +32,10 @@ modes.save(OUTPUT_FOLDER / "results.h5")
 
 for mode in modes:
     print(f"Mode {mode.index}: neff={mode.neff:.9g}, {mode.polarization}, "
+          f"m={mode.metadata['azimuthal_order']}, "
           f"irrep={mode.metadata['symmetry_irrep']}, "
-          f"partner={mode.metadata['symmetry_partner']}")
+          f"partner={mode.metadata['symmetry_partner']}, "
+          f"resolved={mode.metadata['symmetry_resolved']}")
 
-# Select each of the 24 modes and its field components in the viewer.
+# Inspect each mode and its field components in the viewer.
 modes.show()

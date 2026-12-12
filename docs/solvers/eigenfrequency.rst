@@ -31,6 +31,24 @@ interest. Physical E and H are sampled at cell centers and share the arbitrary
 normalization and phase of the eigenvector. At zero frequency only the primary
 field is defined and the complementary field is stored as zero.
 
+The eigenfrequency solvers default to linear elements and quadrature order
+2p + 3 for polynomial order p. Explicit mesh settings survive geometry edits.
+For a PML the effective maximum edge is capped at one quarter of its thickness.
+Inspect ``solve_info["mesh_settings"]`` and ``solve_info["effective_max_element_size"]``
+to compare the requested settings with the final mesh target.
+
+For lossless low-frequency modes the Rayleigh quotient uses the squared
+gradient or curl at quadrature points, avoiding cancellation after removing the
+spectral shift. Each mode is checked against the original physical pencil.
+The denominator of the action-relative residual has a floor of the square root
+of machine epsilon times the operator scale. The operator scale is the sum of
+the stiffness and eigenvalue-weighted mass Frobenius norms times the coefficient
+norm. ``solve_info["mode_diagnostics"]`` contains the screened residual, the raw
+action residual and the normwise backward error. Vector modes also report the
+weak Gauss residual. Inspect ``solve_info["rejected_candidates"]`` for rejected
+roots. An unresolved closer lossless branch triggers a refinement when the
+budget permits, then a solver error if it remains unresolved.
+
 Bloch cells and bands
 ---------------------
 
@@ -42,11 +60,32 @@ lattice. Translated faces have matching mesh traces. At solve time, pass
 the positive face by exp(-i phase). Omission selects zero phase on every pair.
 
 Use ``solver.sweep(kpoints=points, num_modes=6)`` to solve all points on a
-shared mesh. By default the sweep uses the current mesh. A positive
-``max_refinements`` halves the requested element size once at the first
+shared mesh. By default the sweep uses the current mesh. With
+``refinement_policy="first"`` a positive ``max_refinements`` halves the requested element size once at the first
 wavevector. The sweep keeps that refined solution and uses the same mesh for
 every remaining point. Only the first point has a mesh convergence estimate
 when both its coarse and refined solves succeed.
+
+With ``tracking=True``, the sweep compares the periodic parts of the
+Bloch fields at adjacent wavevectors on the path. The viewer and dispersion plot
+follow ``mode.mode_id``. An unresolved span is marked with crosses.
+The frequency array and ``sampled_gaps()`` retain the original band order.
+For separate solves, pass ``reference=previous_modes`` at the next
+``kpoint``. The reference may be an archived case. An unresolved cluster
+retains its Procrustes frame for ``branch_fields(mode_id)`` and later solves.
+At fixed Bloch phase the eigenvalue is frequency. Use ``check_pml`` and
+``pml_tolerance`` for pole stability. Propagation direction filters apply
+only to solvers for the propagation constant.
+See `waveguide tracking <waveguide.rst>`_ for overlap diagnostics and tracking options.
+
+For a mesh study over the full path use ``refinement_policy="all"`` and
+``max_refinements=1`` or a larger budget. Each pass solves all points on one
+mesh and compares complex frequencies and field overlaps at corresponding
+points. Modes are matched by polarization, frequency and volume-weighted
+field samples, comparing subspaces for repeated poles. The process stops
+when every point converges or the budget is spent. The per-case
+``mesh_frequency_changes`` in Hz and ``mesh_field_overlaps`` are recorded
+in ``solve_info`` after a successful comparison.
 
 The console reports the backend, mesh size and independent field
 unknowns. A tqdm bar shows the current reduced wavevector and advances after
@@ -55,13 +94,20 @@ accepted mode's complex frequency, Q and residual.
 
 Open ``sweep.show()`` or ``fem.load("sweep.h5").show()`` to see
 the band diagram. Shaded intervals give the sampled gaps, with their edge
-frequencies and relative widths in the legend. Select E or H to inspect a
-field at an individual wavevector and mode. For a standalone Matplotlib
+frequencies and relative widths in the legend. Select **E** or **H** to
+inspect a vector field at an individual wavevector and mode. Choose a
+Cartesian component such as **Ey** for a scalar field map. For a standalone Matplotlib
 figure use ``sweep.plot_dispersion()``. Targeted and lossy sweeps display
 the real parts of the sampled poles as points. For a grid, ``sampled_gaps()`` reports adjacent band
 edges in Hz and the wavevectors attaining them. Refine the zone interior and
 include both polarizations when looking for a complete 2D gap. Gap extraction
-requires a lossless lowest-band sweep. The
+requires a lossless lowest-band sweep. For a full-path study each gap's
+``mesh_uncertainty`` in Hz estimates the movement of the two band edges
+from the sum of the maximum mesh-to-mesh shifts of the two bands.
+``mesh_resolved`` is true only when all points converged and the width
+exceeds that estimate. It is None without comparable results at every
+point. Mesh drift is an empirical estimate. Unsampled wavevectors may
+still close a gap. The
 `rod-lattice example <../../examples/eigenfrequency/2d_photonic_bands.py>`_
 computes the gap for electric fields parallel to the rods.
 The `3D Bragg stack <../../examples/eigenfrequency/3d_bragg_bands.py>`_

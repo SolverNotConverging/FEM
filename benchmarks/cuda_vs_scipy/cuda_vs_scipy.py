@@ -8,9 +8,10 @@ and FEM periodic 3D, which expose that control through their public APIs.
 from __future__ import annotations
 
 import argparse
-from contextlib import ExitStack, contextmanager
+from contextlib import nullcontext
+from datetime import datetime, timezone
 import gc
-import importlib
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -21,11 +22,9 @@ import sys
 from time import perf_counter
 import traceback
 import tomllib
-from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'src'))
-sys.path.insert(0, str(ROOT.parent / 'FDFD/src'))
 for name in ('OPENBLAS_NUM_THREADS', 'OMP_NUM_THREADS', 'MKL_NUM_THREADS', 'BLIS_NUM_THREADS'):
     os.environ[name] = '1'
 os.environ.setdefault('MPLBACKEND', 'Agg')
@@ -35,10 +34,13 @@ import cupy as cp
 import numpy as np
 import scipy
 from scipy.optimize import linear_sum_assignment
-from threadpoolctl import threadpool_info, threadpool_limits
+try:
+    from threadpoolctl import threadpool_info, threadpool_limits
+except ImportError:
+    threadpool_limits = None
 
 import fem
-import fdfd
+from benchmarks.cuda_vs_scipy._measure import instrument
 from benchmarks.gpu_waveguide_2d.gpu_waveguide_2d import make_solver as fem_waveguide
 from benchmarks.gpu_periodic_3d.gpu_periodic_3d import make_solver as fem_periodic_3d
 
@@ -68,6 +70,8 @@ def configurations():
 
 def make_problem(config):
     package, family, case, size = (config[k] for k in ('package', 'family', 'case', 'size'))
+    if package == 'FDFD':
+        import fdfd
     eps = 2.0 - .02j if 'lossy' in case else 1.
     if package == 'FEM' and family == 'waveguide_2d':
         solver, guess, assembly = fem_waveguide(case, size, 1)
@@ -106,138 +110,167 @@ def make_problem(config):
     return solver, guess, perf_counter()-started
 
 
-@contextmanager
-def instrument(config, stages):
-    """Observe eigenvalue work without replacing algorithms or reusing factors."""
-    with ExitStack() as stack:
-        def observe(module_name, attribute):
-            module = importlib.import_module(module_name)
-            original = getattr(module, attribute)
-            def call(*args, **kwargs):
-                start = perf_counter()
-                result = original(*args, **kwargs)
-                cp.cuda.get_current_stream().synchronize()
-                stages['eigen_seconds'] += perf_counter()-start
-                if config['package'] == 'FDFD':
-                    a = args[0]
-                    stages.update(dofs=a.shape[0], eigen_dimension=a.shape[0], nnz=a.nnz,
-                        candidates=kwargs['k'], ncv=kwargs.get('ncv'))
-                return result
-            stack.enter_context(patch.object(module, attribute, call))
-        if config['package'] == 'FDFD':
-            observe('fdfd.core.eigs', 'solve')
-        elif config['family'] == 'waveguide_2d':
-            observe('fem.waveguide.solver_2d', 'solve_qep_candidates')
-        else:
-            observe('fem.common.linalg', 'quadratic_eigenpairs')
-            if config['family'] == 'periodic_3d':
-                module = importlib.import_module('fem.periodic._gpu_resident')
-                original = module.quadratic_operator
-                @contextmanager
-                def operator(*args, **kwargs):
-                    start = perf_counter()
-                    with original(*args, **kwargs) as op:
-                        yield op
-                    cp.cuda.get_current_stream().synchronize()
-                    stages['eigen_seconds'] += perf_counter()-start
-                stack.enter_context(patch.object(module, 'quadratic_operator', operator))
-        yield
-
-
 def run_solve(solver, guess, config, backend, modes, tol):
-    stages = dict(eigen_seconds=0.)
-    cp.cuda.get_current_stream().synchronize()
-    with instrument(config, stages):
-        started = perf_counter()
-        if config['package'] == 'FEM':
-            options = dict(backend=backend, num_modes=modes, neff_guess=guess,
-                max_refinements=0, dense_linearization_limit=4, eigensolver_tolerance=tol,
-                residual_tolerance=1e-8, divergence_tolerance=1e-6)
-            if config['family'] != 'waveguide_2d':
-                options.update(eigensolver='sparse')
-            if config['family'] == 'periodic_2d':
-                options.pop('divergence_tolerance')
-            if config['family'] == 'periodic_3d':
-                options.update(ncv=96)
-            result = solver.solve(**options)
+    fem_case = config['package'] == 'FEM'
+    family = config['family']
+    gpu = backend == 'gpu'
+    if fem_case:
+        request = 'cuda-resident' if gpu else 'scipy'
+        options = dict(backend=request, num_modes=modes, neff_guess=guess,
+            max_refinements=0, dense_linearization_limit=4, eigensolver_tolerance=tol,
+            residual_tolerance=1e-8)
+        if family == 'waveguide_2d':
+            options.update(divergence_tolerance=1e-6)
         else:
-            options = dict(device='cuda' if backend == 'gpu' else 'cpu', method='arpack',
-                num_modes=modes, guess=guess, tol=tol)
-            if config['family'] == 'periodic_2d':
-                options.update(polarization='TE', ncv=96)
-            result = solver.solve(**options)
-        cp.cuda.get_current_stream().synchronize()
-        elapsed = perf_counter()-started
-    if config['package'] == 'FEM':
+            options.update(eigensolver='sparse')
+        if family == 'periodic_3d':
+            options.update(ncv=96, divergence_tolerance=1e-3)
+    else:
+        request = 'cuda' if gpu else 'cpu'
+        options = dict(device=request, method='arpack', num_modes=modes, guess=guess, tol=tol)
+        if family == 'periodic_2d':
+            options.update(polarization='TE', ncv=96)
+    with instrument(config, backend) as stages:
+        result = solver.solve(**options)
+    if fem_case:
         stages.update(dofs=solver.system.ndofs, eigen_dimension=2*solver.system.ndofs,
             nnz=sum(a.nnz for a in (solver.system.A0, solver.system.A1, solver.system.A2)))
-        residual = max(m.residual for m in result)
-        method = result.metadata.get('eigensolver', '')
+        actual = result.solve_info['backend']
+        expected = 'sparse-shift-invert'
+        if gpu:
+            expected = ('cuda-resident-refined-arnoldi' if family == 'periodic_3d'
+                        else 'cudss-shift-invert')
+        methods = {mode.metadata['eigensolver'] for mode in result}
+        if actual != backend or methods != {expected}:
+            raise RuntimeError(f'{request} expected {backend}/{expected}, got {actual}/{methods}')
+        method = methods.pop()
+        residuals = [mode.residual for mode in result]
     else:
-        residual = float(max(result.info.residuals))
+        actual = result.info.device
         method = result.info.method
-        assert result.info.device == ('cuda' if backend == 'gpu' else 'cpu')
+        expected = 'cuda-refined' if gpu else 'arpack'
+        if actual != request or method != expected:
+            raise RuntimeError(f'Expected {request}/{expected}, got {actual}/{method}')
+        residuals = result.info.residuals
     neff = np.asarray(result.neff)
-    assert len(neff) == modes and np.isfinite(neff).all()
-    assert residual <= 1e-8, residual
-    assert stages['eigen_seconds'] > 0
-    return dict(backend=backend, public_seconds=elapsed, **stages, residual=float(residual),
-        neff=[[v.real, v.imag] for v in neff], method=method)
+    if len(neff) != modes or not np.isfinite(neff).all():
+        raise RuntimeError(f'Expected {modes} finite effective indices, got {neff}')
+    residual = float(np.max(residuals))
+    if not np.isfinite(residual) or residual > 1e-8:
+        raise RuntimeError(f'Invalid residual {residual}')
+    if stages['eigen_seconds'] <= 0:
+        raise RuntimeError('Missing eigenvalue timing')
+    return dict(backend=backend, requested_backend=request, actual_backend=actual,
+        method=method, **stages, residual=residual, neff=[[v.real, v.imag] for v in neff])
+
+
+def source_revision(path):
+    try:
+        return subprocess.check_output(['git', '-C', str(path), 'rev-parse', 'HEAD'],
+            text=True, stderr=subprocess.DEVNULL).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def source_digest(*directories):
+    """Include local edits in the checkpoint identity, even before a commit."""
+    digest = sha256()
+    for directory in directories:
+        for path in sorted(directory.rglob('*.py')):
+            digest.update(path.relative_to(directory).as_posix().encode())
+            digest.update(sha256(path.read_bytes()).digest())
+    return digest.hexdigest()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--output', type=Path, default=ROOT/'outputs/benchmarks/cuda_vs_scipy_20261016')
-    parser.add_argument('--ids', nargs='*')
+    parser.add_argument('--output', type=Path, default=ROOT/'outputs/benchmarks/cuda_vs_scipy')
+    parser.add_argument('--fem-only', action='store_true', help='Skip FDFD and its checkout entirely')
+    parser.add_argument('--ids', nargs='+')
     parser.add_argument('--repeats', type=int, default=3)
     parser.add_argument('--modes', type=int, default=1)
     parser.add_argument('--tolerance', type=float, default=1e-9)
     args = parser.parse_args()
+    if min(args.repeats, args.modes) < 1 or not 0 < args.tolerance < 1:
+        parser.error('Use positive repeats and modes and a tolerance in (0, 1)')
+    configs = [row for row in configurations() if not args.fem_only or row['package'] == 'FEM']
+    if args.ids:
+        unknown = set(args.ids) - {row['id'] for row in configs}
+        if unknown:
+            parser.error(f'Unavailable case IDs: {sorted(unknown)}')
+        configs = [row for row in configs if row['id'] in args.ids]
+    use_fdfd = any(row['package'] == 'FDFD' for row in configs)
+    revisions = {'FEM': source_revision(ROOT)}
+    sources = [ROOT/'src/fem', ROOT/'benchmarks/cuda_vs_scipy', ROOT/'benchmarks/gpu_periodic_3d',
+               ROOT/'benchmarks/gpu_waveguide_2d']
+    fdfd_version = None
+    if use_fdfd:
+        sibling = ROOT.parent / 'FDFD'
+        if not (sibling/'src/fdfd').is_dir():
+            parser.error('Sibling FDFD checkout missing. Use --fem-only to benchmark FEM independently.')
+        sys.path.insert(0, str(sibling/'src'))
+        from fdfd.core.eigs import check_eigen_device
+        fdfd_version = tomllib.loads((sibling/'pyproject.toml').read_text())['project']['version']
+        revisions['FDFD'] = source_revision(sibling)
+        sources.append(sibling/'src/fdfd')
+    props = cp.cuda.runtime.getDeviceProperties(cp.cuda.Device().id)
+    protocol = dict(version=2, source_commits=revisions, source_digest=source_digest(*sources),
+        repeats=args.repeats, threadpoolctl=threadpool_limits is not None,
+        modes=args.modes, tolerance=args.tolerance, cpu=platform.processor(),
+        python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
+        cupy=cp.__version__, fem=fem.__version__, fdfd=fdfd_version,
+        gpu=props['name'].decode(), gpu_vram=int(props['totalGlobalMem']),
+        cuda_runtime=cp.cuda.runtime.runtimeGetVersion())
     args.output.mkdir(parents=True, exist_ok=True)
     state_path = args.output/'results.json'
-    state = json.loads(state_path.read_text()) if state_path.exists() else dict(results=[], failures=[])
+    state = (json.loads(state_path.read_text(encoding='utf-8')) if state_path.exists()
+             else dict(protocol=protocol, results=[], failures=[]))
+    if state.get('protocol') != protocol:
+        parser.error('Incompatible checkpoint. Choose a new output directory.')
+    completed = {case['id'] for case in state['results']}
+    configs = [config for config in configs if config['id'] not in completed]
+    if not configs:
+        print('All requested cases are already complete.')
+        return
+
     def save():
-        state_path.write_text(json.dumps(state, indent=2), encoding='utf-8')
-    props = cp.cuda.runtime.getDeviceProperties(0)
-    environment = dict(python=platform.python_version(), numpy=np.__version__, scipy=scipy.__version__,
-        cupy=cp.__version__, fem=fem.__version__, gpu=props['name'].decode(), gpu_vram=int(props['totalGlobalMem']),
-        fdfd=tomllib.loads((ROOT.parent/'FDFD/pyproject.toml').read_text())['project']['version'],
-        source_commits={name: subprocess.check_output(['git', '-C', str(path), 'rev-parse', 'HEAD'],
-            text=True).strip() for name,path in (('FEM', ROOT), ('FDFD', ROOT.parent/'FDFD'))},
-        cpu=platform.processor(), cuda_runtime=cp.cuda.runtime.runtimeGetVersion(),
-        methodology=__doc__, repeats=args.repeats, modes=args.modes, tolerance=args.tolerance,
-        fdfd_periodic_3d='Excluded per user instruction',
-        timings='public: premeshed solver.solve; eigen: factorization + iteration + eigenpair export, '
-            'with original-pencil residuals in FDFD and resident FEM 3D; '
-            'first CUDA per mesh includes resident geometry setup, later medians reuse static geometry only; '
-            'fresh factorization for every solve. Compilation/runtime probe warmed once globally.')
+        temp = state_path.with_suffix('.tmp')
+        temp.write_text(json.dumps(state, indent=2), encoding='utf-8')
+        temp.replace(state_path)
+
     from fem.common.linalg import resolve_eigen_backend
-    from fdfd.core.eigs import check_eigen_device
     started = perf_counter()
-    assert resolve_eigen_backend('gpu') == 'gpu' and check_eigen_device('cuda') == 'cuda'
-    environment['runtime_probe_seconds'] = perf_counter()-started
-    with threadpool_limits(limits=1):
-        environment['threadpools'] = threadpool_info()
-        (args.output/'environment.json').write_text(json.dumps(environment, indent=2))
-        for config in configurations():
-            if args.ids and config['id'] not in args.ids:
-                continue
-            if any(r['id'] == config['id'] for r in state['results']):
-                continue
+    if resolve_eigen_backend('scipy') != 'cpu' or resolve_eigen_backend('cuda-resident') != 'gpu':
+        raise RuntimeError('The paired benchmark requires SciPy and resident CUDA')
+    if use_fdfd and check_eigen_device('cuda') != 'cuda':
+        raise RuntimeError('FDFD did not select CUDA')
+    environment = dict(**protocol, date_utc=datetime.now(timezone.utc).date().isoformat(),
+        runtime_probe_seconds=perf_counter()-started, methodology=__doc__,
+        timings='The unrefined public solve includes the eigen stage and recovery. '
+            'Eigen times include a fresh factorization and iteration. '
+            'Explicit CuPy array transfer observations overlap enclosing stages. '
+            'RSS is the process lifetime peak. Device usage is sampled at stage boundaries.')
+    failed = []
+    with threadpool_limits(limits=1) if threadpool_limits else nullcontext():
+        environment['threadpools'] = threadpool_info() if threadpool_limits else None
+        (args.output/'environment.json').write_text(json.dumps(environment, indent=2), encoding='utf-8')
+        for config in configs:
             print(f"START {config['id']}", flush=True)
             samples = []
+            first = []
+            solver = None
             try:
                 solver, guess, assembly = make_problem(config)
-                first = []
                 for backend in ('cpu', 'gpu'):
                     row = run_solve(solver, guess, config, backend, args.modes, args.tolerance)
                     first.append(row)
+                    state['in_progress'] = dict(config=config, assembly_seconds=assembly, first=first, samples=samples)
+                    save()
                     print(f"  first {backend}: {row['public_seconds']:.3f}s eigen {row['eigen_seconds']:.3f}s DOF {row['dofs']}", flush=True)
                 for repeat in range(args.repeats):
                     for backend in (('cpu', 'gpu') if repeat % 2 == 0 else ('gpu', 'cpu')):
                         row = run_solve(solver, guess, config, backend, args.modes, args.tolerance)
                         samples.append(dict(repeat=repeat, **row))
-                        state['in_progress'] = dict(config=config, assembly_seconds=assembly, first=first, samples=samples)
                         save()
                         print(f"  repeat {repeat+1} {backend}: {row['public_seconds']:.3f}s eigen {row['eigen_seconds']:.3f}s", flush=True)
                 references = [np.asarray([complex(*v) for v in row['neff']]) for row in first+samples]
@@ -246,7 +279,8 @@ def main():
                     cost = abs(references[0][:, None]-candidate[None, :])
                     left, right = linear_sum_assignment(cost)
                     differences.append(float(max(cost[left,right]/np.maximum(abs(references[0][left]),1e-12))))
-                assert max(differences) < 1e-6, differences
+                if max(differences) >= 1e-6:
+                    raise RuntimeError(f'Effective indices differ by {max(differences):g} relative')
                 times = {b: {k: median(r[k] for r in samples if r['backend'] == b)
                          for k in ('public_seconds','eigen_seconds')} for b in ('cpu','gpu')}
                 summary = dict(**config, dofs=first[0]['dofs'], eigen_dimension=first[0]['eigen_dimension'],
@@ -260,17 +294,30 @@ def main():
                     first_solve_speedup=first[0]['public_seconds']/first[1]['public_seconds'],
                     max_relative_neff_difference=max(differences), max_residual=max(r['residual'] for r in first+samples),
                     first=first, samples=samples)
+                for initial in first:
+                    backend = initial['backend']
+                    summary[backend + '_method'] = initial['method']
+                    for key in ('factor_seconds', 'iteration_seconds', 'prepare_seconds',
+                                'recovery_and_control_seconds', 'upload_seconds', 'download_seconds',
+                                'upload_bytes', 'download_bytes', 'process_peak_bytes', 'sampled_peak_device_bytes'):
+                        values = [r[key] for r in samples if r['backend'] == backend and r.get(key) is not None]
+                        aggregate = max if 'peak' in key else median
+                        summary[backend + '_' + key] = aggregate(values) if values else None
                 state['results'].append(summary)
                 state.pop('in_progress', None)
                 save()
                 print(f"DONE {config['id']}: public {summary['speedup']:.2f}x eigen {summary['eigen_speedup']:.2f}x", flush=True)
-                del solver
             except Exception:
-                state['failures'].append(dict(config=config, traceback=traceback.format_exc(), samples=samples))
+                failed.append(config['id'])
+                state.pop('in_progress', None)
+                state['failures'].append(dict(config=config, traceback=traceback.format_exc(), first=first, samples=samples))
                 save()
                 print(traceback.format_exc(), flush=True)
+            del solver
             gc.collect()
             cp.get_default_memory_pool().free_all_blocks()
+    if failed:
+        raise SystemExit(f'Failed benchmark cases: {failed}')
 
 
 if __name__ == '__main__':

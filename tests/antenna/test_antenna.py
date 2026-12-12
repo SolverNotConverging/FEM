@@ -6,6 +6,62 @@ import pytest
 import fem
 
 
+@pytest.mark.gmsh
+def test_square_port_completes_and_orients_the_fundamental_doublet(tmp_path):
+    from fem.common._view_model import _Source
+    u = (-.36, .36)
+    s = fem.AntennaSolver3D(frequency=fem.C_0, x_range=(-1., 1.), y_range=(-1., 1.),
+                            z_range=(-.95, .95), pml_layers=2)
+    outer = fem.shapes.Box(bounds=((-.45, .45), (-.45, .45), (-.37, .37)))
+    bore = fem.shapes.Box(bounds=(u, u, (-.275, .275)))
+    s.add_geometry(shape=fem.shapes.Difference(shape=outer, tool=bore), material=fem.materials.PEC)
+    for name, z in (("left", -.275), ("right", .275)):
+        s.add_waveguide_port(name=name, axis="z", position=z, cross_section=fem.shapes.Rectangle(bounds=(u, u)),
+                             amplitude=float(z < 0), polarization_axis=(0., 2.))
+    fs = fem.C_0*np.array([.98, .99, 1.])
+    s.mesh(max_element_size=.14, element_order=1)
+    seed = s.solve_port_modes(port="left", frequency=fs[-1], tracking=True)
+    seed.save(tmp_path / "port.h5")
+    restored = fem.load(tmp_path / "port.h5")
+    s.mesh(max_element_size=.125, element_order=1)
+    continued = s.solve_port_modes(port="left", frequency=fs[1], reference=restored)
+    assert continued.metadata["channel_tracking_overlap"][0] > .95
+    sweep = s.sweep(frequencies=fs, backend="cpu", max_refinements=0, reference={"left": restored})
+    np.testing.assert_allclose(sweep.frequencies, fs)
+    for case in sweep:
+        assert abs(case.s_parameters[1, 0]) > .995
+        assert abs(case.modal_s_parameters["right", 2][0]) < .01
+    sweep.save(tmp_path / "square.h5")
+    for source in (sweep[0], fem.load(tmp_path / "square.h5")[0]):
+        modes = source.port_modes["left"]
+        assert len(modes) == 2
+        assert modes.metadata["channel_reference_frequency"] == fs[1]
+        assert modes.metadata["channel_tracking_overlap"][0] > .99
+        assert modes.metadata["channel_methods"][0] == "transverse_moments"
+        fields = modes.channel_fields(1)
+        assert np.linalg.norm(fields.component("Ey")) > 10*np.linalg.norm(fields.component("Ex"))
+        view = _Source(modes)
+        assert "Channel 1" in view.info(modes, 0)
+        np.testing.assert_allclose(view.selected_mode(modes, 0).fields.component("Ey"), fields.component("Ey"))
+    # A missing incoming field must fail before the next excitation is built.
+    from dataclasses import replace
+    from fem.common.errors import ConfigurationError
+    from fem.tracking.channels import follow_channels
+    other = replace(modes, modes=tuple(replace(m, polarization="TM") for m in modes))
+    object.__setattr__(other, "_mesh_snapshot", modes.mesh_data)
+    weights = np.ones_like(fields.component("Ey").real)
+    with pytest.raises(ConfigurationError, match="Cannot follow left channel 1"):
+        follow_channels(modes, other, s._ports["left"], weights, fem.ModeTracking())
+    rotation = np.array([[1, 1j], [1j, 1]])/np.sqrt(2.)
+    matrix = modes.metadata["channel_transform"]
+    rotated = replace(modes, metadata={**modes.metadata, "channel_transform": matrix @ rotation,
+                                        "channel_methods": ("unresolved","unresolved")})
+    object.__setattr__(rotated, "_mesh_snapshot", modes.mesh_data)
+    aligned = follow_channels(modes, rotated, s._ports["left"], weights, fem.ModeTracking())
+    assert aligned.metadata["channel_methods"] == ("procrustes","procrustes")
+    np.testing.assert_allclose(aligned.metadata["channel_transform"], matrix, atol=1e-10)
+
+
 def guide(*, open_end=False, higher_mode=False, wall=fem.materials.PEC, pml_layers=5, **mesh_options):
     u, v = (-0.36, 0.36), (-0.15, 0.15)
     s = fem.AntennaSolver3D(

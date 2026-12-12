@@ -34,6 +34,17 @@ class ElectrostaticResult(ResultMixin):
 
     potential_coefficients: NDArray[np.float64] | None = None
 
+    requested_backend: str = "auto"
+    backend: str = "unknown"
+    method: str = "unknown"
+    selection_reason: str | None = None
+    fallback_reason: str | None = None
+    charge_imbalance: float = 0.
+    solve_seconds: float | None = None
+    quadrature_order: int | None = None
+    max_refinements: int | None = None
+    adaptive_tolerance: float | None = None
+
     def __post_init__(self) -> None:
         if self.potential_coefficients is not None:
             coefficients = np.asarray(self.potential_coefficients, dtype=float)
@@ -68,7 +79,17 @@ class ElectrostaticResult(ResultMixin):
 
     @property
     def solve_info(self):
-        return MappingProxyType({"algebraic_residual": self.residual_norm, "adaptive_history": self.adaptive_history, "adaptive_residual": self.adaptive_residual, "adaptive_converged": self.adaptive_converged})
+        from fem.common.diagnostics import SolveInfo
+        return SolveInfo(dict(algebraic_residual=self.residual_norm, adaptive_history=self.adaptive_history,
+                              adaptive_residual=self.adaptive_residual, adaptive_converged=self.adaptive_converged,
+                              requested_backend=self.requested_backend, backend=self.backend,
+                              method=self.method, charge_imbalance=self.charge_imbalance,
+                              selection_reason=self.selection_reason, fallback_reason=self.fallback_reason,
+                              element_order=self.mesh_data.info.get("element_order"),
+                              quadrature_order=self.quadrature_order,
+                              max_refinements=self.max_refinements, adaptive_tolerance=self.adaptive_tolerance,
+                              ndofs=len(self.potential if self.potential_coefficients is None else self.potential_coefficients),
+                              precision="float64", solve_seconds=self.solve_seconds))
 
     @property
     def adaptive_residual(self) -> float | None:

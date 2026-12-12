@@ -90,7 +90,7 @@ def two_port_guide(length=.55, epsilon=1.):
     solver.add_geometry(shape=fem.shapes.Difference(shape=outer, tool=bore), material=fem.materials.PEC)
     if epsilon != 1.:
         solver.add_geometry(shape=bore, material=fem.Material(epsilon=epsilon, name="Guide dielectric"))
-    for name, z in zip(("input", "output"), ends):
+    for name, z in zip(("input", "output"), ends, strict=True):
         solver.add_waveguide_port(name=name, axis="z", position=z, num_modes=1,
                                   cross_section=fem.shapes.Rectangle(bounds=(u, v)))
     return solver

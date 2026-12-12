@@ -32,6 +32,10 @@ def copper_cylinder():
 ])
 def test_scattering_direct_priority(monkeypatch, copper_cylinder, backend, has_cuda,
                                     has_pardiso, method, expected_calls):
+    from fem.common.backend_policy import Workload
+    # Exercise availability ordering once size and memory checks pass.
+    monkeypatch.setattr(Workload, "prefer_host", lambda work: False)
+    monkeypatch.setattr(Workload, "fits_device", lambda work: True)
     calls = []
 
     def probe_cuda():
@@ -61,10 +65,13 @@ def test_scattering_direct_priority(monkeypatch, copper_cylinder, backend, has_c
         result = copper_cylinder.solve(backend=backend, max_refinements=0)
     assert result.solve_info["method"] == method
     assert calls == expected_calls
+    assert bool(result.solve_info["fallback_reason"]) == (backend == "auto" and not has_cuda)
 
 
 @pytest.mark.parametrize("backend", ["cpu", "auto"])
 def test_scattering_pardiso_matches_scipy(monkeypatch, copper_cylinder, backend):
+    from fem.common.backend_policy import Workload
+    monkeypatch.setattr(Workload, "prefer_host", lambda work: False)
     if not _pardiso.is_available():
         pytest.skip("Optional oneMKL PARDISO runtime is unavailable")
     monkeypatch.setattr(gpu, "is_available", lambda: False)

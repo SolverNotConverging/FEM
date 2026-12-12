@@ -5,7 +5,7 @@ import pytest
 
 import fem
 from fem.common._modal_pml import _compare
-from fem.periodic._pml_decay import rms_ratio
+from fem.tracking.selection import rms_ratio
 
 
 def test_mixed_faces_and_frequency_sweep_keep_applied_profiles(tmp_path):

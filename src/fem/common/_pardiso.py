@@ -134,10 +134,17 @@ def factorized(matrix):
         yield system.solve
 
 
+@cache
+def _successful_probe(pid):
+    result = solve_sparse(csr_matrix([[2 + 3j]]), np.array([2 + 3j]))
+    if not np.allclose(result, 1.0):
+        raise SolverError("PARDISO returned an incorrect readiness solution.")
+
+
 def is_available():
     """Check that the optional runtime can solve a complex system."""
     try:
-        result = solve_sparse(csr_matrix([[2 + 3j]]), np.array([2 + 3j]))
+        _successful_probe(os.getpid())
+        return True
     except (ImportError, AttributeError, OSError, SolverError):
         return False
-    return bool(np.allclose(result, 1.0))

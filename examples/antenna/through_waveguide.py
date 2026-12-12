@@ -33,7 +33,9 @@ solver.add_pml(thickness="auto")
 solver.add_nf2ff(distance="auto")
 # The uniform fill sets the wavelength target along the straight guide.
 solver.mesh("Normal")
-sweep = solver.sweep(frequencies=frequencies, max_refinements=8, backend="auto")
+feed = solver.solve_port_modes(port="input", frequency=frequencies[-1], tracking=True)
+sweep = solver.sweep(frequencies=frequencies, reference={"input": feed},
+                     max_refinements=8, backend="auto")
 sweep.save(OUTPUT_FOLDER / "sweep.h5")
 for case in sweep:
     print(

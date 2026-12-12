@@ -42,7 +42,7 @@ def _scalar_frames(phasors, quantity):
 
 def spatial_phase(plotter, mode, component, quantity, phase_deg, axes):
     import pyvista as pv
-    from .viewer import _spatial_points
+    from ._view_scene import _spatial_points
 
     vector = component in ("E", "H", "Et", "Ht")
     field_axes = "xyz" if component in ("E", "H") else "xy" if vector else ""

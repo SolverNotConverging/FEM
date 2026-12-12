@@ -120,7 +120,7 @@ def measure(project, output):
 
     def series(key):
         item = module.get_result_item(prefix + "\\" + key)
-        return dict(zip(item.get_xdata(), item.get_ydata()))
+        return dict(zip(item.get_xdata(), item.get_ydata(), strict=True))
 
     cells = series("Meshcells")
     reflection = series("S-Parameters\\S1,1")

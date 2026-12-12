@@ -24,17 +24,20 @@ dimension; see the family guide.
 6. Call `plot()`, `show()` or `save(path)`; `fem.load(path)` reopens a result.
 
 Geometry edits invalidate the mesh and result. Remeshing invalidates the result.
-Solvers retain explicit mesh settings for automatic remeshing. For RF solvers,
-`frequency` sets the operating frequency for a single-frequency solve.
+Solvers retain explicit mesh settings for automatic remeshing. The operating
+`frequency` is read-only. Create a solver for a different single frequency or
+use a supported sweep. Antenna waveguide ports inherit the antenna field order.
 
-All families default to `element_order=2` and `quadrature_order=5`.
-Pass `mesh(element_order=1)` for first-order elements. Antenna waveguide ports
-inherit the antenna field order.
+| Family | Element order | Quadrature order | Default mesh updates | Stopping tolerance |
+|---|---:|---:|---:|---|
+| Electrostatics, waveguide and periodic | 2 | 5 | 2 | 0.05 relative estimator |
+| Scattering and antenna | 2 | 5 | 8 including PML | 0.02 relative estimator |
+| Eigenfrequency | 1 | `2p + 3` for order `p` | 0 | 0.02 frequency change when enabled |
 
-| Family | Default mesh updates after the initial solve | Default residual tolerance |
-|---|---|---|
-| Electrostatics, waveguide and periodic | 2 | 0.05 |
-| Scattering and antenna | 8, including PML updates | 0.02 |
+On a Bloch path the default `refinement_policy="first"` checks one mesh
+update at the first point when the budget is positive. Set
+`refinement_policy="all"` to compare frequencies and field overlaps at every
+sampled point on each mesh. Inspect the history before interpreting a sampled gap.
 
 Set `max_refinements=0` for a fixed mesh. An antenna can also use a configured
 S-parameter convergence criterion.
@@ -53,6 +56,27 @@ same policy and return an `AntennaSweep` with a frequency selector.
 The `tqdm` bar counts completed frequencies and displays the active frequency
 in Hz. Each adaptive pass prints the element count, relative residual,
 tolerance, and decision to refine or stop.
+
+## Mode identity
+
+Use `tracking=True` or an immutable `fem.ModeTracking(...)` for waveguide,
+periodic and eigenfrequency solves and sweeps. A previous case supplied as
+`reference=` enables tracking automatically. You can continue with a different
+frequency or mesh, including from an archived result. The mesh axes and
+physical domain must agree.
+
+- `case.by_id(i)` selects an identified native eigenvector.
+- `case.branch_fields(i)` gives phase-aligned fields, using unitary Procrustes
+  transport when only the span is resolved.
+- `sweep.branch(i)` returns modes in sample order with gaps for absent or
+  unresolved vectors. The spectral order used for band gaps is unchanged.
+- `fem.ModeSelection(...)` controls physical filtering independently of tracking.
+  Periodic propagation uses the first Brillouin zone by default. Specify
+  `brillouin_zone="extended"` to target other spatial harmonics.
+
+See [waveguide tracking](solvers/waveguide.rst), [periodic propagation](solvers/periodic.rst),
+[eigenfrequency bands](solvers/eigenfrequency.rst) and [antenna channels](solvers/antenna.rst)
+for solver-specific details.
 
 ## Units and signs
 
@@ -76,10 +100,27 @@ The same names mean the same thing in every family:
 | `num_modes`, `neff_guess` | Number of modes requested and the shift-invert target |
 | `max_element_size`, `element_order` | Mesh size in metres and finite-element order |
 | `max_refinements`, `adaptive_tolerance` | Mesh update budget and relative residual stopping tolerance |
-| `backend` | `"auto"`, `"cpu"`, `"hybrid"` or `"gpu"` |
+| `backend` | [Automatic, CPU or explicit backend](acceleration.md) |
 | `solve_info`, `mesh_data` | Solver diagnostics and the mesh snapshot of a result |
 
-Result mode and sweep case indices are zero-based. In `add_waveguide_port()`,
-`mode` selects a one-based effective-index rank. Scalar controls accept Python and
+Result mode and sweep case indices are zero-based. A mode's `rank` is its
+one-based position in the current collection. Use a tracked `mode_id` for
+branch identity across solves. In `add_waveguide_port()`,
+`mode` selects a one-based channel. A channel can combine several native modes. Scalar controls accept Python and
 NumPy numbers, including integral floats for counts; booleans, numeric strings
 and arrays are rejected. Errors derive from `fem.FEMError`.
+
+## Diagnostics and saved results
+
+A case exposes `solve_info` as a read-only `fem.SolveInfo` mapping. Inspect
+`requested_backend`, `backend`, `method` (or `methods` per polarization),
+`factorizer`, `device` and `precision` to reproduce execution. The available
+residuals depend on the equations. For a driven solve, `linear_backward_errors`
+reports each column of the original free or port-augmented system. Its value
+is `||Ax − b||₂ / (||A||F ||x||₂ + ||b||₂)`, with zero for a zero equation.
+The mesh estimator and PML checks address different sources of error.
+
+HDF5 schema 2.0 requires a unique archive ID. Regenerate results written with
+older schemas. Loading a sweep reads its index. Fields are read on demand.
+If the file is replaced, reopen it with `fem.load(path)` to read the new
+cases. `fem inspect path` prints a summary without loading each field.

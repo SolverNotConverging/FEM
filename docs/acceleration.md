@@ -1,19 +1,39 @@
 # CPU and GPU acceleration
 
-Pass `backend` to `solve()` or a supported `sweep()`. The table gives the
-readiness order for sparse direct and shift-invert solves.
+Pass `backend` to `solve()` or `sweep()`. Choose `auto` for a workload-based
+decision, or require a specific implementation for repeatable comparisons.
 
-| Backend | Apple Silicon | Other ARM64 | x86-64 |
-|---|---|---|---|
-| `cpu` | SPARTA CPU → SciPy | SPARTA CPU → SciPy | PARDISO → SciPy |
-| `gpu` | SPARTA Metal → SciPy | CUDA → SciPy | CUDA → SciPy |
-| `auto` (default) | SPARTA Metal → SPARTA CPU → SciPy | CUDA → SPARTA CPU → SciPy | CUDA → PARDISO → SciPy |
+| Request | Selection |
+|---|---|
+| `auto` | CPU for dense and small systems. For larger sparse problems, try Metal on Apple Silicon or CUDA elsewhere, then the CPU preferences below. |
+| `cpu` | SPARTA CPU on ARM64 or PARDISO on x86-64 if available, otherwise SciPy. |
+| `scipy` | SciPy SuperLU for sparse systems, LAPACK for dense eigenproblems. |
+| `pardiso` | Require the oneMKL sparse direct solver. |
+| `sparta-cpu`, `sparta-metal` | Require the corresponding SPARTA factorization. |
+| `cuda-hybrid` or `hybrid` | Require cuDSS. For modal solves use GPU Arnoldi and CPU Ritz extraction. |
+| `cuda-resident` | Require cuDSS with on-device Ritz extraction for modal solves. |
+| `gpu` | Require SPARTA Metal on Apple Silicon or resident CUDA elsewhere. |
 
-CUDA requires a compatible NVIDIA GPU. For CUDA modal solves, `auto` uses
-hybrid Arnoldi and `gpu` uses resident Arnoldi. Explicit `hybrid` requires
-CUDA/cuDSS and raises `BackendCapabilityError` when unavailable. A fallback
-from `auto` or `gpu` to SciPy emits a `RuntimeWarning`. Numerical failures
-after selection propagate to the caller.
+A dense QZ request accepts `auto`, `cpu` or `scipy`. Incompatible requests
+raise `ConfigurationError`. A required accelerator that fails preflight raises
+`BackendCapabilityError`. Once numerical work starts, errors propagate.
+
+## Automatic selection
+
+The initial sparse thresholds are 4,096 free unknowns in 3D and 16,384 in
+lower dimensions. For direct solves divide the threshold by the number of
+right-hand sides, capped at four. Below threshold, at most 1,024 unknowns use
+SciPy and larger systems use the CPU preference. These are starting values
+based on local measurements. Benchmark the target problem on the target host.
+
+Before automatic CUDA selection, FEM compares free device memory with an
+estimate for the sparse entries (where available) and the basis or right-hand
+sides. A complex128 Arnoldi basis alone needs `16 N (ncv + 1)` bytes with the
+linearized dimension `N`. Sparse fill and work buffers can require more.
+Successful PARDISO and SPARTA checks are cached per process and solver.
+CUDA readiness checks also distinguish the active device and runtime.
+Call `fem.refresh_capabilities()` after resetting the device.
+Use `fem info` for runtime probes and `result.solve_info` for the executed method.
 
 ## Install SPARTA support
 
@@ -94,7 +114,7 @@ pass the independent original-pencil checks.
 
 For `PeriodicModeSolver3D`, both CUDA backends preserve GPU physical filters,
 fields, normalization and the Maxwell residual estimator. Explicit `gpu` uses CUDA Ritz;
-`hybrid` and `auto` use CPU Ritz extraction:
+`cuda-hybrid` and automatic CUDA solves use CPU Ritz extraction.
 
 ```python
 modes = solver.solve(backend="gpu", num_modes=2,
@@ -129,18 +149,18 @@ host workspace. Metadata reports `gpu_resident`, `gpu_postprocessing`,
 
 The complete-solve comparison and cached CPU control both compare validated
 physical modes and include the adaptive estimate with zero refinements.
-[Resident GPU benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/resident_periodic_3d/README.md) ·
-[Cached CPU benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/resident_cached_cpu/README.md)
+[Resident GPU benchmark](https://github.com/SolverNotConverging/Electromagnetics-FEM/blob/main/benchmarks/resident_periodic_3d/README.md) ·
+[Cached CPU benchmark](https://github.com/SolverNotConverging/Electromagnetics-FEM/blob/main/benchmarks/resident_cached_cpu/README.md)
 
 ## Direct linear solves
 
 SPARTA, cuDSS and PARDISO accelerate factorization and substitution for electrostatics,
-scattering and antennas. SPARTA and PARDISO factor the antenna system once for all port
-excitations. Assembly and field reconstruction run on CPU, along with antenna
+scattering and antennas. All three reuse one factorization across antenna port
+excitations. cuDSS transfers and solves the excitation matrix in one batch. Assembly and field reconstruction run on CPU, along with antenna
 port modes on CUDA and angular RCS evaluation. SPARTA also handles sparse port modes and scattering trace projections.
 For scattering and antennas, `result.solve_info["method"]` reports `cudss-direct`,
 `sparta-metal-direct`, `sparta-cpu-direct`, `pardiso-direct`, or `scipy-direct`.
-The [scattering benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/scattering_cudss/README.md) compares CPU and
+The [scattering benchmark](https://github.com/SolverNotConverging/Electromagnetics-FEM/blob/main/benchmarks/scattering_cudss/README.md) compares CPU and
 GPU fields, RCS and timings on the same mesh.
 
 ## Architecture compatibility
@@ -162,9 +182,8 @@ install the matching CuPy, CUDA toolkit and cuDSS build on each machine.
 
 Check that the chosen toolkit, driver and cuDSS build support your GPU model.
 FEM rejects pre-Pascal devices and Pascal/Volta with CUDA 13 before GPU allocation.
-`backend="auto"` selects hybrid when the GPU readiness checks pass. Explicit
-`hybrid` reports an error if a required check fails. Only the CUDA `gpu` path requires the
-resident Ritz readiness check.
+When `auto` selects CUDA for a modal solve, it uses hybrid Arnoldi. Explicit
+`hybrid` reports an error if a required check fails. Resident CUDA also requires the Ritz readiness check.
 
 ## Verify a GPU installation
 
@@ -190,6 +209,6 @@ does not distribute its work across multiple GPUs.
 
 ## Measured CUDA versus SciPy performance
 
-See the [RTX 4070 Laptop / i9 benchmark](https://github.com/SolverNotConverging/FEM/blob/main/benchmarks/cuda_vs_scipy/README.md) for
+See the [RTX 4070 Laptop / i9 benchmark](https://github.com/SolverNotConverging/Electromagnetics-FEM/blob/main/benchmarks/cuda_vs_scipy/README.md) for
 current eigenvalue-stage, complete-solve and first-mesh timings, numerical checks
 and the recorded measurement data.

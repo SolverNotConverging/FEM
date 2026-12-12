@@ -65,7 +65,7 @@ class Rectangle(Shape):
         if len(arrays) != self.dimension:
             raise GeometryError('Coordinates do not match shape dimension.')
         return np.logical_and.reduce([(a >= lo) & (a <= hi)
-                                      for a, lo, hi in zip(arrays, self.bounds[::2], self.bounds[1::2])])
+                                      for a, lo, hi in zip(arrays, self.bounds[::2], self.bounds[1::2], strict=True)])
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -85,7 +85,7 @@ class Circle(Shape):
     def bounds(self):
         return tuple(v for c in self.center for v in (c-self.radius, c+self.radius))
     def contains(self, *coordinates):
-        return sum((np.asarray(a)-c)**2 for a, c in zip(coordinates, self.center)) <= self.radius**2
+        return sum((np.asarray(a)-c)**2 for a, c in zip(coordinates, self.center, strict=True)) <= self.radius**2
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -123,9 +123,9 @@ class Ellipse(Shape):
         object.__setattr__(self, 'radii', tuple(_positive(v) for v in _point(self.radii, 2)))
     @property
     def bounds(self):
-        return tuple(v for c, r in zip(self.center, self.radii) for v in (c-r, c+r))
+        return tuple(v for c, r in zip(self.center, self.radii, strict=True) for v in (c-r, c+r))
     def contains(self, *coordinates):
-        return sum(((np.asarray(a)-c)/r)**2 for a, c, r in zip(coordinates, self.center, self.radii)) <= 1
+        return sum(((np.asarray(a)-c)/r)**2 for a, c, r in zip(coordinates, self.center, self.radii, strict=True)) <= 1
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -153,7 +153,7 @@ class Polygon(Shape):
     def contains(self, x, y):
         x, y = np.broadcast_arrays(x, y)
         inside = np.zeros(x.shape, dtype=bool)
-        for a, b in zip(self.points, (*self.points[1:], self.points[0])):
+        for a, b in zip(self.points, (*self.points[1:], self.points[0]), strict=True):
             if b[1] != a[1]:
                 inside ^= ((a[1] > y) != (b[1] > y)) & (x < (b[0]-a[0])*(y-a[1])/(b[1]-a[1])+a[0])
         return inside
@@ -216,7 +216,7 @@ class Union(Shape):
     @property
     def bounds(self):
         b = np.array([s.bounds for s in self.shapes])
-        return tuple(v for lo, hi in zip(b[:, ::2].min(axis=0), b[:, 1::2].max(axis=0)) for v in (lo, hi))
+        return tuple(v for lo, hi in zip(b[:, ::2].min(axis=0), b[:, 1::2].max(axis=0), strict=True) for v in (lo, hi))
     def contains(self, *coordinates):
         return np.logical_or.reduce([s.contains(*coordinates) for s in self.shapes])
 
@@ -226,7 +226,7 @@ class Intersection(Union):
     @property
     def bounds(self):
         b = np.array([s.bounds for s in self.shapes])
-        return tuple(v for lo, hi in zip(b[:, ::2].max(axis=0), b[:, 1::2].min(axis=0)) for v in (lo, hi))
+        return tuple(v for lo, hi in zip(b[:, ::2].max(axis=0), b[:, 1::2].min(axis=0), strict=True) for v in (lo, hi))
     def contains(self, *coordinates):
         return np.logical_and.reduce([s.contains(*coordinates) for s in self.shapes])
 
@@ -273,9 +273,9 @@ class Transformed(Shape):
     @property
     def bounds(self):
         b = self.shape.bounds
-        corners = np.array(list(product(*zip(b[::2], b[1::2]))))
+        corners = np.array(list(product(*zip(b[::2], b[1::2], strict=True))))
         p = (corners-self.center) @ self.matrix.T+self.center+self.offset
-        return tuple(v for lo, hi in zip(p.min(axis=0), p.max(axis=0)) for v in (lo, hi))
+        return tuple(v for lo, hi in zip(p.min(axis=0), p.max(axis=0), strict=True) for v in (lo, hi))
     def contains(self, *coordinates):
         arrays = np.broadcast_arrays(*coordinates)
         p = np.stack(arrays, axis=-1)

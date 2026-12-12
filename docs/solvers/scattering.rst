@@ -223,10 +223,11 @@ Execution, adaptivity, and acceleration
   wavelength in 2D and 5 in 3D, with material-based sizing inside dielectrics.
   Pass ``resolve_skin_depth=True`` to ``mesh()`` for bulk lossy conductors. See
   the `adaptivity guide <../adaptivity.rst>`_.
-- **CPU and GPU backends:** ``backend="cpu"`` tries native MKL PARDISO from the
-  optional ``pardiso`` extra and falls back to SciPy. ``backend="gpu"`` and
-  ``backend="hybrid"`` use NVIDIA cuDSS. ``backend="auto"`` tries cuDSS first,
-  then MKL PARDISO, then SciPy. Assembly and NF2FF evaluation run on CPU. See
+- **CPU and GPU backends.** ``backend="auto"`` keeps small systems on CPU and
+  checks accelerator availability and memory for larger sparse systems.
+  Use ``backend="scipy"`` or ``backend="pardiso"`` for a specific CPU solver.
+  ``backend="cuda-resident"`` requires cuDSS. The solver checks each
+  right-hand side before recovering fields. See
   `CPU and GPU acceleration <../acceleration.md>`_.
 
 Outputs, visualization, and persistence
@@ -243,9 +244,11 @@ Outputs, visualization, and persistence
   **E** or **H**, **Surface current** (3D PEC/SIBC targets), or **RCS** (2D
   polar width / 3D radial surface). Click **Animate phase** or set **Phase**
   (degrees) to step any field or surface current through :math:`\exp(+i\omega t)`
-  with fixed scales.
+  with fixed scales. The RCS view computes samples in the background and
+  keeps a separate camera from the field view.
 - **ParaView export (3D):** ``result.export_vtk("outputs/sphere.vtm")`` writes
-  a VTM multiblock collection containing volume :math:`\mathbf{E}` and
+  a VTM multiblock collection with the ``vtk`` or ``viewer`` extra.
+  It contains volume :math:`\mathbf{E}` and
   :math:`\mathbf{H}` vectors (real, imaginary, and magnitude), the radial RCS
   block (with ``direction`` vectors), and per-corner ``surface_current`` vectors
   on conductors. Keep the accompanying dataset directory alongside the ``.vtm``
@@ -264,7 +267,8 @@ More examples
 This 3D example computes plane-wave scattering from a 15 mm radius copper
 sphere at 3 GHz using the frequency-dependent copper SIBC. It evaluates
 monostatic backscatter and exports ParaView VTK datasets. The automatic
-backend uses cuDSS when available.
+backend considers cuDSS for large sparse systems. Install the ``vtk``
+extra for ParaView export.
 
 .. code-block:: python
 

@@ -1,11 +1,12 @@
 """Typed periodic result loading with lazy sweep cases."""
 from collections.abc import Sequence
+from fem.tracking.api import BranchLookup
 from types import MappingProxyType
 
 from .persistence import open_periodic_h5, save_periodic_h5, save_periodic_sweep_h5
 
 
-class PeriodicSweepResult(Sequence):
+class PeriodicSweepResult(BranchLookup, Sequence):
     """Returned multi-case archive; indexing loads only the requested case."""
     def __init__(self, archive):
         self._archive = archive
@@ -32,6 +33,8 @@ class PeriodicSweepResult(Sequence):
 
     @property
     def solve_info(self):
+        if self._archive is not None:
+            return self._archive.solve_info
         return tuple(case.solve_info for case in self)
 
     @property
@@ -42,8 +45,10 @@ class PeriodicSweepResult(Sequence):
         if isinstance(case, slice):
             return tuple(self[index] for index in range(*case.indices(len(self))))
         import numpy as np
-        if isinstance(case, bool) or not isinstance(case, (int, np.integer)) or not 0 <= case < len(self):
-            raise IndexError("case must be a zero-based index.")
+        if isinstance(case, bool) or not isinstance(case, (int, np.integer)):
+            raise IndexError("case must be an integer index.")
+        # Match normal Python sequence indexing for live and lazy sweeps.
+        case = range(len(self))[case]
         return self._results[case] if self._results is not None else self._archive.load_case(case)
 
     def save(self, path): return save_periodic_sweep_h5(self, path)
@@ -56,11 +61,11 @@ class PeriodicSweepResult(Sequence):
         if self._archive is None:
             return tuple(case.neff for case in self)
         offsets = self._archive.mode_offsets
-        return tuple(self._archive.neff[a:b] for a, b in zip(offsets, offsets[1:]))
+        return tuple(self._archive.neff[a:b] for a, b in zip(offsets[:-1], offsets[1:], strict=True))
 
-    def plot_dispersion(self, *, show=False, connect=False):
+    def plot_dispersion(self, *, show=False, connect=None):
         from fem.common.dispersion import plot_modal_sweep
-        return plot_modal_sweep(self.frequencies, self.neff, connect=connect, show=show)
+        return plot_modal_sweep(self.frequencies, self.neff, connect=connect, show=show, reports=self.solve_info)
 
     def show(self, *, block=True):
         if not isinstance(block, bool):

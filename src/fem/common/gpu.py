@@ -1,6 +1,7 @@
 """Optional cuDSS sparse solves shared by FEM solvers."""
 from __future__ import annotations
 from contextlib import contextmanager
+from .backend_policy import cuda_probe
 from dataclasses import dataclass
 
 
@@ -39,6 +40,7 @@ def _runtime():
     return cp, csr_matrix, CudssFactor
 
 
+@cuda_probe
 def require_available():
     """Verify CUDA/cuDSS execution, raising when the runtime is unusable."""
     from scipy.sparse import eye
@@ -61,12 +63,14 @@ def is_available():
 def solve_sparse(matrix, rhs):
     """Factor once on CUDA for one or more right-hand sides stored by column."""
     cp, csr_matrix, CudssFactor = _runtime()
-    with CudssFactor(csr_matrix(matrix)) as factor:
-        if getattr(rhs, "ndim", 1) == 2:
-            import numpy as np
-            columns = (cp.asarray(column, order="C") for column in rhs.T)
-            return np.column_stack([cp.asnumpy(factor.solve(column)) for column in columns])
-        return cp.asnumpy(factor.solve(cp.asarray(rhs)))
+    data = cp.asarray(rhs, dtype=cp.complex128, order="F")
+    if data.ndim not in (1, 2) or data.shape[0] != matrix.shape[0]:
+        raise ValueError("Expected one vector or a matrix of right-hand sides.")
+    columns = data.shape[1] if data.ndim == 2 else None
+    if columns == 0:
+        return cp.asnumpy(data)
+    with CudssFactor(csr_matrix(matrix), columns=columns) as factor:
+        return cp.asnumpy(factor.solve(data))
 
 
 @contextmanager

@@ -162,9 +162,9 @@ def main():
     axes = fig.subplots(1, 2)
     for case in args.cases:
         selected = [r for r in summary if r['case'] == case]
-        for ax, key in zip(axes, ('solve_speedup', 'total_speedup')):
+        for ax, key in zip(axes, ('solve_speedup', 'total_speedup'), strict=True):
             ax.semilogx([r['dofs'] for r in selected], [r[key] for r in selected], 'o-', label=case)
-    for ax, title in zip(axes, ('Public solve', 'Mesh + assembly + solve')):
+    for ax, title in zip(axes, ('Public solve', 'Mesh + assembly + solve'), strict=True):
         ax.axhline(1, color='black', linestyle='--', linewidth=1)
         ax.set(xlabel='Reduced physical DOF (companion size = 2 × DOF)',
                ylabel='CPU time / GPU time', title=title)

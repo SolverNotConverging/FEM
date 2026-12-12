@@ -13,13 +13,15 @@ license-files = ["LICENSE"]
 dependencies = [
   "numpy>=1.26,<3", "scipy>=1.12,<2", "matplotlib>=3.8,<4",
   "h5py>=3.15,<4", "scikit-fem>=12,<13", "gmsh>=4.13,<5", "mmgpy>=0.18,<0.19", "meshio>=5.3,<6",
-  "tqdm>=4.66,<5", "pyvista>=0.44", "pyvistaqt>=0.11", "PySide6>=6.6,<7",
+  "tqdm>=4.66,<5",
 ]
 
 [project.urls]
 Repository = "https://github.com/SolverNotConverging/Electromagnetics-FEM"
 
 [project.optional-dependencies]
+viewer = ["pyvista>=0.44", "pyvistaqt>=0.11", "PySide6>=6.6,<7"]
+vtk = ["pyvista>=0.44"]
 # GPU factorization with NVIDIA cuDSS (pick the extra matching your CUDA runtime).
 cuda12 = ["cupy-cuda12x>=13.6,<15", "nvidia-cudss-cu12>=0.8,<0.9"]
 cuda13 = ["cupy-cuda13x>=14,<15", "nvidia-cudss-cu13>=0.8,<0.9"]
@@ -32,8 +34,8 @@ pardiso = [
 fem = "fem.__main__:main"
 
 [dependency-groups]
-test = ["pytest>=8,<10", "docutils"]
-lint = ["ruff>=0.14,<1"]
+test = ["pytest>=8,<10", "docutils", "pyvista>=0.44", "pyvistaqt>=0.11", "PySide6>=6.6,<7"]
+lint = ["ruff>=0.14,<1", "mypy>=1.16,<3"]
 docs = ["sphinx>=8", "myst-parser>=4"]
 dev = [{ include-group = "test" }, { include-group = "lint" }, "pandas"]
 
@@ -55,7 +57,7 @@ line-length = 100
 extend-exclude = ["build", "dist"]
 
 [tool.ruff.lint]
-select = ["E9", "F63", "F7", "F82"]
+select = ["E9", "F", "B"]
 
 [tool.uv]
 conflicts = [[{ extra = "cuda12" }, { extra = "cuda13" }]]

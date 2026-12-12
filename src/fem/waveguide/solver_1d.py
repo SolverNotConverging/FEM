@@ -22,6 +22,8 @@ from fem.common import materials
 from .scene import WaveguideScene1D
 
 from fem.common.modal_sweep import ModalSolverMixin
+from fem.tracking.api import DEFAULT_SELECTION, ModeSelection, ModeTracking, resolve_selection
+from fem.tracking.selection import CODES, accept_direction, accept_pml, classify, waveguide_pml
 
 from dataclasses import dataclass
 from typing import Literal, Sequence
@@ -37,6 +39,7 @@ from scipy.sparse.linalg import ArpackNoConvergence, LinearOperator, eigs
 
 from fem.common._mesh_sizing import preset_edge
 from fem.common.constants import C_0, EPSILON_0, MU_0
+from fem.common.eigen_validation import PencilScale
 from fem.common.linalg import sparse_factor
 from .exceptions import (
     BackendCapabilityError,
@@ -78,7 +81,7 @@ class _Candidate:
     eigenvalue: complex
     neff: complex
     vector: ComplexArray
-    residual: float
+    diagnostics: dict[str, float]
 
 
 def _passive_material(material: DiagonalMaterial, context: str) -> None:
@@ -428,18 +431,6 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
         imag = 0.0 if abs(root.imag) <= tolerance else root.imag
         return complex(real, imag)
 
-    @staticmethod
-    def _eigen_residual(
-        system: _PolarizationSystem,
-        eigenvalue: complex,
-        vector: ComplexArray,
-    ) -> float:
-        left = system.A @ vector
-        right = complex(eigenvalue) * (system.B @ vector)
-        denominator = float(np.linalg.norm(left) + np.linalg.norm(right))
-        residual = left - right
-        return float(np.linalg.norm(residual) if denominator == 0.0 else np.linalg.norm(residual) / denominator)
-
     def _eigenpairs(
         self,
         system: _PolarizationSystem,
@@ -453,9 +444,17 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
         candidate_count = min(size, max(2 * requested + 6, 10))
         if backend in ("gpu", "hybrid") or (backend in ("sparta-metal", "sparta-cpu") and requested <= size - 2):
             from fem.common.linalg import generalized_eigenpairs
+            # Keep the iterative Ritz check away from a vanishing action at
+            # cutoff. The original physical pencil is validated below.
+            if backend in ("gpu", "hybrid") and abs(sigma) < 0.01:
+                values, vectors, method = generalized_eigenpairs(
+                    system.A + system.B, system.B, target=sigma + 1,
+                    count=candidate_count, tolerance=tolerance, backend=backend,
+                )
+                return values - 1, vectors, method
             return generalized_eigenpairs(system.A, system.B, target=sigma,
                 count=candidate_count, tolerance=tolerance, backend=backend)
-        use_dense = size <= dense_limit or candidate_count >= size - 1
+        use_dense = backend == "cpu" and (size <= dense_limit or candidate_count >= size - 1)
         if use_dense:
             try:
                 values, vectors = linalg.eig(
@@ -475,6 +474,8 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
                     ) from exc
                 use_dense = False
         if not use_dense:
+            if size < 3:
+                raise ConfigurationError("Sparse 1D eigensolving requires at least 3 free nodes.")
             count = min(candidate_count, size - 2)
             # Avoid an exactly singular factorization when the requested shift
             # lands on a mode (the homogeneous TEM case does this routinely).
@@ -559,6 +560,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
         candidate: _Candidate,
         system: _PolarizationSystem,
         index: int,
+        propagation_ratio_tolerance: float = 1e-3,
     ) -> Mode:
         mesh = self._require_mesh()
         nodes = np.asarray(mesh.nodes, dtype=float)
@@ -638,6 +640,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
             "Hz": np.asarray(hz * factor, dtype=np.complex128),
         }
         normalized_power = float(real_power * abs(scale) ** 2)
+        direction, propagating = classify(complex_power, candidate.neff, propagation_ratio_tolerance)
         sampled = SampledFields(
             coordinates=centres[:, np.newaxis],
             values=values,
@@ -661,13 +664,17 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
             eigenvalue=candidate.eigenvalue,
             power=normalized_power,
             normalization=normalization,
-            residual=candidate.residual,
+            residual=candidate.diagnostics["residual"],
             divergence_residual=0.0 if candidate.polarization == "TE" else None,
             metadata={
                 "nodal_primary": np.asarray(nodal * factor),
                 "midpoint_primary": np.asarray(primary * factor),
                 "attenuation": float(-np.imag(beta)),
                 "complex_power_before_normalization": complex(complex_power),
+                "direction": direction,
+                "classification": "propagating" if propagating else "evanescent",
+                **waveguide_pml(self, (centres,), widths, np.stack((ex, ey, ez, hx, hy, hz), axis=-1),
+                                self._non_pml_elements(centres)),
             },
         )
 
@@ -681,16 +688,41 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
                 result &= centres <= xmax - pml.thickness
         return result
 
-    def solve(self, *, neff_guess: complex | None=None, num_modes: int=4, direction: Literal["forward"]="forward", eigensolver_tolerance: float=1e-10, residual_tolerance: float=1e-07, dense_limit: int=450, backend: str="auto", max_refinements: int=2, adaptive_tolerance: float=0.05, max_elements: int | None=None, max_dofs: int | None=None):
-        """Solve and return modes with separate algebraic and adaptive controls."""
-        if direction != "forward":
-            raise ConfigurationError("The 1D scalar solver selects the forward square-root branch.")
-        from fem.common.linalg import resolve_eigen_backend
-        backend = resolve_eigen_backend(backend)
+    def solve(
+        self, *,
+        frequency: float | None = None,
+        neff_guess: complex | None = None,
+        num_modes: int = 4,
+        direction: Literal["forward"] = "forward",
+        eigensolver_tolerance: float = 1e-10,
+        residual_tolerance: float = 1e-07,
+        dense_limit: int = 450,
+        backend: str = "auto",
+        max_refinements: int = 2,
+        adaptive_tolerance: float = 0.05,
+        max_elements: int | None = None,
+        max_dofs: int | None = None,
+        selection: ModeSelection | None = None,
+        tracking: bool | ModeTracking = False,
+        reference=None,
+    ):
+        """Solve propagation modes, optionally continuing a previous mode set."""
         from .adaptive import solve_1d
-        options = {'neff_guess': neff_guess, 'num_modes': num_modes, 'tol': eigensolver_tolerance, 'residual_tolerance': residual_tolerance, 'dense_limit': dense_limit, 'backend': backend}
-        return self._finish_result(solve_1d(self, (), options, max_refinements, adaptive_tolerance, max_elements, max_dofs))
-
+        selection = resolve_selection(selection, direction)
+        if selection.direction != "forward":
+            raise ConfigurationError("The 1D scalar solver selects the forward square-root branch.")
+        options = {
+            "neff_guess": neff_guess,
+            "num_modes": num_modes,
+            "tol": eigensolver_tolerance,
+            "residual_tolerance": residual_tolerance,
+            "dense_limit": dense_limit,
+            "backend": backend,
+        }
+        return self._solve_modes(
+            solve_1d, options, (max_refinements, adaptive_tolerance, max_elements, max_dofs),
+            frequency=frequency, tracking=tracking, reference=reference, selection=selection,
+        )
 
     def _solve_once(
         self,
@@ -701,6 +733,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
         residual_tolerance: float = 1e-7,
         dense_limit: int = 450,
         backend: str = "auto",
+        selection: ModeSelection = DEFAULT_SELECTION,
     ) -> ModeSet:
         """Solve, merge, normalize, and return the requested TE/TM modes."""
 
@@ -708,10 +741,17 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
         tolerance = _finite_positive(tol, "tol")
         residual_limit = _finite_positive(residual_tolerance, "residual_tolerance")
         dense_threshold = _positive_integer(dense_limit, "dense_limit", minimum=2)
-        from fem.common.linalg import resolve_eigen_backend
-        backend = resolve_eigen_backend(backend)
+        from fem.common.linalg import eigen_plan
+        requested_backend = str(backend)
         te_system, tm_system = self._assemble_systems()
+        dofs = max(te_system.A.shape[0], tm_system.A.shape[0])
+        plan = eigen_plan(
+            backend, dofs=dofs, dimension=1, modes=max(2 * requested + 6, 10),
+            nnz=max(sys.A.nnz + sys.B.nnz for sys in (te_system, tm_system)),
+            dense=backend in ("auto", "cpu", "scipy") and dofs <= dense_threshold,
+        )
 
+        backend = plan.backend
         supplied_guess = None if neff_guess is None else finite_complex(neff_guess, "neff_guess")
         if supplied_guess is None:
             guess = self._default_neff_guess(te_system.active_elements)
@@ -723,7 +763,8 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
 
         candidates: list[_Candidate] = []
         methods: dict[str, str] = {}
-        rejected = 0
+        rejected = []
+        lossless = self._is_lossless_closed_model()
         mesh = self.mesh_data.mesh
         field_dofs = mesh.nvertices + (self.mesh_data.info.element_order - 1) * mesh.nelements
         for system in (te_system, tm_system):
@@ -738,27 +779,42 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
                 backend,
             )
             methods[system.polarization] = method
+            scale = PencilScale.from_matrices(system.A, system.B)
             for eigenvalue, vector in zip(values, vectors.T, strict=True):
                 eigenvalue = complex(eigenvalue)
-                if self._is_lossless_closed_model() and abs(eigenvalue.imag) <= (
-                    1e-8 * max(1.0, abs(eigenvalue.real))
-                ):
-                    eigenvalue = complex(eigenvalue.real)
                 norm = float(np.linalg.norm(vector))
-                if norm <= np.finfo(float).tiny:
+                if not np.isfinite(eigenvalue) or not np.isfinite(norm) or norm <= np.finfo(float).tiny:
+                    rejected.append(dict(polarization=system.polarization, eigenvalue=eigenvalue,
+                                         reason="invalid eigenpair"))
                     continue
                 normalized = np.asarray(vector / norm, dtype=np.complex128)
-                residual = self._eigen_residual(system, eigenvalue, normalized)
-                if not np.isfinite(residual) or residual > residual_limit:
-                    rejected += 1
+                av = system.A @ normalized
+                bv = system.B @ normalized
+                flux = np.vdot(normalized, system.physical_B @ normalized)
+                original = eigenvalue
+                diagnostics = scale.residuals(av, bv, eigenvalue, 1.0)
+                if lossless and abs(eigenvalue.imag) <= 1e-8 * max(1.0, abs(eigenvalue.real)):
+                    eigenvalue = complex(eigenvalue.real)
+                    if abs(eigenvalue) < 0.01:
+                        # Recompute the real Rayleigh quotient near cutoff.
+                        # Sign-changing materials may give a null mass vector.
+                        mass = np.vdot(normalized, bv).real
+                        if abs(mass) > np.sqrt(np.finfo(float).eps) * scale.b:
+                            eigenvalue = complex(np.vdot(normalized, av).real / mass)
+                if eigenvalue != original and diagnostics["residual"] <= residual_limit:
+                    diagnostics = scale.residuals(av, bv, eigenvalue, 1.0)
+                if diagnostics["residual"] > residual_limit:
+                    rejected.append(dict(polarization=system.polarization, eigenvalue=original,
+                                         neff=self._select_neff(original, flux),
+                                         reason="physical residual", **diagnostics))
                     continue
                 candidates.append(
                     _Candidate(
                         polarization=system.polarization,
                         eigenvalue=eigenvalue,
-                        neff=self._select_neff(eigenvalue, np.vdot(normalized, system.physical_B @ normalized)),
+                        neff=self._select_neff(eigenvalue, flux),
                         vector=normalized,
-                        residual=residual,
+                        diagnostics=diagnostics,
                     )
                 )
 
@@ -769,22 +825,32 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
                 -item.neff.real,
             )
         )
-        selected = candidates[:requested]
+        selected, mode_objects = [], []
+        systems = {"TE": te_system, "TM": tm_system}
+        for candidate in candidates:
+            mode = self._mode_fields(candidate, systems[candidate.polarization], len(selected),
+                                     selection.propagation_ratio_tolerance)
+            if not accept_direction(CODES[mode.direction], selection):
+                continue
+            if not accept_pml(mode.pml_fraction, mode.metadata.get("pml_rms_ratio", 0.), selection):
+                continue
+            selected.append(candidate)
+            mode_objects.append(mode)
+            if len(selected) == requested:
+                break
         if len(selected) < requested:
             raise SolverError(
                 f"Requested {requested} modes near neff={guess!r}, but only "
-                f"{len(selected)} passed the residual tolerance; rejected={rejected}."
+                f"{len(selected)} passed the residual tolerance and physical filters. Rejected={len(rejected)}."
             )
+        limit = abs(selected[-1].neff - guess)
+        for item in rejected:
+            if "neff" in item and abs(item["neff"] - guess) < limit * (1 - 1e-8):
+                raise SolverError(
+                    f"Unresolved {item['polarization']} branch near neff={item['neff']:.8g} "
+                    f"with residual {item['residual']:.3g}. Refine the mesh or adjust the target."
+                )
 
-        system_by_polarization = {"TE": te_system, "TM": tm_system}
-        mode_objects = tuple(
-            self._mode_fields(
-                candidate,
-                system_by_polarization[candidate.polarization],
-                index,
-            )
-            for index, candidate in enumerate(selected)
-        )
         solution = ModeSet(
             mode_objects,
             frequency=self.frequency,
@@ -792,7 +858,13 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
             dimension=1,
             backend=backend,
             metadata={
+                "requested_backend": requested_backend, **plan.diagnostics(),
                 "methods": methods,
+                "ndofs": field_dofs,
+                "element_order": self.mesh_data.info.element_order,
+                "residual_tolerance": residual_limit,
+                "mode_diagnostics": tuple(c.diagnostics for c in selected),
+                "rejected_candidates": tuple(rejected),
                 "requested_direction": "forward",
                 "neff_guess": guess,
                 "mesh_info": self._require_mesh().info,

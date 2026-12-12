@@ -38,13 +38,13 @@ def qualify():
                 diags(roots), diags(mass), target=3.1, count=2, backend="gpu")
             np.testing.assert_allclose(np.sort(values.real), [3., 4.], atol=1e-8)
             generalized_residual = max(np.linalg.norm(roots*v-value*mass*v)
-                                       for value, v in zip(values, vectors.T))
+                                       for value, v in zip(values, vectors.T, strict=True))
             values, vectors, method = quadratic_eigenpairs(
                 diags(-roots**2), diags(np.zeros(n)), eye(n),
                 target=3.1, count=2, backend="gpu")
             np.testing.assert_allclose(np.sort(values.real), [3., 4.], atol=1e-8)
             quadratic_residual = max(np.linalg.norm((-roots**2+value**2)*v)
-                                     for value, v in zip(values, vectors.T))
+                                     for value, v in zip(values, vectors.T, strict=True))
             assert generalized_residual < 1e-8 and quadratic_residual < 1e-8
             properties = cp.cuda.runtime.getDeviceProperties(index)
             name = properties["name"]

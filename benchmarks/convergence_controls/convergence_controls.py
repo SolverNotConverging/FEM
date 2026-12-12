@@ -53,12 +53,12 @@ def main():
     rows = []
     fig = Figure(figsize=(8.5, 3.8), layout="constrained")
     for ax, case, configs in zip(fig.subplots(1, 2), ("Slab field", "PEC cylinder width"),
-                                 ([(.06, [120, 240]), (.12, [240, 480])], [(5, [24, 40]), (10, [24, 40])])):
+                                 ([(.06, [120, 240]), (.12, [240, 480])], [(5, [24, 40]), (10, [24, 40])]), strict=True):
         for value, resolutions in configs:
             is_slab = case == "Slab field"
             errors = [(slab if is_slab else cylinder)(value, n) for n in resolutions]
             label = f"{value*1000:g} mm window" if is_slab else f"{value} PML layers"
-            for n, error in zip(resolutions, errors):
+            for n, error in zip(resolutions, errors, strict=True):
                 rows.append(dict(case=case, control=label, resolution=n, relative_error=error))
             h = [1000*(value/n if is_slab else fem.C_0/(3e9*n)) for n in resolutions]
             ax.semilogy(h, 100*np.array(errors), marker="o", label=label)

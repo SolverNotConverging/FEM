@@ -213,8 +213,11 @@ Top-level helpers
      - Meaning
    * - ``fem.load``
      - ``path``
-     - Reopen a ``fem-results`` HDF5 archive as its typed result. Waveguide and
-       periodic sweep cases load on demand.
+     - Reopen a ``fem-results`` HDF5 archive as its typed result.
+       Sweep fields load on demand.
+   * - ``fem.refresh_capabilities``
+     - No arguments
+     - Clear cached CUDA, PARDISO and SPARTA readiness checks after a device reset.
    * - ``fem.show``
      - ``result``, ``block=True``
      - Open the shared interactive PySide6/PyVista viewer for any result or sweep. Returns the ``ResultViewer`` instance.
@@ -258,6 +261,29 @@ All user-facing exceptions inherit from ``FEMError``.
    * - ``PersistenceError``
      - ``FEMError``, ``ValueError``
      - An HDF5 archive is unreadable, incompatible, or cannot be written.
+
+Execution diagnostics
+---------------------
+
+``result.solve_info`` is a read-only ``fem.SolveInfo`` mapping for one solved
+case. ``requested_backend`` records the original request. ``backend``,
+``device``, ``factorizer`` and ``precision`` describe execution. See
+``selection_reason`` and ``fallback_reason`` for policy decisions.
+The numerical method, residuals and convergence history depend on the
+family. A fixed-mesh solve alone cannot establish mesh convergence.
+
+Archive identity and loading
+----------------------------
+
+Schema ``2.0`` stores a unique identifier for each write. Earlier archive
+versions are incompatible. Saving creates missing directories and replaces
+the destination atomically. A sweep opens its index first. Select a case to
+read its fields without keeping the file open between accesses. If the file
+has been replaced, a subsequent access raises ``PersistenceError``. Reopen
+the path with ``fem.load(path)`` to read the new result.
+
+Use ``fem inspect path.h5`` to see the solver family, dimension, units,
+result kind, case count and available frequency bounds without reading fields.
 
 Mesh snapshots and physical constants
 -------------------------------------

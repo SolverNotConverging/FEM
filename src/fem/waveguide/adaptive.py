@@ -147,7 +147,8 @@ def solve_2d(solver, args, options, max_refinements, adaptive_tolerance, max_ele
             if weights[index] == 0:
                 continue
             full = solver.coefficients[:, index]
-            fields = lambda basis, coefficient: mixed_mode_fields(basis, full, mode.neff, coefficient)
+            def fields(basis, coefficient, *, vector=full, neff=mode.neff):
+                return mixed_mode_fields(basis, vector, neff, coefficient)
             indicator, residual, components = maxwell_residual(
                 system.basis, fields, material, axes=(0, 1), neff=mode.neff,
                 natural=natural, quadrature_order=system.quadrature_order, cache=cache)

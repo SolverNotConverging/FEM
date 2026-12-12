@@ -68,7 +68,7 @@ def main():
         solver.configure_s_parameter_convergence(tolerance=0.02)
         reflections = []
 
-        def record(result):
+        def record(result, *, reflections=reflections):
             reflections.append(result.s_parameters[0, 0])
             return result.s_parameters
 

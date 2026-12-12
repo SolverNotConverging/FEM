@@ -139,17 +139,18 @@ Key API
        ``GoodConductor`` (e.g. ``materials.copper``) inside the physical box.
    * - ``add_waveguide_port``
      - ``name``, ``axis``, ``position``, ``cross_section``, ``mode=1``,
-       ``num_modes=None``, ``amplitude=1.0``, ``phase_deg=0.0``
+       ``num_modes=None``, ``amplitude=1.0``, ``phase_deg=0.0``,
+       ``polarization_axis=None``
      - Assign a conforming 2D numerical modal port on a flat conductor end face.
-       ``mode`` is 1-based effective-index rank; ``num_modes`` sets retained
-       termination modes.
+       ``mode`` selects a one-based port channel. ``num_modes`` requests
+       termination modes and may expand to complete a cluster.
    * - ``add_discrete_port``
      - ``name``, ``axis``, ``gap``, ``impedance=50.0``, ``amplitude=1.0``,
        ``phase_deg=0.0``
      - Assign a lumped-gap feed (box or cylinder spanning two conductors along
        ``axis``) with real reference impedance in ohms.
    * - ``solve_port_modes`` / ``set_excitation``
-     - ``port``, ``frequency=None`` / ``port``, ``amplitude``, ``phase_deg=0.0``
+     - ``port``, ``frequency=None``, ``tracking=False``, ``reference=None``, ``selection=None`` / ``port``, ``amplitude``, ``phase_deg=0.0``
      - Inspect a waveguide port's 2D ``ModeSet`` before solving, or update a
        port's coherent incident wave (:math:`\sqrt{\text{W}}`, degrees).
    * - ``add_pml`` / ``add_nf2ff`` / ``add_mesh_refinement``
@@ -214,6 +215,14 @@ degree-5 quadrature; pass ``element_order=1`` to ``mesh()`` for first order):
   followed by evanescent modes by increasing attenuation); Python ``ModeSet``
   indexing starts at 0. Increase ``num_modes`` to capture evanescent higher-order
   modes near discontinuities.
+- A degenerate fundamental pair uses power-normalized channels along the
+  two transverse Cartesian axes. For a z port, ``polarization_axis=(0, 1)``
+  selects y for the first channel. Opposite faces use the same convention.
+  Higher modes use longitudinal fields and their gradients when these resolve
+  the basis. Check ``modes.metadata["channel_methods"]`` for unresolved pairs.
+  ``modes.channel_fields(1)`` returns the launch fields at the reference plane.
+  ``modes[0]`` retains the native eigenfield and propagation constant. The
+  boundary operator uses all retained propagation constants individually.
 - **Discrete gap feeds:** A box or cylinder of vacuum or bulk material whose
   two end faces normal to ``axis`` fully contact conductors. Terminal voltage is
   the area-averaged line integral of :math:`\mathbf{E}` along the positive axis
@@ -257,11 +266,19 @@ Execution, adaptivity, sweeps, and acceleration
   adapts at the highest frequency. It evaluates every frequency on the final shared mesh while
   recomputing port modes and frequency-dependent surface impedances at each
   frequency. For wide sweeps, verify PML thickness at the lowest frequency and
-  layer count at the highest.
-- **CPU and GPU backends:** ``backend="auto"`` tries NVIDIA cuDSS, then
-  MKL PARDISO, then SciPy. ``backend="cpu"`` tries PARDISO before SciPy.
-  ``backend="gpu"`` and ``backend="hybrid"`` use cuDSS for the 3D direct solve.
-  The 2D port modes run on CPU. See
+  layer count at the highest. With ``tracking=True`` the highest frequency
+  defines the port channels. Each subsequent solve follows the fields down
+  in frequency before applying the excitation. The returned cases remain
+  in increasing frequency order. A full-rank unresolved span uses unitary
+  Procrustes transport in power-normalized channel coordinates. This keeps
+  the port boundary operator unchanged. A lost driven span, insufficient
+  overlap or cutoff stops the excitation. Inspect ``channel_tracking_overlap`` in the port mode metadata
+  to check the squared overlaps with the preceding solve.
+- **CPU and GPU backends.** ``backend="auto"`` keeps small systems on CPU and
+  checks accelerator availability and memory for larger sparse systems.
+  Use ``backend="scipy"`` or ``backend="pardiso"`` for a specific CPU solver.
+  ``backend="cuda-resident"`` requires cuDSS. The solver checks each
+  right-hand side before recovering fields. See
   `CPU and GPU acceleration <../acceleration.md>`_.
 
 Outputs, visualization, and persistence
@@ -278,16 +295,20 @@ provides indexing (``sweep[i]``), ``sweep.frequencies``, and stacked
 
 **Interactive viewer (``show()``):** Select frequency (for sweeps) and switch
 between **S-parameters** (magnitude in dB or phase in degrees), **Frequency
-response**, **Total E**, **Total H**, **Surface current**, **Directivity**,
+sweep**, **Total E**, **Total H**, **Surface current**, **Directivity**,
 **Gain**, and **Realized gain** (3D surfaces with linear radius and dBi colour
 scale). Click **View port modes** (or call ``case.show_port_modes(port=...)``)
 to inspect any waveguide port in the 2D mode viewer. For all vector views, set
 **Phase** in degrees or click **Animate phase** to cycle through one RF period
-with fixed arrow and colour scales.
+with fixed arrow and colour scales. The frequency sweep keeps its horizontal
+zoom when switching between dB and phase and uses separate vertical limits.
+The three radiation views share one background calculation per selected case.
 
 **Persistence:** ``result.save(path)`` and ``sweep.save(path)`` write atomic
-``fem-results`` HDF5 archives (schema ``1.0``). Reopen them with
+``fem-results`` HDF5 archives (schema ``2.0``). Reopen them with
 ``fem.load(path)`` or ``fem view path.h5``.
+S-parameters, active reflections and frequency indices are available immediately.
+The reader fetches the 3D fields and port modes when you select a case.
 
 More examples
 -------------
@@ -347,6 +368,27 @@ terminals perpendicular to ``axis``.
 
 Inspecting port modes and S-parameter convergence control
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use an existing port solution to continue at another frequency. A driven
+solve or sweep takes a mapping from port names to reference mode sets.
+The inspection call ``solve_port_modes`` accepts ``fem.ModeSelection`` with
+forward propagation relative to the port. Its default includes decaying
+modes for the multimode boundary operator. The automatic clustering window
+for a linear port mesh is :math:`10^{-3}`. Set ``degeneracy_tolerance`` in
+``fem.ModeTracking`` to override it.
+For the guide above, the following calls use the same launch convention.
+
+.. code-block:: python
+
+    feed = solver.solve_port_modes(port="input", frequency=9e9, tracking=True)
+    lower = solver.solve_port_modes(port="input", frequency=8.9e9, reference=feed)
+    fields = lower.channel_fields(1)
+    network = solver.sweep(frequencies=[8.9e9, 9e9], reference={"input": feed})
+
+The reference must describe the same port and physical aperture. An
+unreferenced port starts its own basis. Use ``mode.mode_id`` to inspect
+the native branches and ``channel_fields(rank)`` to inspect the launched
+field. The channel rank is one-based.
 
 Before running a large 3D solve, verify a waveguide port's modal ranking and
 field polarization directly with ``solve_port_modes``; then configure

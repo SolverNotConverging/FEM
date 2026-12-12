@@ -57,7 +57,7 @@ def _mode_set(
                 period=2.0,
                 fields=fields,
                 coefficients=scale * np.asarray([1.0, 0.2j, 0.3, -0.1j]),
-                index=index,
+                index=index - 1,
                 polarization="TE" if index == 1 else "TM",
                 power=complex((-1) ** (index + 1)),
                 direction="forward" if index == 1 else "backward",
@@ -139,7 +139,9 @@ def test_exact_round_trip_and_one_mode_hyperslab(tmp_path) -> None:
         assert archive.mode_count == 2
         selected = archive.load_case(modes=1)
         assert len(selected) == 1
-        assert selected[0].index == 1
+        assert selected[0].index == 0
+        assert selected.mode(selected[0].index) is selected[0]
+        assert selected[0].metadata["archive_mode_index"] == 1
         np.testing.assert_array_equal(selected[0].coefficients, original[1].coefficients)
 
     loaded = load_periodic_h5(path)

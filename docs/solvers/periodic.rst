@@ -142,8 +142,12 @@ Key API
        ``eigensolver_tolerance=1e-10``, ``residual_tolerance=1e-8``,
        ``max_pml_fraction=0.5``, ``max_refinements=2``,
        ``adaptive_tolerance=0.05`` (3D also accepts ``ncv``, ``max_iterations``,
-       ``divergence_tolerance=1e-6``)
-     - Solve the quadratic Bloch eigenproblem; returns ``PeriodicModeSet``.
+       ``divergence_tolerance=1e-3``)
+     - Solve the quadratic Bloch eigenproblem and return ``PeriodicModeSet``.
+       The 3D weak Gauss residual is an amplitude ratio. The norm of the
+       Gauss defect is scaled by the sum of the Frobenius norms of the
+       two weighted Gauss matrices times the field coefficient norm.
+       The default of 0.001 is equivalent to a squared ratio of 0.000001.
    * - ``sweep``
      - ``frequencies``, ``max_refinements=2``, ``adaptive_tolerance=0.05``,
        ``adaptation_frequencies=None``, ``**solve_options``
@@ -200,6 +204,49 @@ pairs :math:`(n, -n)` even with material loss or asymmetric unit cells.
   runs the `modal PML convergence check <../adaptivity.rst#automatic-pml-for-effective-index-solves>`_
   and records ``mode.pml_fraction`` and ``solve_info["pml_converged"]``.
 
+Reciprocal cells and branch tracking
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The default ``fem.ModeSelection(brillouin_zone="first")`` reports modes in
+:math:`-\pi/a \leq \mathrm{Re}\,\beta < \pi/a` for period :math:`a`.
+The imaginary part is unchanged. Forward power can correspond to negative
+phase advance. Direction comes from real longitudinal power or the decay
+sign when power is reactive. Distinct polarizations can share a multiplier.
+
+The solver reduces the target modulo :math:`2\pi/a` and searches one
+reciprocal interval centred on that shift. This keeps a targeted edge mode
+inside the search interval even if mesh error moves its two numerical copies
+just outside the first zone. It evaluates the residual and refinement
+estimator before folding. Pair ``mode.coefficients`` with ``mode.native_neff``
+and ``mode.native_fields`` to inspect the original finite-element solution.
+
+Use ``selection=fem.ModeSelection(brillouin_zone="extended")`` to target an
+unfolded spatial harmonic. ``mode.folded_beta`` and ``mode.folded_fields``
+describe the same physical field in the first zone. With
+:math:`E=u\exp[-i\beta(z-z_{\min})]`, changing the propagation constant to
+:math:`\beta'` multiplies the sampled periodic envelope by
+:math:`\exp[-i(\beta-\beta')(z-z_{\min})]`. Discretization can shift the
+numerical roots for different harmonics slightly.
+
+.. code-block:: python
+
+    first = solver.solve(num_modes=2, tracking=True)
+    next_case = solver.solve(frequency=1.01*solver.frequency, num_modes=2, reference=first)
+    print(next_case[0].direction, next_case[0].tracking.status)
+
+The overlap uses physical samples outside the PML and includes longitudinal
+phase. A branch can keep its ID across the zone boundary. Dispersion plots
+break the real-index trace where adjacent phase samples differ by more than
+:math:`\pi` to avoid drawing a line across the zone. The
+`uniform-cell sweep <../../examples/periodic/2d_uniform_cell_dispersion.py>`_
+shows this for a 10 mm cell with refractive index 1.5. The TEM wave reaches
+the edge at :math:`f=c/(2na)\approx 9.993\,\mathrm{GHz}`.
+
+An evanescent root can keep its ID on becoming propagating at cutoff.
+``max_pml_fraction`` and ``max_pml_growth`` independently screen excessive
+PML energy and net field growth at the outer faces. The same checks run on
+the CPU and resident CUDA paths.
+
 Execution, frequency sweeps, and acceleration
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -209,15 +256,15 @@ Execution, frequency sweeps, and acceleration
   :math:`n_{\text{eff}}` directly.
 - **Frequency sweeps:** ``sweep(frequencies=...)`` can adapt near the band
   centre before adapting at the highest frequency. All returned cases use the
-  final shared periodic mesh. ``sweep.plot_dispersion()`` plots unconnected
-  scatter markers by default because modes can reorder across frequencies.
-- **CPU and GPU backends:** ``backend="auto"`` selects hybrid GPU Arnoldi with
-  CPU Ritz extraction when CUDA/cuDSS is available (keeping 3D periodic
-  postprocessing, physical filters, and the Maxwell residual estimator on GPU),
-  and falls back to CPU with a warning otherwise. ``backend="gpu"`` uses
-  fully resident CUDA Ritz extraction. On CPU, sparse shift-invert uses MKL
-  PARDISO when available and SciPy otherwise. Dense QZ uses SciPy on CPU.
-  See `CPU and GPU acceleration <../acceleration.md>`_.
+  final shared periodic mesh. ``sweep.plot_dispersion()`` shows unconnected
+  markers by default. Set ``tracking=True`` on ``sweep`` to connect
+  matching field branches. See `waveguide tracking <waveguide.rst>`_ for the available options.
+- **CPU and GPU backends.** ``backend="auto"`` keeps small systems on CPU and
+  checks accelerator availability and memory for larger sparse systems.
+  Use ``backend="scipy"`` or ``backend="pardiso"`` for a specific CPU solver.
+  Dense solves use CPU LAPACK. ``backend="cuda-hybrid"`` uses CPU Ritz
+  extraction and ``backend="cuda-resident"`` uses CUDA Ritz extraction. See
+  `CPU and GPU acceleration <../acceleration.md>`_.
 
 Independent one-way Bloch verification
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -238,8 +285,15 @@ Outputs, visualization, and persistence
 
 ``PeriodicModeSet`` supports indexing (``modes[0]``), iteration, ``modes.neff``,
 ``modes.beta``, and ``modes.by_polarization("TE" | "TM")``. Each ``PeriodicMode``
-exposes ``index``, ``neff``, ``beta``, ``alpha``, ``pml_fraction``, ``residual``,
-``fields`` (periodic envelope), and ``metadata``.
+exposes ``index``, ``rank``, ``neff``, ``beta``, ``alpha``, ``pml_fraction``,
+``residual``, ``fields`` (periodic envelope), and ``metadata``. Use the zero-based
+``index`` for selection and the one-based ``rank`` for display.
+
+**Field samples.** In 2D each triangle stores the field at its barycentre.
+In 3D each tetrahedron stores a quadrature-weighted cell mean, labelled
+``cell-mean`` in ``mode.fields.metadata["sampling"]``. The viewer locates the
+mean at the cell centre. A quadratic field can have a different value at that
+point. CPU and CUDA use the same sampling convention.
 
 **Interactive viewer (``show()``):** Displays **E** and **H** as VTK vector
 arrows (2D opens facing the :math:`x\text{–}z` plane with :math:`z` right and
@@ -247,10 +301,12 @@ arrows (2D opens facing the :math:`x\text{–}z` plane with :math:`z` right and
 toggles. Clicking **Animate phase** or setting **Phase** (degrees) multiplies
 the stored periodic envelope by :math:`\exp[-i\beta(z - z_{\min}) + i\omega t]`
 to show the physical propagating and attenuating Bloch wave across the cell with
-fixed arrow and colour scales.
+fixed arrow and colour scales. Clear **Physical Bloch field** to return
+to the stored envelope. Choose **Dispersion** in a frequency sweep to
+inspect the real and imaginary parts of the modal indices.
 
 **Persistence:** ``modes.save(path)`` and ``sweep.save(path)`` write atomic
-``fem-results`` HDF5 archives (schema ``1.0``) with mesh and material
+``fem-results`` HDF5 archives (schema ``2.0``) with mesh and material
 deduplication. Loaded sweeps (``fem.load(path)``) read individual frequency
 cases lazily on demand.
 

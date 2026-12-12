@@ -9,7 +9,6 @@ sampling grids.
 
 from __future__ import annotations
 
-from fem.common.contracts import ResultMixin
 
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -17,6 +16,9 @@ from types import MappingProxyType
 from typing import Any, overload
 
 import numpy as np
+
+from fem.tracking.api import ModeLookup
+from fem.common.contracts import IndexedMode, ResultMixin, indexed_modes
 from numpy.typing import ArrayLike, NDArray
 
 
@@ -396,7 +398,7 @@ def _optional_nonnegative(value: float | None, name: str) -> float | None:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class Mode:
+class Mode(IndexedMode):
     """One immutable mode and its sampled electric/magnetic fields."""
 
     neff: complex
@@ -444,6 +446,18 @@ class Mode:
         object.__setattr__(self, "metadata", _frozen_metadata(self.metadata))
 
     @property
+    def direction(self):
+        return self.metadata.get("direction")
+
+    @property
+    def classification(self):
+        return self.metadata.get("classification")
+
+    @property
+    def pml_fraction(self):
+        return self.metadata.get("pml_fraction", 0.)
+
+    @property
     def alpha(self) -> float:
         """Dimensional forward attenuation ``-Im(beta)`` in inverse metres."""
 
@@ -457,7 +471,7 @@ class Mode:
 
 
 @dataclass(frozen=True, slots=True, init=False, eq=False)
-class ModeSet(ResultMixin, Sequence[Mode]):
+class ModeSet(ModeLookup, ResultMixin, Sequence[Mode]):
     """Immutable, sequence-like modes returned by either FEM solver."""
 
     modes: tuple[Mode, ...]
@@ -507,7 +521,7 @@ class ModeSet(ResultMixin, Sequence[Mode]):
         if not str(backend).strip():
             raise ValueError("backend must be a non-empty string.")
 
-        object.__setattr__(self, "modes", frozen_modes)
+        object.__setattr__(self, "modes", indexed_modes(frozen_modes))
         object.__setattr__(self, "frequency", frequency_value)
         object.__setattr__(self, "k0", k0_value)
         object.__setattr__(self, "dimension", dimension_value)
@@ -559,6 +573,20 @@ class ModeSet(ResultMixin, Sequence[Mode]):
             ordered.update(dict.fromkeys(mode.fields.components))
         return tuple(ordered)
 
+    def channel_fields(self, rank: int) -> SampledFields:
+        """Sample a one-based port channel at its reference plane."""
+        transform = self.metadata.get("channel_transform")
+        if transform is None:
+            raise ValueError("Channel fields require a numerical waveguide port.")
+        if isinstance(rank, (bool, np.bool_)) or not isinstance(rank, (int, np.integer)) or not 1 <= rank <= len(self):
+            raise IndexError("Port channel rank is out of range.")
+        fields = self[0].fields
+        values = {name: sum(c * m.fields.component(name) for c, m in
+                  zip(transform[:,rank-1],self,strict=True)) for name in fields.components}
+        return SampledFields(fields.coordinates, values, mesh_points=fields.mesh_points,
+                             mesh_cells=fields.mesh_cells, material=fields.material,
+                             metadata={**fields.metadata,"channel_rank":int(rank)})
+
     def by_polarization(self, polarization: str) -> "ModeSet":
         requested = str(polarization).strip().casefold()
         selected = tuple(
@@ -567,13 +595,21 @@ class ModeSet(ResultMixin, Sequence[Mode]):
             if mode.polarization is not None
             and mode.polarization.casefold() == requested
         )
+        metadata = dict(self.metadata)
+        if len(selected) != len(self):
+            # A channel may need eigenfields from both polarizations.
+            for key in ("channel_transform", "channel_methods", "channel_blocks", "polarization_axis",
+                        "channel_tracking_overlap", "channel_reference_frequency", "requested_port_modes"):
+                metadata.pop(key, None)
+            if "mode_tracking" in metadata:
+                metadata["mode_tracking"] = tuple(metadata["mode_tracking"][mode.index] for mode in selected)
         result = ModeSet(
             selected,
             frequency=self.frequency,
             k0=self.k0,
             dimension=self.dimension,
             backend=self.backend,
-            metadata=self.metadata,
+            metadata=metadata,
         )
         object.__setattr__(result, "_mesh_snapshot", self.mesh_data)
         return result

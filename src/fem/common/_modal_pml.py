@@ -66,7 +66,7 @@ def material_geometry(solver, strength_step=None):
     return applied
 
 
-def _physical_samples(solver, result):
+def physical_quadrature(solver, result):
     fields = result[0].fields
     coordinates = fields.coordinates
     if isinstance(coordinates, tuple):
@@ -83,28 +83,35 @@ def _physical_samples(solver, result):
         mesh = solver.mesh_data.mesh
         vertices = mesh.p[:, mesh.t].transpose(2, 1, 0)
         weights = abs(np.linalg.det(vertices[:, 1:] - vertices[:, :1]))
-    return weighted_field_samples(result, physical, weights)
+    return physical, weights
 
 
-def weighted_field_samples(result, physical, weights):
-    """Normalized E/H columns on the physical part of a common mesh."""
+def _physical_samples(solver, result):
+    return weighted_field_samples(result, *physical_quadrature(solver, result))
+
+
+def weighted_field_samples(result, physical, weights, *, normalize=True, sample_indices=None):
+    """Weighted E/H columns on the physical part of a common mesh."""
     weights = np.sqrt(weights[physical])
+    points = physical if sample_indices is None else sample_indices
     components = ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz")
     samples = np.empty((weights.size * len(components), len(result)), dtype=complex, order="F")
     for index, mode in enumerate(result):
         column = samples[:, index]
         for row, name in zip(column.reshape(len(components), weights.size), components, strict=True):
-            np.multiply(weights, mode.fields.values[name][physical], out=row)
+            np.multiply(weights, mode.fields.values[name][points], out=row)
             if name.startswith("H"):
                 row *= ETA_0
-        norm = np.linalg.norm(column)
-        if norm:
-            column /= norm
+        if normalize:
+            norm = np.linalg.norm(column)
+            if norm:
+                column /= norm
     return samples
 
 
 def matched_subspace_overlaps(original, values, first, second):
     """Compare aligned mode samples, allowing rotations in degenerate eigenspaces."""
+    from fem.tracking.core import compare
     scores = np.abs(np.einsum("ij,ij->j", first.conj(), second))
     # Equal eigenvalues admit arbitrary basis rotations. Compare the span of
     # each matched degenerate cluster, preserving multiplicity.
@@ -116,10 +123,8 @@ def matched_subspace_overlaps(original, values, first, second):
                          and np.isclose(values[j], values[i], rtol=1e-5, atol=1e-8))
         remaining.difference_update(cluster)
         if len(cluster) > 1:
-            left, lr = np.linalg.qr(first[:, cluster])
-            right, rr = np.linalg.qr(second[:, cluster])
-            full_rank = min(abs(lr.diagonal()).min(), abs(rr.diagonal()).min()) > 1e-8
-            scores[cluster] = np.linalg.svd(left.conj().T @ right, compute_uv=False)[-1] if full_rank else 0.
+            score, _ = compare(first[:, cluster], second[:, cluster])
+            scores[cluster] = np.sqrt(score)
     np.minimum(scores, 1., out=scores)
     return scores
 
@@ -147,7 +152,8 @@ def checked_solve(solver, options):
     if not automatic:
         return solver._solve_once(**options)
     history = []
-    original = vars(solver).copy()
+    from fem.adaptivity._state import AcceptedState
+    original = AcceptedState.capture(solver)
     try:
         if solver._pml_strength_step:
             solver._pml_strength_step = 0
@@ -155,7 +161,7 @@ def checked_solve(solver, options):
         result = solver._solve_once(**options)
         samples = _physical_samples(solver, result)
         for step in range(1, min(p.max_checks for p in automatic) + 1):
-            previous_state = vars(solver).copy()
+            previous_state = AcceptedState.capture(solver)
             previous = material_geometry(solver).pmls
             solver._pml_strength_step = step
             profiles = material_geometry(solver).pmls
@@ -174,15 +180,13 @@ def checked_solve(solver, options):
             history.append(record)
             if "reason" in record:
                 # Publish the last usable operators and fields together.
-                vars(solver).clear()
-                vars(solver).update(previous_state)
+                previous_state.restore(solver)
                 break
             result, samples = trial, trial_samples
             if record["converged"]:
                 break
     except Exception:
-        vars(solver).clear()
-        vars(solver).update(original)
+        original.restore(solver)
         raise
     updated = replace(result, metadata={
         **result.metadata, "pml_history": history, "pml_converged": history[-1]["converged"],

@@ -131,7 +131,7 @@ def trace_dof_pairs(basis, slaves, masters):
     mapping[slaves] = masters
     pairs = []
     if basis.nodal_dofs.size:
-        pairs.extend(zip(basis.nodal_dofs[0, slaves], basis.nodal_dofs[0, masters]))
+        pairs.extend(zip(basis.nodal_dofs[0, slaves], basis.nodal_dofs[0, masters], strict=True))
     entities = [(mesh.facets, basis.facet_dofs)]
     if mesh.dim() == 3:
         entities.append((mesh.edges, basis.edge_dofs))
@@ -144,7 +144,7 @@ def trace_dof_pairs(basis, slaves, masters):
         mapped = mapping[vertices]
         for i in np.flatnonzero((mapped >= 0).all(axis=0)):
             master = lookup[tuple(sorted(mapped[:, i]))]
-            pairs.extend(zip(dofs[:, i], dofs[:, master]))
+            pairs.extend(zip(dofs[:, i], dofs[:, master], strict=True))
     return np.asarray(pairs, dtype=int).reshape(-1, 2).T
 
 

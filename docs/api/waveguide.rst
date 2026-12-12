@@ -15,8 +15,8 @@ Guided and leaky eigenmodes propagating as ``exp(+i*omega*t - i*beta*z)`` in 1D 
 - **Units and keywords:** Lengths are in metres, frequencies in hertz, and constitutive values are relative. Solver configuration uses keyword arguments.
 - **Lifecycle:** Call ``mesh()`` to discretize (or let ``solve()`` build the mesh automatically), ``solve()`` or ``sweep()`` to compute results, and ``show()``, ``plot()``, or ``save(path)`` explicitly. Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates ``result``.
 - **Adaptive defaults:** ``max_refinements=2``, ``adaptive_tolerance=0.05``.
-- **Plotting and display:** ``plot()`` returns a PyVista plotter for ``'E vector'``/``'H vector'`` views or a Matplotlib Figure for scalar views without opening a window. ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
-- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``1.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
+- **Plotting and display:** ``plot()`` returns a PyVista plotter for ``'E vector'``/``'H vector'`` views or a Matplotlib Figure for scalar views without opening a window. With the ``viewer`` extra, ``show(block=True)`` opens the interactive viewer and waits until closed (``block=False`` returns immediately).
+- **Persistence:** ``save(path)`` writes an atomic ``fem-results`` HDF5 archive (schema ``2.0``). Reopen any saved archive with ``fem.load(path)`` without re-solving.
 
 Supported exports
 -----------------
@@ -565,9 +565,9 @@ Returns: None.
 
 .. code-block:: python
 
-    ModeSolver1D.solve(*, neff_guess=None, num_modes=4, direction='forward', eigensolver_tolerance=1e-10, residual_tolerance=1e-07, dense_limit=450, backend='auto', max_refinements=2, adaptive_tolerance=0.05, max_elements=None, max_dofs=None)
+    ModeSolver1D.solve(*, frequency=None, neff_guess=None, num_modes=4, direction='forward', eigensolver_tolerance=1e-10, residual_tolerance=1e-07, dense_limit=450, backend='auto', max_refinements=2, adaptive_tolerance=0.05, max_elements=None, max_dofs=None, selection=None, tracking=False, reference=None)
 
-Solve and return modes with separate algebraic and adaptive controls.
+Solve propagation modes, optionally continuing a previous mode set.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -578,6 +578,11 @@ Solve and return modes with separate algebraic and adaptive controls.
      - Required
      - Default
      - Meaning
+   * - ``frequency``
+     - ``float | None``
+     - No
+     - ``None``
+     - Operating frequency in hertz; finite and positive.
    * - ``neff_guess``
      - ``complex | None``
      - No
@@ -612,7 +617,7 @@ Solve and return modes with separate algebraic and adaptive controls.
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', 'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA.
    * - ``max_refinements``
      - ``int``
      - No
@@ -633,6 +638,21 @@ Solve and return modes with separate algebraic and adaptive controls.
      - No
      - ``None``
      - Maximum candidate field-space DOF budget before eliminating boundary DOFs.
+   * - ``selection``
+     - ``ModeSelection | None``
+     - No
+     - ``None``
+     - Physical mode filters set by fem.ModeSelection(...). Use this in place of separate direction, power ratio and PML limits.
+   * - ``tracking``
+     - ``bool | ModeTracking``
+     - No
+     - ``False``
+     - Use True for defaults or pass fem.ModeTracking(...). Follows field branches across solves or a sweep.
+   * - ``reference``
+     - ``Mode set or port mapping or None``
+     - No
+     - ``None``
+     - Previous mode set, including a result from fem.load. Implies tracking. Driven antenna solves and sweeps take a mapping from port names to mode sets.
 
 Returns: the typed result stored in ``result``.
 
@@ -641,9 +661,9 @@ Returns: the typed result stored in ``result``.
 
 .. code-block:: python
 
-    ModeSolver1D.sweep(*, frequencies, max_refinements=2, adaptive_tolerance=0.05, adaptation_frequencies=None, **solve_options)
+    ModeSolver1D.sweep(*, frequencies, max_refinements=2, adaptive_tolerance=0.05, adaptation_frequencies=None, tracking=False, reference=None, selection=None, **solve_options)
 
-Return a frequency sweep with modes in increasing frequency order on the final mesh.
+Solve on the final mesh. Optional field tracking preserves native result order.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -674,6 +694,21 @@ Return a frequency sweep with modes in increasing frequency order on the final m
      - No
      - ``None``
      - Optional sweep frequencies at which to adapt before the highest frequency.
+   * - ``tracking``
+     - ``bool | ModeTracking``
+     - No
+     - ``False``
+     - Use True for defaults or pass fem.ModeTracking(...). Follows field branches across solves or a sweep.
+   * - ``reference``
+     - ``Mode set or port mapping or None``
+     - No
+     - ``None``
+     - Previous mode set, including a result from fem.load. Implies tracking. Driven antenna solves and sweeps take a mapping from port names to mode sets.
+   * - ``selection``
+     - ``ModeSelection | None``
+     - No
+     - ``None``
+     - Physical mode filters set by fem.ModeSelection(...). Use this in place of separate direction, power ratio and PML limits.
    * - ``solve_options``
      - ``**kwargs``
      - No
@@ -1386,9 +1421,9 @@ Returns: None.
 
 .. code-block:: python
 
-    ModeSolver2D.solve(*, neff_guess=None, num_modes=4, direction='forward', eigensolver_tolerance=1e-10, residual_tolerance=1e-08, divergence_tolerance=1e-07, propagation_ratio_tolerance=0.001, dense_linearization_limit=700, backend='auto', max_refinements=2, adaptive_tolerance=0.05, max_elements=None, max_dofs=None, track_modes=False, track_options=None)
+    ModeSolver2D.solve(*, frequency=None, neff_guess=None, num_modes=4, direction='forward', eigensolver_tolerance=1e-10, residual_tolerance=1e-08, divergence_tolerance=1e-07, propagation_ratio_tolerance=0.001, dense_linearization_limit=700, backend='auto', max_refinements=2, adaptive_tolerance=0.05, max_elements=None, max_dofs=None, selection=None, tracking=False, reference=None)
 
-Solve modes, optionally identifying symmetry sectors and tracking fields.
+Solve propagation modes, optionally continuing a previous mode set.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -1399,6 +1434,11 @@ Solve modes, optionally identifying symmetry sectors and tracking fields.
      - Required
      - Default
      - Meaning
+   * - ``frequency``
+     - ``float | None``
+     - No
+     - ``None``
+     - Operating frequency in hertz; finite and positive.
    * - ``neff_guess``
      - ``complex | None``
      - No
@@ -1443,7 +1483,7 @@ Solve modes, optionally identifying symmetry sectors and tracking fields.
      - ``str``
      - No
      - ``'auto'``
-     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' tries GPU, then accelerated CPU. All three can fall back to SciPy. 'hybrid' requires CUDA.
+     - 'cpu' tries SPARTA on ARM64 or PARDISO on x86-64. 'gpu' tries Apple Metal or NVIDIA CUDA. 'auto' uses problem size and capabilities. 'scipy', 'pardiso', 'cuda-hybrid', 'cuda-resident', 'sparta-cpu' and 'sparta-metal' require the specified runtime. 'hybrid' requires CUDA.
    * - ``max_refinements``
      - ``int``
      - No
@@ -1464,16 +1504,21 @@ Solve modes, optionally identifying symmetry sectors and tracking fields.
      - No
      - ``None``
      - Maximum candidate field-space DOF budget before eliminating boundary DOFs.
-   * - ``track_modes``
-     - ``bool``
-     - No
-     - ``False``
-     - Retain symmetry labels and overlap-matched mode IDs/phases across 2D solves and remeshing.
-   * - ``track_options``
-     - ``Mapping[str, Any] | None``
+   * - ``selection``
+     - ``ModeSelection | None``
      - No
      - ``None``
-     - Optional partial mapping overriding symmetry ('auto'), degeneracy_tolerance (1e-5), overlap_threshold (0.5), or symmetry_tolerance (0.25).
+     - Physical mode filters set by fem.ModeSelection(...). Use this in place of separate direction, power ratio and PML limits.
+   * - ``tracking``
+     - ``bool | ModeTracking``
+     - No
+     - ``False``
+     - Use True for defaults or pass fem.ModeTracking(...). Follows field branches across solves or a sweep.
+   * - ``reference``
+     - ``Mode set or port mapping or None``
+     - No
+     - ``None``
+     - Previous mode set, including a result from fem.load. Implies tracking. Driven antenna solves and sweeps take a mapping from port names to mode sets.
 
 Returns: the typed result stored in ``result``.
 
@@ -1482,9 +1527,9 @@ Returns: the typed result stored in ``result``.
 
 .. code-block:: python
 
-    ModeSolver2D.sweep(*, frequencies, max_refinements=2, adaptive_tolerance=0.05, adaptation_frequencies=None, **solve_options)
+    ModeSolver2D.sweep(*, frequencies, max_refinements=2, adaptive_tolerance=0.05, adaptation_frequencies=None, tracking=False, reference=None, selection=None, **solve_options)
 
-Return a frequency sweep with modes in increasing frequency order on the final mesh.
+Solve on the final mesh. Optional field tracking preserves native result order.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -1515,6 +1560,21 @@ Return a frequency sweep with modes in increasing frequency order on the final m
      - No
      - ``None``
      - Optional sweep frequencies at which to adapt before the highest frequency.
+   * - ``tracking``
+     - ``bool | ModeTracking``
+     - No
+     - ``False``
+     - Use True for defaults or pass fem.ModeTracking(...). Follows field branches across solves or a sweep.
+   * - ``reference``
+     - ``Mode set or port mapping or None``
+     - No
+     - ``None``
+     - Previous mode set, including a result from fem.load. Implies tracking. Driven antenna solves and sweeps take a mapping from port names to mode sets.
+   * - ``selection``
+     - ``ModeSelection | None``
+     - No
+     - ``None``
+     - Physical mode filters set by fem.ModeSelection(...). Use this in place of separate direction, power ratio and PML limits.
    * - ``solve_options``
      - ``**kwargs``
      - No
@@ -1549,6 +1609,32 @@ Returns: the interactive viewer window.
 
 Returned results
 ----------------
+
+``WaveguideSweepResult.branch``
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    WaveguideSweepResult.branch(mode_id)
+
+Modes in sweep order with None at missing and unresolved samples.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 18 20 12 16 34
+
+   * - Argument
+     - Type
+     - Required
+     - Default
+     - Meaning
+   * - ``mode_id``
+     - ``int``
+     - Yes
+     - ``—``
+     - Nonnegative branch ID, independent of the mode's position in this result.
+
+Returns: a tuple of native modes in sweep order, with None for missing or unresolved branches.
 
 ``WaveguideSweepResult.plot``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -1613,10 +1699,10 @@ Returns: a PyVista plotter for ``'E vector'``/``'H vector'`` views or a Matplotl
      - ``False``
      - Open the plot window when true.
    * - ``connect``
-     - ``bool``
+     - ``bool | None``
      - No
      - ``True``
-     - Connect adjacent frequency samples when true; preserve mode ordering before connecting.
+     - Connect adjacent samples of the same tracked branch or, without tracking, of the same rank. None connects only tracked branches.
 
 Returns: a Matplotlib Figure.
 
@@ -1667,6 +1753,58 @@ Returns: the interactive viewer window.
      - HDF5 archive path. Saving is atomic; loading does not run a solver.
 
 Returns: the written HDF5 ``Path``.
+
+``ModeSet.by_id``
+~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    ModeSet.by_id(mode_id)
+
+Return a uniquely resolved branch. Missing or ambiguous IDs raise KeyError.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 18 20 12 16 34
+
+   * - Argument
+     - Type
+     - Required
+     - Default
+     - Meaning
+   * - ``mode_id``
+     - ``int``
+     - Yes
+     - ``—``
+     - Nonnegative branch ID, independent of the mode's position in this result.
+
+Returns: the native mode for a resolved branch. Raises KeyError when missing or unresolved.
+
+``ModeSet.branch_fields``
+~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    ModeSet.branch_fields(mode_id)
+
+Phase-aligned fields or a Procrustes frame vector within a shared span.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 18 20 12 16 34
+
+   * - Argument
+     - Type
+     - Required
+     - Default
+     - Meaning
+   * - ``mode_id``
+     - ``int``
+     - Yes
+     - ``—``
+     - Nonnegative branch ID, independent of the mode's position in this result.
+
+Returns: phase-aligned fields for a branch, using the transported basis in a shared span.
 
 ``ModeSet.plot``
 ~~~~~~~~~~~~~~~~
@@ -1776,6 +1914,32 @@ Return a mode by its zero-based index.
 
 Returns: the selected mode.
 
+``ModeSet.channel_fields``
+~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+.. code-block:: python
+
+    ModeSet.channel_fields(rank)
+
+Sample a one-based port channel at its reference plane.
+
+.. list-table:: Arguments
+   :header-rows: 1
+   :widths: 18 20 12 16 34
+
+   * - Argument
+     - Type
+     - Required
+     - Default
+     - Meaning
+   * - ``rank``
+     - ``int``
+     - Yes
+     - ``—``
+     - One-based numerical port channel.
+
+Returns: the reference-plane ``SampledFields`` for a numerical waveguide port.
+
 ``ModeSet.by_polarization``
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
@@ -1821,7 +1985,7 @@ Result attributes and diagnostics
      - Sampled E (V/m) and H (A/m) components (``Ex``, ``Ey``, ``Ez``, ``Hx``, ``Hy``, ``Hz``).
    * - ``mode.metadata``
      - Mapping
-     - Mode diagnostics including 2D tracking/symmetry fields when ``track_modes=True``.
+     - Tracking diagnostics and symmetry fields when available. The branch ID ``mode.mode_id`` can be absent for an unresolved subspace.
    * - ``sweep.frequencies`` / ``sweep.neff``
      - float array / tuple of complex arrays
      - Ascending frequencies (Hz) and one effective-index array per case. HDF5 sweeps load cases lazily.
@@ -1829,39 +1993,59 @@ Result attributes and diagnostics
      - MeshSnapshot / Mapping
      - Read-only mesh view, PML convergence flags, and adaptive refinement history.
 
-ModeSolver2D tracking options
------------------------------
+Field tracking
+--------------
 
-``ModeSolver2D.solve(track_modes=True)`` identifies symmetry sectors and tracks mode IDs across remeshing and adaptive refinement within one solver instance. Pass a partial mapping to ``track_options`` to override any subset of the defaults below:
+Set ``tracking=True`` to use defaults or pass ``fem.ModeTracking(...)``. A ``reference`` enables tracking automatically. A saved case from ``fem.load`` can supply the reference. ``mode.mode_id`` identifies a branch. ``mode.tracking`` exposes status, overlaps, cluster ID and size, branch IDs, phase and symmetry labels. Use ``branch_fields(mode_id)`` to retrieve the Procrustes frame in a shared subspace.
 
-.. list-table:: Supported track_options keys
+.. list-table:: fem.ModeTracking keyword arguments
    :header-rows: 1
-   :widths: 24 14 62
+   :widths: 27 13 60
 
    * - Key
      - Default
      - Meaning
-   * - ``symmetry``
-     - ``'auto'``
-     - Detect a centred coordinate-aligned Cnv subgroup (n=1..8), pass ``None`` for overlap-only tracking, or declare ``'C1v'`` through ``'C8v'``.
-   * - ``degeneracy_tolerance``
-     - ``1e-5``
-     - Positive relative effective-index cluster diameter scaled by ``max(1, abs(neff))``.
    * - ``overlap_threshold``
      - ``0.5``
-     - Minimum squared individual or principal-angle overlap in (0, 1] to retain IDs and align subspaces.
+     - Minimum squared individual or worst principal cosine in (0, 1].
+   * - ``degeneracy_tolerance``
+     - ``'auto'``
+     - Initial cluster diameter of 1e-4 for linear and 1e-5 for quadratic elements, scaled by the larger of one and the spectral magnitude. A positive number fixes the search window.
+   * - ``phase_alignment``
+     - ``True``
+     - Align the scalar phase of matched fields for the viewer and branch_fields.
+   * - ``symmetry``
+     - ``'auto'``
+     - ModeSolver2D checks Cinfv and C1v through C8v. Pass None to skip symmetry or require a verified group by name.
    * - ``symmetry_tolerance``
      - ``0.25``
-     - Maximum sampled symmetry-subspace residual for assigning a resolved irrep and mirror partner.
+     - Maximum sampled symmetry residual for ModeSolver2D.
 
-.. code-block:: python
+.. list-table:: fem.ModeSelection keyword arguments
+   :header-rows: 1
+   :widths: 30 13 57
 
-    modes = solver.solve(num_modes=24, track_modes=True)
-    modes = solver.solve(num_modes=24, track_modes=True, track_options={
-        'symmetry': 'C4v', 'degeneracy_tolerance': 1e-4, 'overlap_threshold': 0.8,
-    })
-
-Tracked modes record ``mode_id``, ``symmetry_irrep``, ``symmetry_partner``, ``tracking_overlap``, ``subspace_overlap``, and longitudinal field fractions in ``mode.metadata``. Geometry edits or ``track_modes=False`` clear the live tracking reference.
+   * - Key
+     - Default
+     - Meaning
+   * - ``direction``
+     - ``'forward'``
+     - Forward includes right-decaying modes. Backward includes left-decaying modes. All includes indeterminate roots. The 1D scalar solver and numerical ports support forward only.
+   * - ``propagating_only``
+     - ``False``
+     - Exclude evanescent and indeterminate roots.
+   * - ``propagation_ratio_tolerance``
+     - ``1e-3``
+     - Minimum absolute ratio of real to complex power magnitude.
+   * - ``max_pml_fraction``
+     - ``0.5``
+     - Upper bound on the energy-like fraction in the PML. None disables this bound.
+   * - ``max_pml_growth``
+     - ``1.1``
+     - Maximum outer-to-inner RMS field ratio at excited PML faces. None disables this bound.
+   * - ``brillouin_zone``
+     - ``'first'``
+     - Periodic propagation only. Search one reciprocal interval and report the index and envelope in the first zone. Use 'extended' for a particular spatial harmonic.
 
 Persistence, errors, and backends
 ---------------------------------
@@ -1873,7 +2057,7 @@ Persistence, errors, and backends
 
     fem.load(path)
 
-Load any FEM result archive; the archive records which solver wrote it.
+Load a typed FEM archive. Sweep fields stay on disk until a case is accessed.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -1890,7 +2074,7 @@ Load any FEM result archive; the archive records which solver wrote it.
      - ``—``
      - HDF5 archive path. Saving is atomic; loading does not run a solver.
 
-Returns: a typed result. Waveguide and periodic sweep cases load on demand.
+Returns: a typed result. Sweep fields load on demand. Reopen the archive after replacing the file.
 
 - **Errors:** Invalid configuration or geometry raises ``ConfigurationError`` or ``GeometryError``; unsupported material/backend combinations raise ``BackendCapabilityError``; meshing and numerical failures raise ``MeshError`` or ``SolverError``; calling ``show()`` before solving raises ``NoResultError``; invalid archives raise ``PersistenceError``. All derive from ``FEMError`` (see `common API <common.rst>`_).
-- **Backends:** ``backend='auto'`` tries the compatible GPU, then the accelerated CPU, then SciPy. SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).
+- **Backends:** ``backend='auto'`` selects by problem size, algorithm and available devices. SPARTA supports ARM64 CPUs and Apple Metal GPUs. NVIDIA GPUs use CUDA and x86-64 CPUs can use PARDISO. ``'cpu'``, ``'hybrid'``, and ``'gpu'`` select an execution path explicitly (see `acceleration <../acceleration.md>`_).

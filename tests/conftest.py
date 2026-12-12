@@ -1,4 +1,4 @@
-"""Run tests headless and on the SciPy CPU backend unless FEM_TEST_CUDA=1."""
+"""Run headless with installed CPU solvers. CUDA and SPARTA tests are opt-in."""
 import os
 
 import pytest

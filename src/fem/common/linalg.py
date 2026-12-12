@@ -1,5 +1,6 @@
 """CPU ARPACK, hybrid GPU Arnoldi/CPU Ritz, or explicit resident GPU Arnoldi."""
 from contextlib import contextmanager
+from dataclasses import dataclass
 from enum import StrEnum
 from platform import machine, system
 import warnings
@@ -8,6 +9,7 @@ import numpy as np
 from scipy.sparse import csc_matrix
 from scipy.sparse.linalg import ArpackNoConvergence, LinearOperator, eigs, splu
 
+from .backend_policy import Workload
 from .errors import BackendCapabilityError, ConfigurationError, SolverError
 from .validation import finite_complex, positive_integer, positive_real
 
@@ -20,8 +22,10 @@ _GPU_SHIFT_INVERT_METHODS = {"hybrid": "cudss-hybrid-shift-invert", "gpu": "cuds
 
 def validate_backend(backend):
     """Validate the public execution backend."""
-    if not isinstance(backend, str) or backend not in ("auto", "cpu", "hybrid", "gpu"):
-        raise ConfigurationError("backend must be 'auto', 'cpu', 'hybrid' or 'gpu'.")
+    choices = ("auto", "cpu", "hybrid", "gpu", "scipy", "pardiso", "cuda-hybrid",
+               "cuda-resident", "sparta-cpu", "sparta-metal")
+    if not isinstance(backend, str) or backend not in choices:
+        raise ConfigurationError("backend must be one of " + ", ".join(choices))
     return backend
 
 
@@ -32,6 +36,16 @@ class _Backend(StrEnum):
     METAL = "sparta-metal"
     CUDA = "gpu"
     HYBRID = "hybrid"
+
+
+@dataclass(frozen=True, slots=True)
+class ExecutionPlan:
+    backend: _Backend
+    selection_reason: str
+    fallback_reason: str | None = None
+
+    def diagnostics(self) -> dict[str, str | None]:
+        return dict(selection_reason=self.selection_reason, fallback_reason=self.fallback_reason)
 
 
 def _probe_cuda(request, eigen):
@@ -53,47 +67,84 @@ def _probe_cuda(request, eigen):
     return selected
 
 
-def _select_backend(request, *, eigen):
+def _select_backend(request, *, eigen, workload: Workload | None = None, dense=False) -> ExecutionPlan:
     from . import _pardiso, _sparta
 
-    # Adaptive solves pass the selected backend through nested solver calls.
-    # In particular a GPU-to-SciPy fallback must stay on SciPy.
     if isinstance(request, _Backend):
-        return request
+        return ExecutionPlan(request, "previously resolved backend")
     validate_backend(request)
+    if dense:
+        if request not in ("auto", "cpu", "scipy"):
+            raise ConfigurationError("Dense QZ requires a CPU LAPACK backend. Choose scipy or auto.")
+        return ExecutionPlan(_Backend.SCIPY, "dense CPU eigensolver")
+    if request == "scipy":
+        return ExecutionPlan(_Backend.SCIPY, "explicit SciPy request")
+    if request == "pardiso":
+        if not _pardiso.is_available():
+            raise BackendCapabilityError("PARDISO requested but unavailable.")
+        return ExecutionPlan(_Backend.PARDISO, "explicit PARDISO request")
+    if request in ("sparta-cpu", "sparta-metal"):
+        if not _sparta.is_available(request):
+            raise BackendCapabilityError(f"{request} requested but unavailable.")
+        return ExecutionPlan(_Backend(request), "explicit SPARTA request")
+
     arch = machine().lower()
     arm = arch in ("arm64", "aarch64")
-    reason = "SPARTA Metal is unavailable"
-    if request != "cpu":
-        if arm and system() == "Darwin" and request != "hybrid":
+    host_reason = "requested CPU preference"
+    fallback = None
+    if request == "auto" and workload is not None and workload.prefer_host():
+        host_reason = f"small system ({workload.dofs} unknowns)"
+        if workload.dofs <= 1024:
+            return ExecutionPlan(_Backend.SCIPY, host_reason)
+    elif request != "cpu":
+        reason = "accelerator passed preflight" if request == "auto" else "explicit accelerator request"
+        if arm and system() == "Darwin" and request in ("gpu", "auto"):
             if _sparta.is_available(_Backend.METAL):
-                return _Backend.METAL
+                return ExecutionPlan(_Backend.METAL, reason)
+            fallback = "SPARTA Metal is unavailable"
+            if request != "auto":
+                raise BackendCapabilityError(fallback)
         else:
+            alias = {"cuda-resident": "gpu", "cuda-hybrid": "hybrid"}.get(request, request)
             try:
-                return _probe_cuda(request, eigen)
+                selected = _probe_cuda(alias, eigen)
+                if request == "auto" and workload is not None and not workload.fits_device():
+                    raise BackendCapabilityError("Insufficient free CUDA memory for the operator and basis.")
+                return ExecutionPlan(selected, reason)
             except Exception as exc:
-                if request == "hybrid":
-                    raise BackendCapabilityError(f"backend='hybrid' requested but unavailable: {exc}") from exc
-                reason = str(exc)
-    if request != "gpu":
-        if arm and _sparta.is_available(_Backend.SPARTA_CPU):
-            return _Backend.SPARTA_CPU
-        if arch in ("amd64", "x86_64") and _pardiso.is_available():
-            return _Backend.PARDISO
-    if request != "cpu":
-        warnings.warn(f"backend='{request}' is falling back to CPU (SciPy): {reason}.",
+                if request != "auto":
+                    raise BackendCapabilityError(f"backend='{request}' requested but unavailable: {exc}") from exc
+                fallback = str(exc)
+        host_reason = "CPU after accelerator preflight"
+    if arm and _sparta.is_available(_Backend.SPARTA_CPU):
+        return ExecutionPlan(_Backend.SPARTA_CPU, host_reason, fallback)
+    if arch in ("amd64", "x86_64") and _pardiso.is_available():
+        return ExecutionPlan(_Backend.PARDISO, host_reason, fallback)
+    if fallback is not None:
+        warnings.warn(f"backend='auto' is falling back to CPU (SciPy): {fallback}.",
                       RuntimeWarning, stacklevel=3)
-    return _Backend.SCIPY
+    return ExecutionPlan(_Backend.SCIPY, host_reason, fallback)
 
 
-def resolve_backend(backend="auto"):
-    """Select a sparse direct backend for the local CPU or GPU."""
-    return _select_backend(backend, eigen=False)
+def direct_plan(backend="auto", *, dofs=None, dimension=None, rhs=1, nnz=None) -> ExecutionPlan:
+    """Select a direct backend for a system or probe general availability."""
+    size = None if dofs is None else Workload(dofs, dimension, rhs=rhs, nnz=nnz)
+    return _select_backend(backend, eigen=False, workload=size)
 
 
-def resolve_eigen_backend(backend="auto"):
-    """Select a sparse modal backend and check the required CUDA Ritz facilities."""
-    return _select_backend(backend, eigen=True)
+def eigen_plan(backend="auto", *, dofs=None, dimension=None, dense=False,
+               modes=None, ncv=None, quadratic=False, nnz=None) -> ExecutionPlan:
+    """Check algorithm compatibility before selecting a sparse factor and Ritz path."""
+    size = None if dofs is None else Workload(dofs, dimension, modes, ncv, quadratic, nnz=nnz)
+    return _select_backend(backend, eigen=True, workload=size, dense=dense)
+
+
+def resolve_backend(backend="auto", **options) -> _Backend:
+    return direct_plan(backend, **options).backend
+
+
+def resolve_eigen_backend(backend="auto", **options) -> _Backend:
+    return eigen_plan(backend, **options).backend
 
 
 def accelerated_solve(matrix, rhs, backend):

@@ -2,34 +2,24 @@
 
 from __future__ import annotations
 
-from fem.common.contracts import ResultMixin
 
 from collections.abc import Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
+from ._zone import fold
 from types import MappingProxyType
 from typing import Any, overload
 
+from fem.common.arrays import readonly
 import numpy as np
+
+from fem.tracking.api import ModeLookup
+from fem.common.contracts import IndexedMode, ResultMixin, indexed_modes
 from numpy.typing import ArrayLike, NDArray
 
 ComplexArray = NDArray[np.complex128]
 FloatArray = NDArray[np.float64]
 
 _COMPONENTS = {name.lower(): name for name in ("Ex", "Ey", "Ez", "Hx", "Hy", "Hz")}
-
-
-def _readonly(value: ArrayLike, dtype: Any, name: str) -> NDArray[Any]:
-    array = np.asarray(value, dtype=dtype)
-    if not np.isfinite(array).all():
-        raise ValueError(f"{name} must contain finite values.")
-    # Modes on a Bloch sweep can share byte-backed immutable mesh snapshots.
-    base = array
-    while isinstance(base, np.ndarray):
-        base = base.base
-    if isinstance(base, bytes) and array.flags.c_contiguous:
-        return array
-    snapshot = np.ascontiguousarray(array).tobytes()
-    return np.frombuffer(snapshot, dtype=np.dtype(dtype)).reshape(array.shape)
 
 
 def _freeze(value: Any) -> Any:
@@ -44,7 +34,7 @@ def _freeze(value: Any) -> Any:
             dtype = np.float64
         else:
             return tuple(_freeze(item) for item in value.tolist())
-        return _readonly(value, dtype, "metadata array")
+        return readonly(value, dtype, "metadata array")
     if isinstance(value, Mapping):
         return MappingProxyType({str(key): _freeze(item) for key, item in value.items()})
     if isinstance(value, (list, tuple)):
@@ -90,7 +80,7 @@ class PeriodicSampledFields:
         if isinstance(dimension, bool) or int(dimension) not in (2, 3):
             raise ValueError("dimension must be 2 or 3.")
         dimension = int(dimension)
-        points = _readonly(coordinates, np.float64, "coordinates")
+        points = readonly(coordinates, np.float64, "coordinates")
         if points.ndim != 2 or points.shape[1] != dimension or points.shape[0] == 0:
             raise ValueError(f"coordinates must have shape (N, {dimension}).")
         if isinstance(values, Mapping):
@@ -106,27 +96,27 @@ class PeriodicSampledFields:
             name = _COMPONENTS.get(str(raw_name).strip().lower())
             if name is None:
                 raise ValueError(f"Unknown Maxwell component {raw_name!r}.")
-            component = _readonly(raw_values, np.complex128, f"field {name}")
+            component = readonly(raw_values, np.complex128, f"field {name}")
             if component.shape != (points.shape[0],):
                 raise ValueError(f"field {name} must have shape ({points.shape[0]},).")
             components[name] = component
         if not components:
             raise ValueError("At least one field component is required.")
 
-        native_points = _readonly(mesh_points, np.float64, "mesh_points")
-        native_cells = _readonly(mesh_cells, np.int64, "mesh_cells")
+        native_points = readonly(mesh_points, np.float64, "mesh_points")
+        native_cells = readonly(mesh_cells, np.int64, "mesh_cells")
         if native_points.ndim != 2 or native_points.shape[1] != dimension:
             raise ValueError(f"mesh_points must have shape (P, {dimension}).")
         if native_cells.ndim != 2 or native_cells.shape[1] != dimension + 1:
             raise ValueError(f"mesh_cells must have shape (M, {dimension + 1}).")
         if native_cells.size and (native_cells.min() < 0 or native_cells.max() >= native_points.shape[0]):
             raise ValueError("mesh_cells contains a point index outside mesh_points.")
-        owners = _readonly(sample_element_indices, np.int64, "sample_element_indices")
+        owners = readonly(sample_element_indices, np.int64, "sample_element_indices")
         if owners.shape != (points.shape[0],) or (owners.size and (owners.min() < 0 or owners.max() >= native_cells.shape[0])):
             raise ValueError("sample_element_indices must assign every sample to a mesh cell.")
         material_values = None
         if material is not None:
-            material_values = _readonly(material, np.complex128, "material")
+            material_values = readonly(material, np.complex128, "material")
             if material_values.shape[0] != points.shape[0]:
                 raise ValueError("material must have one leading entry per field sample.")
 
@@ -188,7 +178,7 @@ class PeriodicSampledFields:
 
 
 @dataclass(frozen=True, slots=True, eq=False)
-class PeriodicMode:
+class PeriodicMode(IndexedMode):
     neff: complex
     k0: float
     period: float
@@ -204,6 +194,9 @@ class PeriodicMode:
     pml_fraction: float = 0.0
     metadata: Mapping[str, Any] = field(default_factory=dict)
 
+    @property
+    def classification(self):
+        return self.metadata.get("classification")
     def __post_init__(self) -> None:
         if isinstance(self.index, bool) or int(self.index) < 0:
             raise ValueError("index must be nonnegative.")
@@ -214,7 +207,7 @@ class PeriodicMode:
         period = float(self.period)
         if not np.isfinite(k0) or k0 <= 0.0 or not np.isfinite(period) or period <= 0.0:
             raise ValueError("k0 and period must be finite and positive.")
-        coefficients = _readonly(self.coefficients, np.complex128, "coefficients")
+        coefficients = readonly(self.coefficients, np.complex128, "coefficients")
         if coefficients.ndim != 1 or coefficients.size == 0:
             raise ValueError("coefficients must be a nonempty vector.")
         for value, name in ((self.residual, "residual"), (self.gauss_residual, "gauss_residual"), (self.pml_fraction, "pml_fraction")):
@@ -244,10 +237,30 @@ class PeriodicMode:
         return complex(np.exp(-self.gamma * self.period))
 
     @property
+    def native_neff(self) -> complex:
+        """Index paired with the finite-element coefficients and pencil residual."""
+        return self.metadata.get("native_neff", self.neff)
+
+    @property
+    def native_fields(self):
+        """Sampled envelope in the gauge of the finite-element coefficients."""
+        return self._envelope_at(self.k0 * self.native_neff)
+
+    @property
     def folded_beta(self) -> complex:
-        reciprocal = 2.0 * np.pi / self.period
-        real = (self.beta.real + 0.5 * reciprocal) % reciprocal - 0.5 * reciprocal
-        return complex(real, self.beta.imag)
+        return fold(self.beta, self.period)
+
+    @property
+    def folded_fields(self):
+        """Periodic envelope in the first zone with unchanged physical E and H."""
+        return self._envelope_at(self.folded_beta)
+
+    def _envelope_at(self, beta):
+        if self.beta == beta:
+            return self.fields
+        z = self.fields.z - self.fields.mesh_points[:, -1].min()
+        factor = np.exp(-1j * (self.beta - beta) * z)
+        return replace(self.fields, values={k: factor*v for k,v in self.fields.values.items()})
 
     @property
     def folded_neff(self) -> complex:
@@ -263,7 +276,7 @@ class PeriodicMode:
 
 
 @dataclass(frozen=True, slots=True, init=False, eq=False)
-class PeriodicModeSet(ResultMixin, Sequence[PeriodicMode]):
+class PeriodicModeSet(ModeLookup, ResultMixin, Sequence[PeriodicMode]):
     modes: tuple[PeriodicMode, ...]
     frequency: float
     period: float
@@ -276,7 +289,7 @@ class PeriodicModeSet(ResultMixin, Sequence[PeriodicMode]):
             raise ValueError("modes must contain at least one PeriodicMode.")
         if int(dimension) not in (2, 3) or any(mode.fields.dimension != int(dimension) for mode in entries):
             raise ValueError("dimension must match every mode field.")
-        object.__setattr__(self, "modes", entries)
+        object.__setattr__(self, "modes", indexed_modes(entries))
         object.__setattr__(self, "frequency", float(frequency))
         object.__setattr__(self, "period", float(period))
         object.__setattr__(self, "dimension", int(dimension))
@@ -304,27 +317,27 @@ class PeriodicModeSet(ResultMixin, Sequence[PeriodicMode]):
 
     @property
     def neff(self) -> ComplexArray:
-        return _readonly([mode.neff for mode in self.modes], np.complex128, "neff")
+        return readonly([mode.neff for mode in self.modes], np.complex128, "neff")
 
     @property
     def beta(self) -> ComplexArray:
-        return _readonly([mode.beta for mode in self.modes], np.complex128, "beta")
+        return readonly([mode.beta for mode in self.modes], np.complex128, "beta")
 
     @property
     def gamma(self) -> ComplexArray:
-        return _readonly([mode.gamma for mode in self.modes], np.complex128, "gamma")
+        return readonly([mode.gamma for mode in self.modes], np.complex128, "gamma")
 
     @property
     def folded_beta(self) -> ComplexArray:
-        return _readonly([mode.folded_beta for mode in self.modes], np.complex128, "folded_beta")
+        return readonly([mode.folded_beta for mode in self.modes], np.complex128, "folded_beta")
 
     @property
     def folded_neff(self) -> ComplexArray:
-        return _readonly([mode.folded_neff for mode in self.modes], np.complex128, "folded_neff")
+        return readonly([mode.folded_neff for mode in self.modes], np.complex128, "folded_neff")
 
     @property
     def bloch_multiplier(self) -> ComplexArray:
-        return _readonly(
+        return readonly(
             [mode.bloch_multiplier for mode in self.modes], np.complex128, "bloch_multiplier"
         )
 

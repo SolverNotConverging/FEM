@@ -58,7 +58,7 @@ def curve_size_fields(gmsh, tolerance, scale, maximum, *, surfaces=False):
             parameters = np.linspace(lo[0], hi[0], 65)
         else:
             # Interior parameter samples avoid the singular poles of spheres.
-            axes = [np.linspace(a, b, 19)[1:-1] for a, b in zip(lo, hi)]
+            axes = [np.linspace(a, b, 19)[1:-1] for a, b in zip(lo, hi, strict=True)]
             parameters = np.stack(np.meshgrid(*axes), axis=-1).ravel()
         curvature = np.max(np.abs(gmsh.model.getCurvature(dim, tag, parameters)))
         if curvature <= 0:

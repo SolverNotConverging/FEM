@@ -1,7 +1,7 @@
 """Measure validated 3D periodic CPU/GPU solves on identical assembled meshes.
 
 Run with OPENBLAS_NUM_THREADS=1 and OMP_NUM_THREADS=1 for a reproducible
-single-threaded BLAS baseline. Meshing/assembly and field validation run on CPU.
+single-threaded BLAS baseline. Mesh generation and assembly run on CPU.
 """
 from __future__ import annotations
 
@@ -49,11 +49,18 @@ def make_solver(case, size_mm):
 
 
 def solve(solver, target, backend, modes):
-    return solver.solve(
-        backend=backend, num_modes=modes, neff_guess=target, max_refinements=0,
+    request, method = {
+        'cpu': ('scipy', 'sparse-shift-invert'),
+        'gpu': ('cuda-resident', 'cuda-resident-refined-arnoldi'),
+    }[backend]
+    result = solver.solve(
+        backend=request, num_modes=modes, neff_guess=target, max_refinements=0,
         eigensolver='sparse', eigensolver_tolerance=1e-8, max_iterations=3000,
-        residual_tolerance=1e-8, divergence_tolerance=1e-6,
+        residual_tolerance=1e-8, divergence_tolerance=1e-3,
     )
+    if result.metadata['backend'] != backend or result.metadata['eigensolver'] != method:
+        raise RuntimeError(f'Expected {method}, got {result.solve_info}')
+    return result
 
 
 def write_csv(path, rows):
@@ -97,7 +104,7 @@ def main():
         settings=vars(args) | {'output': str(args.output)},
         methodology='Warm runtime and per-configuration untimed solves; fresh factorization '
                      'per solve; alternating backend order; '
-                     'same assembled mesh; CPU ARPACK / device GPU refined Arnoldi; CPU field validation for both; '
+                     'same assembled mesh; SciPy ARPACK / resident CUDA refined Arnoldi; '
                      'total = mesh/assembly + median public solve time; no adaptive refinement.',
     )
     try:
@@ -132,6 +139,7 @@ def main():
                     samples.append(dict(
                         case=case, size_mm=size_mm, dofs=solver.system.ndofs,
                         backend=backend, repeat=repeat, solve_seconds=elapsed,
+                        method=result.metadata['eigensolver'], gauss_convention='amplitude',
                         max_residual=max(m.residual for m in result),
                         max_gauss=max(m.gauss_residual for m in result),
                         neff=json.dumps([[m.neff.real, m.neff.imag] for m in result]),
@@ -168,9 +176,9 @@ def main():
     axes = fig.subplots(1, 2)
     for case in args.cases:
         selected = [r for r in summary if r['case'] == case]
-        for ax, key in zip(axes, ('solve_speedup', 'total_speedup')):
+        for ax, key in zip(axes, ('solve_speedup', 'total_speedup'), strict=True):
             ax.semilogx([r['dofs'] for r in selected], [r[key] for r in selected], 'o-', label=case)
-    for ax, title in zip(axes, ('Public solve', 'Mesh + assembly + solve')):
+    for ax, title in zip(axes, ('Public solve', 'Mesh + assembly + solve'), strict=True):
         ax.axhline(1, color='black', linestyle='--', linewidth=1)
         ax.set(xlabel='Reduced physical DOF (companion size = 2 × DOF)',
                ylabel='CPU time / GPU time', title=title)

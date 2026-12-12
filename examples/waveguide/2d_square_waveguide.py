@@ -16,7 +16,7 @@ solver.mesh("Fine")
 modes = solver.solve(
     num_modes=24,
     direction="forward",
-    track_modes=True,
+    tracking=True,
     max_refinements=2,
     backend="cpu",
 )

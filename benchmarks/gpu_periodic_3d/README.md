@@ -47,9 +47,11 @@ guarantee on the longest mesh edge. Reports record the actual reduced DOF
 after PEC and signed periodic-edge constraints; companion dimension is twice
 that size. One forward mode is requested by default; `--modes` changes it.
 
-Both backends explicitly use sparse shift-invert with the same seed, target,
+The runner pins SciPy and resident CUDA and verifies the method in each
+result. Both paths use sparse shift-invert with the same seed, target,
 candidate count and tolerances (eigensolver 1e-8, QEP residual 1e-8, weak
-Gauss energy residual 1e-6). The 3D periodic implementation explicitly rejects
+Gauss amplitude 1e-3). The archived runs above used the equivalent squared
+Gauss limit of 1e-6. The 3D periodic implementation explicitly rejects
 SIBC/GoodConductor assignments, so those cases are unsupported and are not
 approximated as PEC. Outputs go to `outputs/benchmarks/gpu_periodic_3d/`.
 

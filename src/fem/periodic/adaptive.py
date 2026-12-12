@@ -6,6 +6,7 @@ from fem.adaptivity._volume import domain_residuals
 from fem.adaptivity.policy import maxwell_residual
 from fem.adaptivity import run_adaptive, validate_controls
 from .exceptions import ConfigurationError, SolverError
+from ._zone import first_zone
 
 
 def solve_periodic(solver, dimension, args, options, max_refinements, adaptive_tolerance, max_elements, max_dofs):
@@ -32,12 +33,12 @@ def solve_periodic(solver, dimension, args, options, max_refinements, adaptive_t
             system = solver._systems[mode.polarization] if dimension == 2 else solver.system
             magnetic_primary = dimension == 2 and system.polarization == "TM"
 
-            def estimator_material(cells, *coordinates):
+            def estimator_material(cells, *coordinates, system=system, magnetic_primary=magnetic_primary):
                 epsilon, mu = system.material_at.on_cells(
                     *(coordinate / solver.k0 for coordinate in coordinates), cells=cells)
                 return (mu, epsilon) if magnetic_primary else (epsilon, mu)
 
-            def fields(basis, coefficient):
+            def fields(basis, coefficient, *, mode=mode):
                 field = basis.interpolate(mode.coefficients)
                 eps, mu = coefficient(*basis.global_coordinates())
                 if dimension == 3:
@@ -86,8 +87,9 @@ def solve_periodic(solver, dimension, args, options, max_refinements, adaptive_t
                                    mesh.info.requested_maximum_edge, pairs, refinement_factor=solver._refinement_factor)
         return solver._mesh_impl(**settings, adaptive_sizes=sizes)
 
-    return run_adaptive(solver, lambda: solver._solve_modal_mesh(*args, **options), estimate,
+    result = run_adaptive(solver, lambda: solver._solve_modal_mesh(*args, **options), estimate,
                         refine,
                         max_refinements=max_refinements, adaptive_tolerance=adaptive_tolerance,
                         max_elements=max_elements, max_dofs=max_dofs,
                         error_type=ConfigurationError, retry_errors=(SolverError,), periodic=True)
+    return first_zone(solver, result) if options["selection"].brillouin_zone == "first" else result

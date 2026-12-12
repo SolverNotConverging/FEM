@@ -142,7 +142,7 @@ def cst_passes(project):
 
     def series(name):
         item = module.get_result_item(prefix + "\\" + name)
-        return dict(zip(item.get_xdata(), item.get_ydata()))
+        return dict(zip(item.get_xdata(), item.get_ydata(), strict=True))
 
     cells = series("Meshcells")
     matrices = [series(f"S-Parameters\\S{i},{j}") for i in (1, 2) for j in (1, 2)]
@@ -151,7 +151,7 @@ def cst_passes(project):
     sections = re.split(r"Adaptive mesh refinement pass \d+", log)[1:]
     if len(sections) != len(cells):
         raise ValueError("Pass counts differ between the solver log and the result tree.")
-    for (step, count), section in zip(sorted(cells.items()), sections):
+    for (step, count), section in zip(sorted(cells.items()), sections, strict=True):
         dofs = int(re.search(r"Degrees of freedom\s*:\s*(\d+)", section).group(1))
         status = "refine" if step != max(cells) else (
             "tolerance" if "desired accuracy limit is reached" in section else "stopped")
@@ -191,7 +191,7 @@ def main():
         previous = None
         for step, (cells, dofs, matrix, delta, status, bore) in enumerate(rows, 1):
             if previous is not None:
-                observed = max(abs(a-b) for a, b in zip(matrix, previous))
+                observed = max(abs(a-b) for a, b in zip(matrix, previous, strict=True))
                 if delta is None or abs(observed-delta) > 1e-7:
                     raise ValueError(f"Reported delta {delta} differs from S-matrix change {observed}.")
             writer.writerow([args.density, step, cells, dofs, delta, *matrix,

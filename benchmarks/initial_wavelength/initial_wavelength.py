@@ -38,7 +38,7 @@ def main():
         writer.writerows(rows)
     fig = Figure(figsize=(7.6, 3.6), layout="constrained")
     for ax, key, label in zip(fig.subplots(1, 2), ("relative_error", "field_dofs"),
-                              ("Relative observable error (%)", "Field DOFs")):
+                              ("Relative observable error (%)", "Field DOFs"), strict=True):
         for name in ("cylinder", "two-port"):
             case = [r for r in rows if r["case"] == name]
             ax.semilogy(["λ/6", "λ/4"], [r[key] * (100 if key == "relative_error" else 1) for r in case],

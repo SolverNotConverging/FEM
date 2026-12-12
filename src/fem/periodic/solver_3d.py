@@ -8,9 +8,11 @@ from fem.common.validation import positive_real as _positive_real
 from fem.common.validation import finite_complex as _finite_complex
 from fem.common import materials
 from .scene import PeriodicScene3D
-from ._pml_decay import MAX_RMS_RATIO, face_bands, rms_ratio
+from ._zone import in_window, search_target
 
 from fem.common.modal_sweep import ModalSolverMixin
+from fem.tracking.api import DEFAULT_SELECTION, ModeSelection, ModeTracking, resolve_selection
+from fem.tracking.selection import CODES, accept_direction, accept_pml, classify, face_bands, rms_ratio
 
 from dataclasses import asdict
 from typing import Literal
@@ -242,14 +244,6 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         mu = np.asarray(self.geometry.background.mu_r)
         return complex(np.sqrt(np.max(np.abs(epsilon)) * np.max(np.abs(mu))))
 
-    @staticmethod
-    def _direction_matches(mode_direction: str, requested: Direction) -> bool:
-        if requested == "all":
-            return True
-        if requested == "forward":
-            return mode_direction in ("forward", "right-decaying")
-        return mode_direction in ("backward", "left-decaying")
-
     def _field_data(
         self,
         system: PeriodicFEMSystem3D,
@@ -330,14 +324,10 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         data = self._field_data(system, full, neff)
         power = complex(data["power"])
         real_power = power.real
-        propagating = (
-            abs(power) > np.finfo(float).tiny
-            and abs(real_power) / abs(power) >= propagation_ratio_tolerance
-        )
+        direction, propagating = classify(power, neff, propagation_ratio_tolerance)
         if propagating:
             scale = 1.0 / np.sqrt(abs(real_power))
             normalization = "unit-power"
-            direction = "forward" if real_power > 0.0 else "backward"
             classification = "propagating"
         else:
             energy = float(data["energy_like"])
@@ -346,13 +336,6 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
             scale = 1.0 / np.sqrt(energy)
             normalization = "energy-like"
             classification = "evanescent"
-            tolerance = 1e-10 * max(1.0, abs(neff))
-            if neff.imag < -tolerance:
-                direction = "right-decaying"
-            elif neff.imag > tolerance:
-                direction = "left-decaying"
-            else:
-                direction = "indeterminate"
         full = np.asarray(full * scale, dtype=np.complex128)
         pivot = full[int(np.argmax(np.abs(full)))]
         if abs(pivot):
@@ -387,7 +370,7 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
             sample_element_indices=np.arange(system.mesh_data.elements.shape[0]),
             material=epsilon_samples.T,
             metadata={
-                "sampling": "element-barycentre",
+                "sampling": "cell-mean",
                 "time_convention": "exp(+1j*omega*t - 1j*k0*neff*z)",
                 "cell_epsilon_r": epsilon_samples.T,
                 "cell_mu_r": mu_samples.T,
@@ -416,28 +399,64 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
             },
         )
 
-    def solve(self, *, neff_guess: complex | None=None, num_modes: int=4, direction: Direction='forward', eigensolver: str="auto", backend: str="auto", eigensolver_tolerance: float=1e-10, residual_tolerance: float=1e-08, divergence_tolerance: float=1e-06, propagation_ratio_tolerance: float=0.001, max_pml_fraction: float | None=0.5, dense_linearization_limit: int=700, ncv: int | None=None, max_iterations: int | None=None, random_seed: int=0, max_refinements: int=2, adaptive_tolerance: float=0.05, max_elements: int | None=None, max_dofs: int | None=None):
-        """Solve and return modes with separate algebraic and adaptive controls."""
-        from fem.common.linalg import resolve_eigen_backend
-        backend = resolve_eigen_backend(backend)
+    def solve(
+        self, *,
+        frequency: float | None = None,
+        neff_guess: complex | None = None,
+        num_modes: int = 4,
+        direction: Direction = "forward",
+        eigensolver: str = "auto",
+        backend: str = "auto",
+        eigensolver_tolerance: float = 1e-10,
+        residual_tolerance: float = 1e-08,
+        divergence_tolerance: float = 1e-03,
+        propagation_ratio_tolerance: float = 0.001,
+        max_pml_fraction: float | None = 0.5,
+        dense_linearization_limit: int = 700,
+        ncv: int | None = None,
+        max_iterations: int | None = None,
+        random_seed: int = 0,
+        max_refinements: int = 2,
+        adaptive_tolerance: float = 0.05,
+        max_elements: int | None = None,
+        max_dofs: int | None = None,
+        selection: ModeSelection | None = None,
+        tracking: bool | ModeTracking = False,
+        reference=None,
+    ):
+        """Solve propagation modes, optionally continuing a previous mode set."""
         from .adaptive import solve_periodic
-        options = {'neff_guess': neff_guess, 'num_modes': num_modes, 'direction': direction, 'eigensolver': eigensolver, 'backend': backend, 'eigensolver_tolerance': eigensolver_tolerance, 'residual_tolerance': residual_tolerance, 'divergence_tolerance': divergence_tolerance, 'propagation_ratio_tolerance': propagation_ratio_tolerance, 'max_pml_fraction': max_pml_fraction, 'dense_linearization_limit': dense_linearization_limit, 'ncv': ncv, 'max_iterations': max_iterations, 'random_seed': random_seed}
-        return self._finish_result(solve_periodic(self, 3, (), options, max_refinements, adaptive_tolerance, max_elements, max_dofs))
-
+        selection = resolve_selection(selection, direction, propagation_ratio_tolerance, max_pml_fraction)
+        options = {
+            "neff_guess": neff_guess,
+            "num_modes": num_modes,
+            "eigensolver": eigensolver,
+            "backend": backend,
+            "eigensolver_tolerance": eigensolver_tolerance,
+            "residual_tolerance": residual_tolerance,
+            "divergence_tolerance": divergence_tolerance,
+            "dense_linearization_limit": dense_linearization_limit,
+            "ncv": ncv,
+            "max_iterations": max_iterations,
+            "random_seed": random_seed,
+        }
+        return self._solve_modes(
+            solve_periodic, options, (max_refinements, adaptive_tolerance, max_elements, max_dofs),
+            frequency=frequency, tracking=tracking, reference=reference, selection=selection,
+            periodic_dimension=3,
+        )
 
     def _solve_once(
         self,
         neff_guess: complex | None = None,
         num_modes: int | None = None,
         *,
-        direction: Direction = "forward",
+        selection: ModeSelection = DEFAULT_SELECTION,
         eigensolver: str | None = None,
         backend: str | None = None,
         eigensolver_tolerance: float = 1e-10,
         residual_tolerance: float = 1e-8,
-        divergence_tolerance: float = 1e-6,
-        propagation_ratio_tolerance: float = 1e-3,
-        max_pml_fraction: float | None = 0.5,
+        divergence_tolerance: float = 1e-3,
         dense_linearization_limit: int = 700,
         ncv: int | None = None,
         max_iterations: int | None = None,
@@ -446,20 +465,26 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         """Solve for validated modes nearest ``neff_guess``.
 
         ``divergence_tolerance`` applies to the dimensionless weak Gauss
-        *energy* residual returned by :meth:`PeriodicFEMSystem3D.divergence_residual`.
+        amplitude residual returned by :meth:`PeriodicFEMSystem3D.divergence_residual`.
         ``max_pml_fraction`` rejects modes dominated by transverse-PML energy;
         pass ``None`` to disable that filter explicitly.
         """
 
         system = self._require_system()
         requested = _positive_integer(num_modes, "num_modes")
-        if direction not in ("forward", "backward", "all"):
-            raise ConfigurationError("direction must be 'forward', 'backward', or 'all'.")
+        direction = selection.direction
+        propagation_ratio_tolerance = selection.propagation_ratio_tolerance
         method = str(eigensolver).strip().lower()
         if method not in ("auto", "dense", "sparse"):
             raise ConfigurationError("eigensolver must be 'auto', 'dense', or 'sparse'.")
-        from fem.common.linalg import resolve_eigen_backend
-        backend = resolve_eigen_backend(backend)
+        from fem.common.linalg import eigen_plan, resolve_eigen_backend
+        request = str(backend)
+        plan = eigen_plan(backend, dofs=system.ndofs, dimension=3,
+                          dense=method == "dense", modes=max(4 * requested, requested + 12),
+                          quadratic=True, ncv=ncv, nnz=system.A0.nnz + system.A1.nnz + system.A2.nnz)
+        backend = plan.backend
+        if request == "pardiso" and method == "auto":
+            method = "sparse"
         for value, name in (
             (eigensolver_tolerance, "eigensolver_tolerance"),
             (residual_tolerance, "residual_tolerance"),
@@ -467,17 +492,10 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
             (propagation_ratio_tolerance, "propagation_ratio_tolerance"),
         ):
             _positive_real(value, name)
-        if max_pml_fraction is None:
-            pml_limit = None
-        else:
-            if isinstance(max_pml_fraction, (bool, np.bool_)):
-                raise ConfigurationError("max_pml_fraction must lie in [0, 1] or be None.")
-            pml_limit = float(max_pml_fraction)
-            if not np.isfinite(pml_limit) or not 0.0 <= pml_limit <= 1.0:
-                raise ConfigurationError("max_pml_fraction must lie in [0, 1] or be None.")
         target = self._default_guess() if neff_guess is None else _finite_complex(
             neff_guess, "neff_guess"
         )
+        target = search_target(self, target, selection)
         dense_linearization_limit = _positive_integer(
             dense_linearization_limit, "dense_linearization_limit", 4
         )
@@ -498,12 +516,13 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
             raise ConfigurationError("The gpu backend supports sparse eigensolving; choose eigensolver='sparse' or 'auto'.")
         if backend in ('gpu', 'hybrid'):
             from ._gpu_resident import solve_resident
-            return solve_resident(self, system, backend=backend, target=target, requested=requested, direction=direction,
+            return solve_resident(self, system, plan=plan, requested_backend=request, target=target, requested=requested, direction=direction,
                 eigensolver_tolerance=eigensolver_tolerance, residual_tolerance=residual_tolerance,
                 divergence_tolerance=divergence_tolerance,
-                propagation_ratio_tolerance=propagation_ratio_tolerance, pml_limit=pml_limit,
+                selection=selection,
                 ncv=ncv, max_iterations=max_iterations, random_seed=random_seed)
         if resolved_method == "dense":
+            backend = resolve_eigen_backend("scipy")
             values, vectors, _, method_name = _dense_candidates(system, target, candidate_count)
         else:
             values, vectors, _, method_name = _sparse_candidates(
@@ -522,6 +541,8 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         rejected_residual = rejected_gauss = rejected_pml = rejected_direction = 0
         pml_bands = face_bands(self, system.basis)
         for value, raw in zip(values, vectors.T, strict=True):
+            if not in_window(self, value, target, selection):
+                continue
             norm = float(np.linalg.norm(raw))
             if not np.isfinite(value) or norm <= np.finfo(float).tiny:
                 continue
@@ -562,13 +583,10 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
                 )
             except SolverError:
                 continue
-            if pml_limit is not None and mode.pml_fraction > pml_limit:
+            if not accept_pml(mode.pml_fraction, mode.metadata.get("pml_rms_ratio", 0.), selection):
                 rejected_pml += 1
                 continue
-            if mode.metadata.get("pml_rms_ratio", 0.) > MAX_RMS_RATIO:
-                rejected_pml += 1
-                continue
-            if not self._direction_matches(mode.direction, direction):
+            if not accept_direction(CODES[mode.direction], selection):
                 rejected_direction += 1
                 continue
             accepted.append(mode)
@@ -588,10 +606,13 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
             period=self.period,
             dimension=3,
             metadata={
+                "requested_backend": request, **plan.diagnostics(), "gauss_convention": "amplitude",
                 "backend": backend,
+                "ndofs": system.full_size, "quadrature_order": system.quadrature_order,
                 "eigensolver": method_name,
                 "neff_guess": target,
                 "requested_direction": direction,
+                "brillouin_zone": selection.brillouin_zone,
                 "mesh": asdict(self.mesh_data.info),
                 "element_order": self.mesh_data.info.element_order,
                 "mesh_element_tags": self.mesh_data.element_tags,

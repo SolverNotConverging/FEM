@@ -1,6 +1,7 @@
 """Driven three-dimensional edge-element antenna model with multimode wave ports."""
 
 from dataclasses import dataclass, replace
+from collections.abc import Mapping
 
 import numpy as np
 from scipy.sparse import bmat, eye, hstack, vstack
@@ -11,19 +12,21 @@ from skfem.helpers import curl, dot
 
 from fem.common import materials, shapes
 from fem.common.constants import C_0, ETA_0
+from fem.tracking.api import ModeSelection, ModeTracking, resolve_tracking, resolve_selection
 from fem.common.discretization import DEFAULT_QUADRATURE_ORDER, field_orders
 from fem.adaptivity import run_adaptive
 from fem.adaptivity.driven import AbsorberCheck, driven_residual
 from fem.common._mesh_sizing import mesh_preset
 from fem.common.contracts import bounds
 from fem.common.errors import ConfigurationError, GeometryError, SolverError
-from fem.common.linalg import DIRECT_SOLVE_METHODS, accelerated_solve, resolve_backend
+from fem.common.diagnostics import check_linear_solution
+from fem.common.linalg import DIRECT_SOLVE_METHODS, accelerated_solve, direct_plan
 from fem.common.materials import bulk_values
 from fem.common.radiation_pml import shell_matrix
 from fem.common.progress import adaptation_samples, frequency_steps, report_system
 from fem.common.tet_hcurl import conductor_current, tetrahedral_element
 from fem.common.validation import finite_real, positive_integer, positive_real, real_array
-from fem.scattering.meshing import RadiationBoxSolver, build_mesh
+from fem.mesh.radiation import RadiationBoxSolver, build_mesh
 
 from .farfield import HuygensSurface
 from .ports import DiscretePort, WaveguidePort
@@ -88,7 +91,7 @@ class AntennaSolver3D(RadiationBoxSolver):
         self._configure_pml(pml_thickness, pml_layers)
         self._ranges = tuple(
             bounds(value, f"{axis}_range")
-            for axis, value in zip("xyz", (x_range, y_range, z_range))
+            for axis, value in zip("xyz", (x_range, y_range, z_range), strict=True)
         )
         self._regions = []
         self._refinements = []
@@ -135,10 +138,15 @@ class AntennaSolver3D(RadiationBoxSolver):
         cross_section,
         mode=1,
         num_modes=None,
+        polarization_axis=None,
         amplitude=1.0,
         phase_deg=0.0,
     ):
-        """Assign a numerical wave port. Mode 1 is the highest effective-index forward mode."""
+        """Assign a wave port, retaining close partners of the requested channels.
+
+        A transverse direction (u, v) orients the first member of a fundamental
+        pair in the two remaining Cartesian axes, in their natural order.
+        """
         self._validate_port(name, axis)
         if not isinstance(cross_section, shapes.Shape) or cross_section.dimension != 2:
             raise GeometryError("cross_section must be a 2D aperture shape.")
@@ -146,6 +154,11 @@ class AntennaSolver3D(RadiationBoxSolver):
         count = rank if num_modes is None else positive_integer(num_modes, "num_modes")
         if rank > count:
             raise ConfigurationError("Selected mode exceeds num_modes.")
+        if polarization_axis is not None:
+            axis_values = real_array(polarization_axis, "polarization_axis")
+            if axis_values.shape != (2,) or not np.linalg.norm(axis_values):
+                raise ConfigurationError("polarization_axis must be a nonzero pair of transverse components.")
+            polarization_axis = tuple(axis_values / np.linalg.norm(axis_values))
         port = WaveguidePort(
             name,
             axis,
@@ -154,6 +167,7 @@ class AntennaSolver3D(RadiationBoxSolver):
             count,
             rank,
             *_drive(amplitude, phase_deg),
+            polarization_axis,
         )
         self._check_geometry_clearance(port.bounds)
         self._ports[name] = port
@@ -169,14 +183,27 @@ class AntennaSolver3D(RadiationBoxSolver):
         self._ports[name] = port
         self._mesh = self.mesh_data = self.result = None
 
-    def solve_port_modes(self, *, port, frequency=None, backend="cpu"):
+    def solve_port_modes(self, *, port, frequency=None, backend="cpu",
+                         tracking: bool | ModeTracking=False, reference=None, selection: ModeSelection | None=None):
         """Compute the selected port's 2D ModeSet for inspection before a driven solve."""
         if not isinstance(self._ports.get(port), WaveguidePort):
             raise ConfigurationError(f"Expected a waveguide port, got {port!r}.")
+        config = resolve_tracking(tracking,reference)
+        selection = resolve_selection(selection)
+        if selection.direction != "forward":
+            raise ConfigurationError("Port modes use the forward direction relative to the reference plane.")
         f = self.frequency if frequency is None else positive_real(frequency, "frequency")
         _, _, sections, _ = self._prepare(f)
         from fem.common.linalg import resolve_eigen_backend
-        return sections[port].solve_modes(f, self._properties(), resolve_eigen_backend(backend))
+        return sections[port].solve_modes(f, self._properties(), resolve_eigen_backend(backend),
+                                          reference=reference, tracking=config, selection=selection)
+
+    def _port_tracking(self, tracking, reference):
+        if reference is not None:
+            if not isinstance(reference, Mapping) or any(
+                not isinstance(self._ports.get(name), WaveguidePort) for name in reference):
+                raise ConfigurationError("reference must map named waveguide ports to port mode sets.")
+        return resolve_tracking(tracking,reference)
 
     def set_excitation(self, *, port, amplitude, phase_deg=0.0):
         """Set the incident power-wave magnitude in sqrt(W) and phase in degrees."""
@@ -319,16 +346,20 @@ class AntennaSolver3D(RadiationBoxSolver):
         return basis, basis.complement_dofs(fixed), sections, conductors
 
     def _adapt_frequency(self, frequency, selected, max_refinements, adaptive_tolerance,
-                         max_elements, max_dofs, pml_tolerance, pml_observable, max_pml_refinements):
+                         max_elements, max_dofs, pml_tolerance, pml_observable, max_pml_refinements,
+                         tracking=None, reference=None):
         prepared = None
         check = self._s_parameter_check
         if adaptive_tolerance is None:
             adaptive_tolerance = check.tolerance if check is not None else .02
 
         def solve_once():
-            nonlocal prepared
+            nonlocal prepared, reference
             prepared = self._prepare(frequency)
-            self.result = self._solve(frequency, selected, *prepared, estimate=True)
+            self.result = self._solve(frequency, selected, *prepared, estimate=True,
+                                      reference=reference, tracking=tracking)
+            if tracking is not None:
+                reference = self.result.port_modes
             return self.result
 
         absorber = AbsorberCheck(adaptive_tolerance if pml_tolerance is None else pml_tolerance,
@@ -342,22 +373,24 @@ class AntennaSolver3D(RadiationBoxSolver):
 
     def solve(self, *, backend="auto", max_refinements=8, adaptive_tolerance=None,
               max_elements=None, max_dofs=None, pml_tolerance=None, pml_observable=None,
-              max_pml_refinements=3):
+              max_pml_refinements=3, tracking: bool | ModeTracking=False, reference=None):
         """Adapt against all independent port excitations, then report their coherent superposition."""
         self.result, _ = self._adapt_frequency(
-            self.frequency, resolve_backend(backend), max_refinements, adaptive_tolerance,
-            max_elements, max_dofs, pml_tolerance, pml_observable, max_pml_refinements
+            self.frequency, backend, max_refinements, adaptive_tolerance,
+            max_elements, max_dofs, pml_tolerance, pml_observable, max_pml_refinements,
+            self._port_tracking(tracking, reference), reference
         )
         return self.result
 
     def sweep(self, *, frequencies, backend="auto", max_refinements=8, adaptive_tolerance=None,
               max_elements=None, max_dofs=None, pml_tolerance=None, pml_observable=None,
-              max_pml_refinements=3, adaptation_frequencies=None):
+              max_pml_refinements=3, adaptation_frequencies=None, tracking: bool | ModeTracking=False, reference=None):
         """Adapt at representative frequencies and evaluate all ports on the final shared mesh."""
+        tracking = self._port_tracking(tracking,reference)
         fs = real_array(frequencies, "frequencies")
         if fs.ndim != 1 or not len(fs) or (fs <= 0).any() or (np.diff(fs) <= 0).any():
             raise ConfigurationError("Sweep frequencies must be positive and strictly increasing.")
-        selected = resolve_backend(backend)
+        selected = backend
         from fem.adaptivity.policy import validate_controls
         remaining, _ = validate_controls(max_refinements, adaptive_tolerance if adaptive_tolerance is not None else .02,
                                          ConfigurationError)
@@ -369,24 +402,29 @@ class AntennaSolver3D(RadiationBoxSolver):
             budget = max(1, remaining // (len(samples) - index))
             self._ensure_mesh(fs[-1])
             preliminary, _ = self._adapt_frequency(frequency, selected, budget, adaptive_tolerance, max_elements,
-                                                    max_dofs, pml_tolerance, pml_observable, max_pml_refinements)
+                                                    max_dofs, pml_tolerance, pml_observable, max_pml_refinements,
+                                                    tracking, reference)
             remaining -= len(preliminary.solve_info["adaptive_history"]) - 1
             max_pml_refinements -= sum(step["status"] == "pml_refine" for step in preliminary.solve_info["adaptive_history"])
             adapted.append(float(frequency))
         adapted.append(float(fs[-1]))
         lower = []
-        for frequency in frequency_steps(fs):
+        for frequency in frequency_steps(fs, descending=tracking is not None):
             if frequency == fs[-1]:
                 highest, prepared = self._adapt_frequency(
                     frequency, selected, remaining, adaptive_tolerance, max_elements, max_dofs,
-                    pml_tolerance, pml_observable, max_pml_refinements)
+                    pml_tolerance, pml_observable, max_pml_refinements, tracking, reference)
                 highest.metadata["mesh_adaptation_frequency"] = frequency
                 highest.metadata["mesh_adaptation_frequencies"] = adapted
             else:
-                case = self._solve(frequency, selected, *prepared)
+                previous = lower[-1] if lower else highest
+                case = self._solve(frequency, selected, *prepared,
+                                   reference=previous.port_modes if tracking is not None else None, tracking=tracking)
                 case.metadata["mesh_adaptation_frequency"] = highest.frequency
                 case.metadata["mesh_adaptation_frequencies"] = adapted
                 lower.append(case)
+        if tracking is not None:
+            lower.reverse()
         self.result = AntennaSweep((*lower, highest))
         return self.result
 
@@ -396,7 +434,11 @@ class AntennaSolver3D(RadiationBoxSolver):
             for _, m in self._regions
         ]
 
-    def _solve(self, frequency, backend, basis, free, sections, conductors, *, estimate=False):
+    def _solve(self, frequency, backend, basis, free, sections, conductors, *, estimate=False,
+               reference=None, tracking=None):
+        from time import perf_counter
+        start = perf_counter()
+        request = backend
         k = 2 * np.pi * frequency / C_0
         quadrature = self._mesh_orders["quadrature_order"]
         tags = self.mesh_data.metadata["element_tags"]
@@ -428,6 +470,8 @@ class AntennaSolver3D(RadiationBoxSolver):
             natural_walls.append((facets, ratio))
 
         ports = tuple(self._ports.values())
+        plan = direct_plan(request, dofs=len(free), dimension=3, rhs=len(ports), nnz=matrix.nnz)
+        backend = plan.backend
         rhs = np.zeros((basis.N, len(ports)), dtype=complex)
         outputs = {}
         port_modes, flux_operators = {}, {}
@@ -445,7 +489,9 @@ class AntennaSolver3D(RadiationBoxSolver):
                 outputs[port.name, port.mode] = voltage.T / scale
                 continue
             port_backend = "cpu" if backend in ("hybrid", "gpu") else backend
-            modes = section.solve_modes(frequency, props, port_backend)
+            modes = section.solve_modes(frequency, props, port_backend,
+                                        reference=reference.get(port.name) if reference is not None else None,
+                                        tracking=tracking)
             if modes[port.mode - 1].metadata["classification"] != "propagating":
                 raise ConfigurationError(
                     f"{port.name} mode {port.mode} is below cutoff at {frequency:g} Hz."
@@ -487,6 +533,7 @@ class AntennaSolver3D(RadiationBoxSolver):
             solutions = accelerated_solve(reduced, reduced_rhs, backend)
         if not np.isfinite(solutions).all():
             raise SolverError(f"Nonfinite antenna solution at {frequency:g} Hz.")
+        errors = check_linear_solution(reduced, solutions, reduced_rhs)
         solutions = solutions[:len(free)]
         incident = np.array([p.drive for p in ports])
         coeff = np.zeros(basis.N, dtype=complex)
@@ -563,8 +610,10 @@ class AntennaSolver3D(RadiationBoxSolver):
             current,
             float(accepted),
             {
-                "backend": backend,
-                "ndofs": basis.N,
+                "backend": backend, "requested_backend": str(request), **plan.diagnostics(),
+                "linear_backward_errors": errors, "solve_seconds": perf_counter() - start,
+                "ndofs": basis.N, "element_order": self._mesh_orders["element_order"],
+                "quadrature_order": quadrature,
                 "reference_impedances": {
                     p.name: p.impedance for p in ports if isinstance(p, DiscretePort)
                 },

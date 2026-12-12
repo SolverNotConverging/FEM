@@ -310,6 +310,13 @@ def test_shared_viewer_switches_fields_and_rcs(dim, polarization, tmp_path, drag
         assert fields == [viewer._component.itemText(i) for i in range(viewer._component.count())]
         for component in fields:
             viewer._component.setCurrentText(component)
+            if component == "RCS":
+                from PySide6.QtTest import QTest
+                for _ in range(1000):
+                    if not viewer._pattern_poll.isActive():
+                        break
+                    QTest.qWait(10)
+                assert not viewer._pattern_poll.isActive()
             assert viewer._status.currentMessage() == ""
             if component == "RCS":
                 assert not viewer._quantity.isEnabled() and not viewer._mesh.isEnabled()

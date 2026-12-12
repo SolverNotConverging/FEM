@@ -13,7 +13,8 @@ class PeriodicSceneMixin(SceneMixin):
             raise GeometryError('Shape must match the solver dimension.')
         shape = record.shape
         spans = [getattr(self, axis+'_range') for axis in self._physical_axes]
-        outside = any(lo < span[0] or hi > span[1] for lo, hi, span in zip(shape.bounds[::2], shape.bounds[1::2], spans))
+        bounds = zip(shape.bounds[::2], shape.bounds[1::2], spans, strict=True)
+        outside = any(lo < span[0] or hi > span[1] for lo, hi, span in bounds)
         if outside:
             if not record.clip:
                 raise GeometryError('Geometry lies outside the solver domain; use clip=True explicitly.')

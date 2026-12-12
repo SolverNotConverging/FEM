@@ -3,19 +3,17 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from threading import Lock
-from uuid import uuid4
 
 import numpy as np
-from fem.common._mesh_sizing import append_size_view, curve_size_fields, size_view
 from numpy.typing import NDArray
 from skfem import MeshLine, MeshTri
 
+from fem.mesh.gmsh_session import gmsh_session
+
+from ._mesh_domain import PlanarDomain, build_domain
+from ._mesh_sizing import apply_sizing, validate_sizing
 from .exceptions import MeshError
-from .geometry import Circle, GeometryModel1D, GeometryModel2D, Interval, Polygon, Rectangle
-
-
-_GMSH_LOCK = Lock()
+from .geometry import GeometryModel1D, GeometryModel2D, Interval
 
 
 @dataclass(frozen=True, slots=True)
@@ -40,7 +38,6 @@ class FEMMesh1D:
     geometry_revision: int
     element_tags: NDArray[np.int32] | None = None
     physical_names: dict[int, str] | None = None
-
 
     def __post_init__(self):
         if self.element_tags is not None and len(self.element_tags) != self.mesh.nelements:
@@ -206,82 +203,76 @@ def discretize_1d(
     )
 
 
-def _add_occ_shape(gmsh: object, shape: object, origin: tuple[float, float], scale: float) -> tuple[int, int]:
-    from fem.common.shapes import Shape
-    from fem.common._occ import add_shape
-    if isinstance(shape, Shape):
-        return add_shape(gmsh, shape, origin, scale)
-    occ = gmsh.model.occ
-    x0, y0 = origin
-    if isinstance(shape, Rectangle):
-        return (
-            2,
-            occ.addRectangle(
-                (shape.x[0] - x0) * scale,
-                (shape.y[0] - y0) * scale,
-                0.0,
-                (shape.x[1] - shape.x[0]) * scale,
-                (shape.y[1] - shape.y[0]) * scale,
-            ),
-        )
-    if isinstance(shape, Circle):
-        outer = occ.addDisk(
-            (shape.center[0] - x0) * scale,
-            (shape.center[1] - y0) * scale,
-            0.0,
-            shape.radius * scale,
-            shape.radius * scale,
-        )
-        if shape.inner_radius is None:
-            return 2, outer
-        inner = occ.addDisk(
-            (shape.center[0] - x0) * scale,
-            (shape.center[1] - y0) * scale,
-            0.0,
-            shape.inner_radius * scale,
-            shape.inner_radius * scale,
-        )
-        cut, _ = occ.cut([(2, outer)], [(2, inner)], removeObject=True, removeTool=True)
-        if len(cut) != 1:
-            raise MeshError("Gmsh could not construct the annular material region.")
-        return cut[0]
-    if isinstance(shape, Polygon):
-        points = [occ.addPoint((x - x0) * scale, (y - y0) * scale, 0.0) for x, y in shape.points]
-        lines = [occ.addLine(points[i], points[(i + 1) % len(points)]) for i in range(len(points))]
-        return 2, occ.addPlaneSurface([occ.addCurveLoop(lines)])
-    raise MeshError(f"Unsupported Gmsh shape {type(shape).__name__}.")
-
-
 def _edge_extrema(points: NDArray[np.float64], triangles: NDArray[np.int64]) -> tuple[float, float]:
     pairs = np.concatenate((triangles[:, [0, 1]], triangles[:, [1, 2]], triangles[:, [2, 0]]))
     lengths = np.linalg.norm(points[pairs[:, 0]] - points[pairs[:, 1]], axis=1)
     return float(lengths.min()), float(lengths.max())
 
 
-def _material_wavenumber_scale(material: object) -> float:
-    """Return a conservative local ``k/k0`` proxy for a diagonal material."""
+def _triangle_tags(gmsh, domain: PlanarDomain, gmsh_element_tags):
+    """Recover material IDs in the global triangle order returned by Gmsh."""
+    material_by_element: dict[int, int] = {}
+    for entity, material_tag in domain.surface_tags.items():
+        _, tags_by_type, _ = gmsh.model.mesh.getElements(2, entity)
+        for tags_for_entity in tags_by_type:
+            material_by_element.update(
+                (int(element), material_tag) for element in tags_for_entity
+            )
+    try:
+        return np.fromiter(
+            (material_by_element[int(element)] for element in gmsh_element_tags),
+            dtype=np.int32,
+            count=len(gmsh_element_tags),
+        )
+    except KeyError as exc:
+        raise MeshError("Gmsh lost a material surface association during meshing.") from exc
 
-    epsilon = np.asarray(material.eps_r, dtype=np.complex128)  # type: ignore[attr-defined]
-    permeability = np.asarray(material.mu_r, dtype=np.complex128)  # type: ignore[attr-defined]
-    return float(
-        np.sqrt(np.max(np.abs(epsilon)) * np.max(np.abs(permeability)))
-    )
+
+def _exposed_edges(gmsh, domain: PlanarDomain, lookup):
+    """Map exposed Gmsh line elements to their exact CAD boundary owners."""
+    exposed = gmsh.model.getBoundary([(2, tag) for tag in domain.surface_tags],
+                                     combined=True, oriented=False)
+    boundary_edges = {}
+    for _, curve in exposed:
+        owner = domain.conductors.get(curve)
+        _, lines = gmsh.model.mesh.getElementsByType(1, curve)
+        for a, b in np.asarray(lines).reshape(-1, 2):
+            edge = tuple(sorted((lookup[int(a)], lookup[int(b)])))
+            boundary_edges[edge] = owner
+    return boundary_edges
 
 
-def _surface_curves(
-    gmsh: object,
-    surfaces: set[int],
-    solve_surfaces: set[int],
-) -> list[int]:
-    """Find curves on the boundary of a selected set of solve surfaces."""
+def _extract_mesh(gmsh, domain: PlanarDomain, origin, scale):
+    """Convert normalized CAD coordinates back to metres before closing the session."""
+    node_tags, coordinates, _ = gmsh.model.mesh.getNodes()
+    points = np.asarray(coordinates, dtype=float).reshape(-1, 3)[:, :2] / scale
+    points += np.asarray(origin)
+    gmsh_element_tags, connectivity = gmsh.model.mesh.getElementsByType(2)
+    if len(gmsh_element_tags) == 0:
+        raise MeshError("Gmsh generated no first-order triangular elements.")
+    lookup = {int(tag): index for index, tag in enumerate(node_tags)}
+    raw = np.asarray(connectivity, dtype=np.int64).reshape(-1, 3)
+    triangles = np.fromiter(
+        (lookup[int(tag)] for tag in raw.ravel()),
+        dtype=np.int64,
+        count=raw.size,
+    ).reshape(-1, 3)
+    material_tags = _triangle_tags(gmsh, domain, gmsh_element_tags)
+    boundary_edges = _exposed_edges(gmsh, domain, lookup)
+    return points, triangles, material_tags, boundary_edges
 
-    curves: list[int] = []
-    for _, curve in gmsh.model.getEntities(1):
-        upward, _ = gmsh.model.getAdjacencies(1, curve)
-        adjacent = {int(entity) for entity in upward if int(entity) in solve_surfaces}
-        if adjacent & surfaces and (adjacent - surfaces or len(adjacent) == 1):
-            curves.append(int(curve))
-    return curves
+
+def _facet_tags(mesh, boundary_edges, outer_boundary):
+    kinds: dict[str, list[int]] = {"outer_pec": [], "outer_pmc": []}
+    for facet in mesh.boundary_facets():
+        edge = tuple(sorted(mesh.facets[:, facet]))
+        if edge not in boundary_edges:
+            raise MeshError(f"Boundary facet {facet} has no exposed OCC curve.")
+        owner = boundary_edges[edge]
+        names = {f"outer_{outer_boundary}"} if owner is None else {owner.name, owner.kind}
+        for name in names:
+            kinds.setdefault(name, []).append(int(facet))
+    return {name: np.asarray(values, dtype=np.int64) for name, values in kinds.items()}
 
 
 def discretize_2d(
@@ -316,617 +307,56 @@ def discretize_2d(
         raise MeshError("The 2D backend supports element_order=1 or 2.")
     width = geometry.x_span[1] - geometry.x_span[0]
     height = geometry.y_span[1] - geometry.y_span[0]
-    if isinstance(max_element_size, (bool, np.bool_)):
-        raise MeshError("max_element_size must be finite and positive.")
-    if resolution is not None:
-        if isinstance(resolution, (str, bytes)):
-            raise MeshError("resolution must be a two-entry integer tuple.")
-        try:
-            entries = tuple(resolution)
-        except TypeError as exc:
-            raise MeshError("resolution must be a two-entry integer tuple.") from exc
-        if len(entries) != 2:
-            raise MeshError("resolution must be a two-entry integer tuple.")
-        parsed: list[int] = []
-        for value in entries:
-            if (
-                isinstance(value, (bool, np.bool_, str, bytes))
-                or not np.isscalar(value)
-            ):
-                raise MeshError("resolution entries must be finite integers.")
-            try:
-                numeric = float(value)
-            except (TypeError, ValueError, OverflowError) as exc:
-                raise MeshError("resolution entries must be finite integers.") from exc
-            if not np.isfinite(numeric) or numeric != int(numeric):
-                raise MeshError("resolution entries must be finite integers.")
-            parsed.append(int(numeric))
-        nx, ny = parsed
-        if nx < 2 or ny < 2:
-            raise MeshError("both resolution entries must be at least two.")
-        resolution_size = min(width / nx, height / ny)
-        max_element_size = (
-            resolution_size
-            if max_element_size is None
-            else min(float(max_element_size), resolution_size)
-        )
-    if max_element_size is None:
-        max_element_size = min(width, height) / 24.0
-    maximum = float(max_element_size)
-    if not np.isfinite(maximum) or maximum <= 0.0:
-        raise MeshError("max_element_size must be finite and positive.")
-    if not isinstance(material_aware, (bool, np.bool_)):
-        raise MeshError("material_aware must be a boolean.")
-    if (
-        isinstance(wavelength_elements, (bool, np.bool_))
-        or int(wavelength_elements) != wavelength_elements
-        or wavelength_elements < 4
-    ):
-        raise MeshError("wavelength_elements must be an integer of at least four.")
-    wavelength_count = int(wavelength_elements)
-    if vacuum_wavenumber is not None:
-        k0 = float(vacuum_wavenumber)
-        if not np.isfinite(k0) or k0 <= 0.0:
-            raise MeshError("vacuum_wavenumber must be finite and positive.")
-    else:
-        k0 = None
-    if interface_refinement is not None:
-        if isinstance(interface_refinement, (bool, np.bool_)):
-            raise MeshError("interface_refinement must be in (0, 1] or None.")
-        interface_factor = float(interface_refinement)
-        if not np.isfinite(interface_factor) or not 0.0 < interface_factor <= 1.0:
-            raise MeshError("interface_refinement must be in (0, 1] or None.")
-    else:
-        interface_factor = None
-    if interface_refinement_width is not None:
-        if isinstance(interface_refinement_width, (bool, np.bool_)):
-            raise MeshError("interface_refinement_width must be finite and positive.")
-        interface_width = float(interface_refinement_width)
-        if not np.isfinite(interface_width) or interface_width <= 0.0:
-            raise MeshError("interface_refinement_width must be finite and positive.")
-        if interface_factor is None:
-            raise MeshError(
-                "interface_refinement_width requires interface_refinement."
-            )
-    else:
-        interface_width = None
-    if boundary_refinement is not None:
-        if isinstance(boundary_refinement, (bool, np.bool_)):
-            raise MeshError("boundary_refinement must be in (0, 1] or None.")
-        boundary_factor = float(boundary_refinement)
-        if not np.isfinite(boundary_factor) or not 0.0 < boundary_factor <= 1.0:
-            raise MeshError("boundary_refinement must be in (0, 1] or None.")
-    else:
-        boundary_factor = None
-    if boundary_refinement_width is not None:
-        if isinstance(boundary_refinement_width, (bool, np.bool_)):
-            raise MeshError("boundary_refinement_width must be finite and positive.")
-        boundary_width = float(boundary_refinement_width)
-        if not np.isfinite(boundary_width) or boundary_width <= 0.0:
-            raise MeshError("boundary_refinement_width must be finite and positive.")
-        if boundary_factor is None:
-            raise MeshError(
-                "boundary_refinement_width requires boundary_refinement."
-            )
-    else:
-        boundary_width = None
-    refinement_scale = float(_refinement_scale)
-    if not np.isfinite(refinement_scale) or refinement_scale <= 0.0:
-        raise MeshError("internal refinement scale must be finite and positive.")
-
+    sizing = validate_sizing(
+        width, height, max_element_size=max_element_size, resolution=resolution,
+        material_aware=material_aware, vacuum_wavenumber=vacuum_wavenumber,
+        wavelength_elements=wavelength_elements, interface_refinement=interface_refinement,
+        interface_refinement_width=interface_refinement_width,
+        boundary_refinement=boundary_refinement, boundary_refinement_width=boundary_refinement_width,
+        refinement_scale=_refinement_scale,
+    )
     try:
         import gmsh
     except Exception as exc:  # pragma: no cover - installation dependent
-        raise MeshError("Gmsh could not be imported; install the fem.waveguide dependencies.") from exc
+        raise MeshError("Gmsh could not be imported. Install the fem.waveguide dependencies.") from exc
 
-    xmin, xmax = geometry.x_span
-    ymin, ymax = geometry.y_span
+    origin = (geometry.x_span[0], geometry.y_span[0])
     scale = 1.0 / max(width, height)
-    changed_option_names = (
-        "General.Terminal",
-        "Mesh.MeshSizeMax",
-        "Mesh.MeshSizeMin",
-        "Mesh.MeshSizeExtendFromBoundary",
-        "Mesh.MeshSizeFromPoints",
-        "Mesh.MeshSizeFromCurvature",
-        "Mesh.Algorithm",
-    )
-    with _GMSH_LOCK:
-        owned = not bool(gmsh.isInitialized())
-        if owned:
-            gmsh.initialize()
-        previous_options = (
-            {}
-            if owned
-            else {
-                name: float(gmsh.option.getNumber(name))
-                for name in changed_option_names
-            }
-        )
-        previous_model = "" if owned else str(gmsh.model.getCurrent())
-        model_name = f"fem_modes_{uuid4().hex}"
-        model_added = False
-        view = None
+    with gmsh_session(gmsh):
         try:
-            gmsh.option.setNumber("General.Terminal", 0)
-            gmsh.model.add(model_name)
-            model_added = True
-            occ = gmsh.model.occ
-
-            # Rectangular partitions force material and PML interfaces into the
-            # mesh before curved regions are fragmented into those cells.
-            xcuts = {xmin, xmax}
-            ycuts = {ymin, ymax}
-            pml_x, pml_y = geometry.pml_interfaces()
-            xcuts.update(pml_x)
-            ycuts.update(pml_y)
-            mesh_items = (
-                *geometry.regions,
-                *geometry.boundaries,
-                *geometry.refinements,
-            )
-            for item in mesh_items:
-                if isinstance(item.shape, Rectangle):
-                    xcuts.update(item.shape.x)
-                    ycuts.update(item.shape.y)
-            xs = sorted(value for value in xcuts if xmin <= value <= xmax)
-            ys = sorted(value for value in ycuts if ymin <= value <= ymax)
-            base_cells: list[tuple[int, int]] = []
-            for ix in range(len(xs) - 1):
-                for iy in range(len(ys) - 1):
-                    base_cells.append(
-                        (
-                            2,
-                            occ.addRectangle(
-                                (xs[ix] - xmin) * scale,
-                                (ys[iy] - ymin) * scale,
-                                0.0,
-                                (xs[ix + 1] - xs[ix]) * scale,
-                                (ys[iy + 1] - ys[iy]) * scale,
-                            ),
-                        )
-                    )
-            curved_items = [
-                item
-                for item in mesh_items
-                if not isinstance(item.shape, Rectangle)
-            ]
-            curved = [
-                _add_occ_shape(gmsh, item.shape, (xmin, ymin), scale)
-                for item in curved_items
-            ]
-            inputs = [*base_cells, *curved]
-            if len(inputs) > 1:
-                _, fragment_map = occ.fragment(
-                    [inputs[0]], inputs[1:], removeObject=True, removeTool=True
-                )
-                if len(fragment_map) != len(inputs):
-                    raise MeshError("Gmsh returned an incomplete OCC fragment provenance map.")
-            else:
-                fragment_map = [[inputs[0]]]
-            domain_surfaces = {
-                int(entity)
-                for mapped in fragment_map[:len(base_cells)]
-                for dimension, entity in mapped
-                if dimension == 2
-            }
-            curved_surface_membership = {
-                item.id: {
-                    int(entity)
-                    for dimension, entity in fragment_map[len(base_cells) + index]
-                    if dimension == 2
-                }
-                for index, item in enumerate(curved_items)
-            }
-            occ.synchronize()
-
-            solve_surfaces: list[int] = []
-            excluded_surfaces: list[int] = []
-            surface_material_tags: dict[int, int] = {}
-            conductor_curves = {}
-            surface_centers: dict[int, tuple[float, float]] = {}
-            physical_names = {1: "background"}
-            for index, region in enumerate(geometry.regions, start=2):
-                physical_names[index] = region.name
-
-            for _, entity in gmsh.model.getEntities(2):
-                if entity not in domain_surfaces:
-                    excluded_surfaces.append(entity)
-                    continue
-                center = occ.getCenterOfMass(2, entity)
-                px = center[0] / scale + xmin
-                py = center[1] / scale + ymin
-                surface_centers[entity] = (px, py)
-                boundary_owners = [
-                    boundary
-                    for boundary in geometry.boundaries
-                    if (
-                        entity in curved_surface_membership[boundary.id]
-                        if boundary.id in curved_surface_membership
-                        else bool(boundary.shape.contains(px, py))  # type: ignore[union-attr]
-                    )
-                ]
-                if len(boundary_owners) > 1:
-                    names = ", ".join(
-                        repr(boundary.name) for boundary in boundary_owners
-                    )
-                    raise MeshError(
-                        "Overlapping conductor regions are ambiguous; merge them into "
-                        f"one boundary object or make them merely adjacent: {names}."
-                    )
-                if boundary_owners:
-                    for _, curve in gmsh.model.getBoundary([(2, entity)], oriented=False):
-                        conductor_curves[curve] = boundary_owners[0]
-                    excluded_surfaces.append(entity)
-                    continue
-                tag = 1
-                for index, region in enumerate(geometry.regions, start=2):
-                    contains_region = (
-                        entity in curved_surface_membership[region.id]
-                        if region.id in curved_surface_membership
-                        else bool(region.shape.contains(px, py))  # type: ignore[union-attr]
-                    )
-                    if contains_region:
-                        tag = index
-                solve_surfaces.append(entity)
-                surface_material_tags[entity] = tag
-
-            if not solve_surfaces:
-                raise MeshError("Perfect-conductor/impedance objects remove the complete solve domain.")
-            if excluded_surfaces:
-                occ.remove([(2, entity) for entity in excluded_surfaces], recursive=True)
-                occ.synchronize()
-            grouped: dict[int, list[int]] = {}
-            for entity in solve_surfaces:
-                grouped.setdefault(surface_material_tags[entity], []).append(entity)
-            for tag, entities in grouped.items():
-                gmsh.model.addPhysicalGroup(2, entities, tag)
-                gmsh.model.setPhysicalName(2, tag, physical_names[tag])
-
-            solve_surface_set = set(solve_surfaces)
-            materials_by_tag = {
-                1: geometry.background,
-                **{
-                    index: region.material
-                    for index, region in enumerate(geometry.regions, start=2)
-                },
-            }
-            local_wavenumbers = {
-                tag: _material_wavenumber_scale(materials_by_tag[tag])
-                for tag in grouped
-            }
-            if not np.isfinite(tuple(local_wavenumbers.values())).all():
-                raise MeshError("The local material wavenumber estimate is not finite.")
-            reference_wavenumber = max(
-                min(local_wavenumbers.values(), default=1.0),
-                np.finfo(float).tiny,
-            )
-            material_sizes: dict[int, float] = {}
-            uniform_wavelength_target = maximum
-            if k0 is not None:
-                maximum_local_k = k0 * max(
-                    max(local_wavenumbers.values(), default=1.0),
-                    np.finfo(float).tiny,
-                )
-                uniform_wavelength_target = min(
-                    maximum,
-                    2.0 * np.pi / (maximum_local_k * wavelength_count),
-                )
-            for tag in grouped:
-                if material_aware:
-                    local_wavenumber = max(
-                        local_wavenumbers[tag],
-                        np.finfo(float).tiny,
-                    )
-                    local_target = min(
-                        maximum,
-                        maximum * reference_wavenumber / local_wavenumber,
-                    )
-                    if k0 is not None:
-                        local_target = min(
-                            local_target,
-                            2.0
-                            * np.pi
-                            / (k0 * local_wavenumber * wavelength_count),
-                        )
-                    material_sizes[tag] = local_target
-                else:
-                    material_sizes[tag] = uniform_wavelength_target
-
-            sizing_fields: list[int] = []
-            target_sizes: list[float] = [maximum]
-
-            def add_constant_field(entities: list[int], target: float) -> None:
-                if not entities:
-                    return
-                field = gmsh.model.mesh.field.add("Constant")
-                gmsh.model.mesh.field.setNumber(field, "VIn", target * scale)
-                gmsh.model.mesh.field.setNumber(field, "VOut", maximum * scale)
-                gmsh.model.mesh.field.setNumbers(field, "SurfacesList", entities)
-                sizing_fields.append(field)
-                target_sizes.append(target)
-
-            if material_aware:
-                for tag, entities in grouped.items():
-                    target = material_sizes[tag]
-                    if target < maximum * (1.0 - 32.0 * np.finfo(float).eps):
-                        add_constant_field(entities, target)
-            elif uniform_wavelength_target < maximum * (
-                1.0 - 32.0 * np.finfo(float).eps
-            ):
-                add_constant_field(solve_surfaces, uniform_wavelength_target)
-
-            # Explicit user sizing regions are pure meshing controls.  Their
-            # OCC fragments are selected using exact provenance for curved
-            # shapes and center membership for axis-aligned rectangles.
-            refinement_surfaces: dict[int, set[int]] = {}
-            for refinement in geometry.refinements:
-                if refinement.id in curved_surface_membership:
-                    selected = (
-                        curved_surface_membership[refinement.id] & solve_surface_set
-                    )
-                else:
-                    selected = {
-                        entity
-                        for entity in solve_surfaces
-                        if bool(
-                            refinement.shape.contains(*surface_centers[entity])
-                        )
-                    }
-                refinement_surfaces[refinement.id] = selected
-                target = min(
-                    maximum,
-                    refinement.max_element_size * refinement_scale,
-                )
-                add_constant_field(sorted(selected), target)
-                if refinement.transition_width > 0.0 and selected:
-                    curves = _surface_curves(gmsh, selected, solve_surface_set)
-                    if curves:
-                        distance = gmsh.model.mesh.field.add("Distance")
-                        gmsh.model.mesh.field.setNumbers(
-                            distance, "CurvesList", curves
-                        )
-                        gmsh.model.mesh.field.setNumber(distance, "Sampling", 100)
-                        threshold = gmsh.model.mesh.field.add("Threshold")
-                        gmsh.model.mesh.field.setNumber(
-                            threshold, "InField", distance
-                        )
-                        gmsh.model.mesh.field.setNumber(
-                            threshold, "SizeMin", target * scale
-                        )
-                        gmsh.model.mesh.field.setNumber(
-                            threshold, "SizeMax", maximum * scale
-                        )
-                        gmsh.model.mesh.field.setNumber(threshold, "DistMin", 0.0)
-                        gmsh.model.mesh.field.setNumber(
-                            threshold,
-                            "DistMax",
-                            refinement.transition_width * scale,
-                        )
-                        sizing_fields.append(threshold)
-
-            # Refine only genuine material jumps, not artificial PML/base-cell
-            # partitions.  Curves are grouped by target so each jump can use
-            # the smaller of its two local material sizes.
-            if interface_factor is not None:
-                interface_curves: dict[float, list[int]] = {}
-                for _, curve in gmsh.model.getEntities(1):
-                    upward, _ = gmsh.model.getAdjacencies(1, curve)
-                    adjacent = [
-                        int(entity)
-                        for entity in upward
-                        if int(entity) in solve_surface_set
-                    ]
-                    tags = {surface_material_tags[entity] for entity in adjacent}
-                    if len(tags) < 2:
-                        continue
-                    material_values = {
-                        (
-                            tuple(materials_by_tag[tag].eps_r),
-                            tuple(materials_by_tag[tag].mu_r),
-                        )
-                        for tag in tags
-                    }
-                    if len(material_values) < 2:
-                        continue
-                    target = interface_factor * min(
-                        material_sizes[tag] for tag in tags
-                    )
-                    interface_curves.setdefault(target, []).append(int(curve))
-
-                for target, curves in interface_curves.items():
-                    distance = gmsh.model.mesh.field.add("Distance")
-                    gmsh.model.mesh.field.setNumbers(
-                        distance, "CurvesList", curves
-                    )
-                    gmsh.model.mesh.field.setNumber(distance, "Sampling", 100)
-                    threshold = gmsh.model.mesh.field.add("Threshold")
-                    gmsh.model.mesh.field.setNumber(threshold, "InField", distance)
-                    gmsh.model.mesh.field.setNumber(
-                        threshold, "SizeMin", target * scale
-                    )
-                    gmsh.model.mesh.field.setNumber(
-                        threshold, "SizeMax", maximum * scale
-                    )
-                    gmsh.model.mesh.field.setNumber(threshold, "DistMin", 0.0)
-                    transition = (
-                        interface_width
-                        if interface_width is not None
-                        else 2.0 * target
-                    )
-                    gmsh.model.mesh.field.setNumber(
-                        threshold, "DistMax", transition * scale
-                    )
-                    sizing_fields.append(threshold)
-                    target_sizes.append(target)
-
-            # Every curve with exactly one adjacent solve surface is either an
-            # outer PEC/PMC wall or an internal PEC/PMC/impedance hole.  A
-            # distance field therefore refines all electromagnetic walls
-            # without relying on fragile post-mesh facet classification.
-            if boundary_factor is not None:
-                boundary_curves: dict[float, list[int]] = {}
-                for _, curve in gmsh.model.getEntities(1):
-                    upward, _ = gmsh.model.getAdjacencies(1, curve)
-                    adjacent = [
-                        int(entity)
-                        for entity in upward
-                        if int(entity) in solve_surface_set
-                    ]
-                    if len(adjacent) != 1:
-                        continue
-                    material_tag = surface_material_tags[adjacent[0]]
-                    target = boundary_factor * material_sizes[material_tag]
-                    boundary_curves.setdefault(target, []).append(int(curve))
-
-                for target, curves in boundary_curves.items():
-                    distance = gmsh.model.mesh.field.add("Distance")
-                    gmsh.model.mesh.field.setNumbers(
-                        distance, "CurvesList", curves
-                    )
-                    gmsh.model.mesh.field.setNumber(distance, "Sampling", 100)
-                    threshold = gmsh.model.mesh.field.add("Threshold")
-                    gmsh.model.mesh.field.setNumber(threshold, "InField", distance)
-                    gmsh.model.mesh.field.setNumber(
-                        threshold, "SizeMin", target * scale
-                    )
-                    gmsh.model.mesh.field.setNumber(
-                        threshold, "SizeMax", maximum * scale
-                    )
-                    transition = (
-                        boundary_width
-                        if boundary_width is not None
-                        else 3.0 * target
-                    )
-                    fine_band = min(target, 0.5 * transition)
-                    gmsh.model.mesh.field.setNumber(
-                        threshold, "DistMin", fine_band * scale
-                    )
-                    gmsh.model.mesh.field.setNumber(
-                        threshold, "DistMax", transition * scale
-                    )
-                    sizing_fields.append(threshold)
-                    target_sizes.append(target)
-
-            sizing_fields.extend(curve_size_fields(gmsh, geometry_tolerance, scale, maximum))
-            if adaptive_sizes is not None:
-                target_sizes.append(float(np.min(adaptive_sizes[1])))
-                view = size_view(gmsh, adaptive_sizes, (xmin, ymin), scale)
-                append_size_view(gmsh, view, sizing_fields)
-            if len(sizing_fields) == 1:
-                gmsh.model.mesh.field.setAsBackgroundMesh(sizing_fields[0])
-            elif sizing_fields:
-                combined = gmsh.model.mesh.field.add("Min")
-                gmsh.model.mesh.field.setNumbers(
-                    combined, "FieldsList", sizing_fields
-                )
-                gmsh.model.mesh.field.setAsBackgroundMesh(combined)
-
-            gmsh.option.setNumber("Mesh.MeshSizeMax", maximum * scale)
-            gmsh.option.setNumber(
-                "Mesh.MeshSizeMin",
-                1e-12 if geometry_tolerance is not None else max(min(target_sizes) * scale * 0.05, 1e-12),
-            )
-            gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
-            gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
-            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 24)
-            # Gmsh's Delaunay algorithm handles the large gradients in
-            # distance/threshold background fields more robustly than the
-            # default Frontal-Delaunay algorithm.
+            domain = build_domain(gmsh, geometry, origin, scale)
+            apply_sizing(gmsh, geometry, domain, sizing, origin=origin, scale=scale,
+                         geometry_tolerance=geometry_tolerance, adaptive_sizes=adaptive_sizes)
+            # Delaunay handles large gradients in the distance fields.
             gmsh.option.setNumber("Mesh.Algorithm", 5)
             gmsh.model.mesh.generate(2)
             if adaptive_sizes is not None:
                 from fem.adaptivity.remeshing import adapt_cad_interiors
-                adapt_cad_interiors(gmsh, 2, adaptive_sizes, (xmin, ymin), scale)
 
-            node_tags, coordinates, _ = gmsh.model.mesh.getNodes()
-            points = np.asarray(coordinates, dtype=float).reshape(-1, 3)[:, :2] / scale
-            points += np.asarray((xmin, ymin))
-            gmsh_element_tags, connectivity = gmsh.model.mesh.getElementsByType(2)
-            if len(gmsh_element_tags) == 0:
-                raise MeshError("Gmsh generated no first-order triangular elements.")
-            lookup = {int(tag): index for index, tag in enumerate(node_tags)}
-            raw = np.asarray(connectivity, dtype=np.int64).reshape(-1, 3)
-            triangles = np.fromiter(
-                (lookup[int(tag)] for tag in raw.ravel()),
-                dtype=np.int64,
-                count=raw.size,
-            ).reshape(-1, 3)
-            material_by_element: dict[int, int] = {}
-            for entity, material_tag in surface_material_tags.items():
-                _, tags_by_type, _ = gmsh.model.mesh.getElements(2, entity)
-                for tags_for_entity in tags_by_type:
-                    material_by_element.update(
-                        (int(element), material_tag) for element in tags_for_entity
-                    )
-            try:
-                material_tags = np.fromiter(
-                    (material_by_element[int(element)] for element in gmsh_element_tags),
-                    dtype=np.int32,
-                    count=len(gmsh_element_tags),
-                )
-            except KeyError as exc:
-                raise MeshError("Gmsh lost a material surface association during meshing.") from exc
-            exposed = gmsh.model.getBoundary([(2, entity) for entity in solve_surfaces],
-                                             combined=True, oriented=False)
-            boundary_edges = {}
-            for _, curve in exposed:
-                owner = conductor_curves.get(curve)
-                _, lines = gmsh.model.mesh.getElementsByType(1, curve)
-                for a, b in np.asarray(lines).reshape(-1, 2):
-                    edge = tuple(sorted((lookup[int(a)], lookup[int(b)])))
-                    boundary_edges[edge] = owner
+                adapt_cad_interiors(gmsh, 2, adaptive_sizes, origin, scale)
+            points, triangles, material_tags, boundary_edges = _extract_mesh(gmsh, domain, origin, scale)
         except MeshError:
             raise
         except Exception as exc:
             raise MeshError(f"Gmsh failed to generate the FEM mode mesh: {exc}") from exc
-        finally:
-            if view is not None:
-                gmsh.view.remove(view)
-            if owned:
-                gmsh.finalize()
-            else:
-                if model_added:
-                    try:
-                        gmsh.model.setCurrent(model_name)
-                        gmsh.model.remove()
-                        if previous_model:
-                            gmsh.model.setCurrent(previous_model)
-                    except Exception:
-                        pass
-                for option_name, option_value in previous_options.items():
-                    try:
-                        gmsh.option.setNumber(option_name, option_value)
-                    except Exception:
-                        pass
 
     mesh = MeshTri(points.T, triangles.T)
-    kinds: dict[str, list[int]] = {"outer_pec": [], "outer_pmc": []}
-    for facet in mesh.boundary_facets():
-        edge = tuple(sorted(mesh.facets[:, facet]))
-        if edge not in boundary_edges:
-            raise MeshError(f"Boundary facet {facet} has no exposed OCC curve.")
-        owner = boundary_edges[edge]
-        names = {f"outer_{geometry.outer_boundary}"} if owner is None else {owner.name, owner.kind}
-        for name in names:
-            kinds.setdefault(name, []).append(int(facet))
-
     hmin, hmax = _edge_extrema(points, triangles)
     return FEMMesh2D(
         mesh=mesh,
         element_tags=material_tags,
-        physical_names=physical_names,
-        boundary_facets={name: np.asarray(values, dtype=np.int64) for name, values in kinds.items()},
+        physical_names=domain.names,
+        boundary_facets=_facet_tags(mesh, boundary_edges, geometry.outer_boundary),
         info=MeshInfo(
             nodes=points.shape[0],
             elements=triangles.shape[0],
             minimum_edge=hmin,
             maximum_edge=hmax,
-            requested_maximum_edge=maximum,
+            requested_maximum_edge=sizing.maximum,
             element_order=element_order,
             material_aware=bool(material_aware),
-            interface_refinement=interface_factor,
-            boundary_refinement=boundary_factor,
+            interface_refinement=sizing.interface_factor,
+            boundary_refinement=sizing.boundary_factor,
             refinement_regions=len(geometry.refinements),
         ),
         geometry_revision=geometry.revision,

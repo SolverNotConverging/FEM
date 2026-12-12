@@ -1,5 +1,6 @@
 """Modal power waves and far-field metrics for a coherent antenna feed."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -66,7 +67,7 @@ class AntennaResult(ResultMixin):
         outgoing = self.outgoing
         return {
             name: np.sqrt(2 * z[name]) * (a + outgoing[name, mode])
-            for (name, mode), a in zip(self.channels, self.incident)
+            for (name, mode), a in zip(self.channels, self.incident, strict=True)
             if name in z
         }
 
@@ -77,7 +78,7 @@ class AntennaResult(ResultMixin):
         outgoing = self.outgoing
         return {
             name: np.sqrt(2 / z[name]) * (a - outgoing[name, mode])
-            for (name, mode), a in zip(self.channels, self.incident)
+            for (name, mode), a in zip(self.channels, self.incident, strict=True)
             if name in z
         }
 
@@ -109,7 +110,7 @@ class AntennaResult(ResultMixin):
 
 @dataclass
 class AntennaSweep(ResultMixin):
-    cases: tuple
+    cases: Sequence[AntennaResult]
     dimension = 3
 
     def __len__(self):
@@ -127,15 +128,53 @@ class AntennaSweep(ResultMixin):
         return dict(self.cases[-1].metadata)
 
     @property
+    def solve_info(self):
+        if hasattr(self.cases, "solve_info"):
+            return self.cases.solve_info
+        return tuple(case.solve_info for case in self.cases)
+
+    @property
     def frequencies(self):
+        if hasattr(self.cases, "frequencies"):
+            return self.cases.frequencies
         return np.array([r.frequency for r in self.cases])
 
     @property
+    def channels(self):
+        """Ordered launch channels common to the entire sweep."""
+        if hasattr(self.cases, "channels"):
+            return self.cases.channels
+        channels = self.cases[0].channels
+        if any(case.channels != channels for case in self.cases):
+            raise ValueError("Antenna sweep launch channels must agree across frequencies.")
+        return channels
+
+    @property
+    def modal_s_parameters(self):
+        """One (frequency, launch) array per receiver, with NaN for missing modes."""
+        if hasattr(self.cases, "modal_s_parameters"):
+            return self.cases.modal_s_parameters
+        rows = {}
+        shape = (len(self), len(self.channels))
+        for i, case in enumerate(self.cases):
+            for key, row in case.modal_s_parameters.items():
+                if key not in rows:
+                    rows[key] = np.full(shape, complex(np.nan, np.nan))
+                rows[key][i] = row
+        return rows
+
+    @property
     def s_parameters(self):
-        return np.stack([r.s_parameters for r in self.cases])
+        rows = self.modal_s_parameters
+        return np.stack([rows[key] for key in self.channels], axis=1)
 
     @property
     def active_s_parameters(self):
+        if hasattr(self.cases, "incident"):
+            incident = self.cases.incident
+            outgoing = np.einsum("fij,fj->fi", self.s_parameters, incident)
+            return np.divide(outgoing, incident, out=np.full_like(outgoing, complex(np.nan, np.nan)),
+                             where=incident != 0)
         return np.stack([r.active_s_parameters for r in self.cases])
 
     def plot(self, *, component="S-parameters", case=0, quantity=None, phase_deg=0.0):

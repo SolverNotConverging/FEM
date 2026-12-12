@@ -43,7 +43,10 @@ Each example runs one frequency sweep and saves all mode fields and complex
 effective indices to ``sweep.h5``. Select a frequency, mode, and **E** or **H** in the VTK viewer.
 Use ``sweep.plot_dispersion()`` for the effective-index plot.
 
-* `2d_uniform_cell_dispersion.py <2d_uniform_cell_dispersion.py>`_
+* `2d_uniform_cell_dispersion.py <2d_uniform_cell_dispersion.py>`_ follows
+  the forward TEM wave through the zone edge near 10 GHz. The phase wraps
+  from positive to negative while power stays positive. The script saves
+  the tracked dispersion plot alongside the archive.
 * `3d_uniform_cell_dispersion.py <3d_uniform_cell_dispersion.py>`_
 * `2d_leaky_wave_antenna_dispersion.py <2d_leaky_wave_antenna_dispersion.py>`_
 * `3d_iris_loaded_waveguide_filter_dispersion.py <3d_iris_loaded_waveguide_filter_dispersion.py>`_
