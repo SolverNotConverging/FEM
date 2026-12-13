@@ -7,6 +7,22 @@ HDF5 result or saved port modes. From a checkout, run
 `python examples/antenna/launch_gui.py` to start with the microstrip-fed
 patch already loaded.
 
+## Try a round-wire dipole
+
+Choose **File → Round-wire dipole** or run `fem gui --example dipole`.
+The two PEC arms span 470 mm from tip to tip. A cylindrical 50 Ω lumped
+port fills the 4 mm gap. Select **Ports → Feed** to inspect both contacts.
+Edit `radius` or `gap` under **Parameters** to change the wire and feed
+together. The surrounding domain, PML and far-field monitor follow the model.
+
+![Cylindrical port fitted to both circular wire ends in the dipole example](../shared_images/antenna-dipole-feed.png)
+
+Choose **Build mesh**, inspect the mesh, then **Compute** to sweep five
+frequencies from about 270 to 330 MHz. Open **Results → 1D polar cut** and
+compare the XY and XZ planes. A z-directed dipole radiates most strongly
+broadside and weakly along its axis. The initial mesh is deliberately coarse.
+Refine it before drawing conclusions about matching or resonance.
+
 ## Try the microstrip-fed patch
 
 1. Choose **File → Microstrip-fed patch**, then **View → Fit solids**
@@ -191,7 +207,7 @@ unavailable here, select Auto or another enabled backend before computing.
 The independent 2D port preview selects its backend automatically.
 
 **File → New antenna** starts a blank [antenna model](solvers/antenna.rst).
-The waveguide and patch examples use the same driven solver. For cavity
+The waveguide, dipole and patch examples use the same driven solver. For cavity
 resonances, use the [eigenfrequency solver](solvers/eigenfrequency.rst) in
 Python. Open saved results from any solver with `fem view result.h5`.
 
@@ -296,16 +312,21 @@ amplitude makes the port passive. Choose a placement **Method** in Settings.
   ground and room for the field to decay above and to both sides of the
   strip. **Port rear flux** in Results gives the power absorbed by the
   numerical termination on the air side of the window.
-- **Physics → Lumped port** defines a rectangular gap. Enter the reference
-  impedance in ohms. With **Coordinates**, set the direction and six bounds
-  in mm. Both ends must touch conductors. With **Between faces**, select
-  the lower and upper conductors and the lower conductor's positive face, or
-  use **Pick two faces**. The gap follows the opposing faces. Check that
-  the four transverse limits fit inside their overlap.
+- **Physics → Lumped port** defines a rectangular or cylindrical gap.
+  Enter the reference impedance in ohms. Both ends must touch conductors.
+  - With **Coordinates**, choose a direction and enter six bounds for a
+    rectangular gap. For **Cylinder**, enter the two axial limits, the
+    transverse centre and the radius in mm.
+  - With **Between faces**, select the lower and upper conductors and the
+    lower conductor's positive face, or use **Pick two faces**. Both ends
+    follow the geometry. For **Cylinder**, **Automatic** fits the aperture
+    to the smaller of two coaxial ends or to the available area where a
+    round end faces a flat pad. Choose **Custom** to set the centre and
+    radius yourself. The entire disk must fit on both terminals.
 
 Waveguide face links require a complete axis-aligned rectangular face or
-circular end, including matching extrusions. Lumped links use rectangular
-faces on blocks, layers or sheets. A sheet can feed a gap along its normal.
+circular end, including matching extrusions. Lumped links can use flat
+rectangular or circular terminals. A sheet can feed a gap along its normal.
 For a cut solid, use coordinates that match the exposed aperture.
 
 For a frequency range choose **Study → Frequency sweep**, set **Linear sweep**,

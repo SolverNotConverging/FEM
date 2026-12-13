@@ -9,7 +9,7 @@ from PySide6.QtWidgets import QApplication, QLabel
 from fem.common import linalg
 from fem.common.errors import BackendCapabilityError
 from fem.gui import editors, project
-from fem.gui.circular import circular_project
+from fem.gui.circular import circular_project, dipole_project
 from fem.gui.patch import lumped_patch_project, patch_project
 
 
@@ -17,6 +17,7 @@ from fem.gui.patch import lumped_patch_project, patch_project
     "template",
     [
         lumped_patch_project,
+        dipole_project,
         project.antenna_project,
         circular_project,
         lambda: circular_project(open_end=True),

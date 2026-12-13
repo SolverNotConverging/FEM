@@ -16,7 +16,7 @@ from fem.common._occ import add_shape
 from fem.common.errors import GeometryError
 from fem.mesh.gmsh_session import gmsh_session
 
-from .project import conductor_names, port_box, port_circle
+from .project import conductor_names, gap_circle, port_box, port_circle
 
 _MM = 1e3  # The project solver uses SI. All VTK coordinates here are in millimetres.
 _PALETTE = ("#26afa9", "#6b99e1", "#b790d4", "#dfaa55", "#7eb66b")
@@ -192,6 +192,25 @@ def _port_outline(axis, position, aperture, circle=None):
     return pv.lines_from_points(xyz * _MM, close=True)
 
 
+def _gap_geometry(axis, bounds, circle):
+    """Return the gap volume and its visible edges, in millimetres."""
+    if circle is None:
+        box = pv.Box(bounds=np.asarray(bounds) * _MM)
+        return box, box.outline()
+    index = "xyz".index(axis)
+    lo, hi = bounds[2 * index : 2 * index + 2]
+    cylinder = pv.Cylinder(
+        center=np.insert(circle[:2], index, (lo + hi) / 2) * _MM,
+        direction=np.eye(3)[index],
+        radius=circle[2] * _MM,
+        height=(hi - lo) * _MM,
+        resolution=128,
+    )
+    # Weld the caps to the wall. Only the two contact rims are sharp edges.
+    gap = cylinder.clean().triangulate()
+    return gap, gap.extract_feature_edges(feature_angle=30)
+
+
 def _port_grid(outline):
     """Mark a numerical port with an open, planar grid inside its outline."""
     origin, u, _, v = outline.points
@@ -279,6 +298,7 @@ class Viewport(QWidget):
         self._lumped_pick = False
         self._port_axes = {}
         self._port_highlight = None
+        self._framed_port = False
         self._highlight = None
         self._showing_profile = False
         self._shapes = {}
@@ -330,7 +350,11 @@ class Viewport(QWidget):
         self._circles = resolved.circles
         self._grid = None
         self._object_mesh = None
-        self._save_view()
+        # A port preview or Apply can rebuild the model before clear_port().
+        # Keep the modelling camera saved before the temporary close-up.
+        if not self._framed_port:
+            self._save_view()
+        self._framed_port = False
         domain = tuple(np.asarray(resolved.domain) * _MM)
         if domain != self._domain:
             # Changing the wavelength or PML should not rotate the model or
@@ -349,7 +373,9 @@ class Viewport(QWidget):
         self._parts.clear()
         # Reveal a circular guide even before placing its first port.
         self._conductors = {k for k in solids if materials[k] in metals}
-        self._terminals = {k for k in self._conductors if port_box(self._shapes[k])}
+        self._terminals = {
+            k for k in self._conductors if port_box(self._shapes[k]) or gap_circle(self._shapes[k])
+        }
         self._sheets = {
             k: self._shapes[k].axis for k in solids if isinstance(self._shapes[k], shapes.Sheet)
         }
@@ -403,9 +429,9 @@ class Viewport(QWidget):
                 line_width=2.6 if port.microstrip else 4,
             )
         for name, bounds in getattr(resolved, "gaps", {}).items():
-            box = pv.Box(bounds=np.asarray(bounds) * _MM)
-            self._add(f"gap:{name}", box, color="#ef6b37", opacity=0.32, lighting=False)
-            self._add(f"port:{name}", box.outline(), color="#c84a19", lighting=False, line_width=3)
+            gap, rim = _gap_geometry(self._port_axes[name], bounds, self._circles.get(name))
+            self._add(f"gap:{name}", gap, color="#ef6b37", opacity=0.32, lighting=False)
+            self._add(f"port:{name}", rim, color="#c84a19", lighting=False, line_width=3)
         self._update_parts()
         self._restore_view()
         if old_bounds is not None and self._solid_bounds() != old_bounds:
@@ -477,6 +503,20 @@ class Viewport(QWidget):
             self._style_domain(False)
             self._restore_view()
 
+    def _frame_small_gap(self, bounds):
+        """Show both wire ends when the feed occupies less than 10% of the view."""
+        p = self.plotter
+        span = np.ptp(bounds, axis=1).max() * max(1.0, self.height() / max(self.width(), 1))
+        if span * 5 >= p.camera.parallel_scale:
+            return
+        self._save_view()
+        self._framed_port = True
+        # Translate the eye with the focus to retain the viewing angle and roll.
+        eye, focus, up = p.camera_position
+        centre = bounds.mean(axis=1)
+        p.camera_position = (centre + (np.asarray(eye) - focus), centre, up)
+        p.camera.parallel_scale = span * 1.75
+
     def show_port(self, name):
         """Reveal a guide aperture or both terminals of a lumped port."""
         if name not in self._port_axes:
@@ -493,11 +533,15 @@ class Viewport(QWidget):
         bounds = np.asarray(outline.bounds).reshape(3, 2)
         lo, hi = bounds[index]
         if f"gap:{name}" in actors:
-            box = actors[f"gap:{name}"].mapper.dataset
-            faces = box.regular_faces
-            terminals = np.ptp(box.points[faces, index], axis=1) == 0
-            surface = pv.PolyData.from_regular_faces(box.points, faces[terminals])
+            gap = actors[f"gap:{name}"].mapper.dataset
+            faces = gap.regular_faces
+            terminals = np.ptp(gap.points[faces, index], axis=1) == 0
+            surface = pv.PolyData.from_regular_faces(gap.points, faces[terminals])
             title, extent = "Lumped port", f"{lo:.6g} to {hi:.6g} mm"
+            if name in self._circles:
+                self._frame_small_gap(bounds)
+                title = "Cylindrical lumped port"
+                extent += f"   ·   Radius {self._circles[name][2] * _MM:.6g} mm"
         else:
             points = outline.mapper.dataset.points
             surface = pv.PolyData.from_regular_faces(points, np.arange(len(points))[None, :])
@@ -551,7 +595,11 @@ class Viewport(QWidget):
         for key in ("port_face", "port_axis"):
             self.plotter.remove_actor(key, reset_camera=False, render=False)
         self._update_parts()
-        self.plotter.render()
+        if self._framed_port:
+            self._framed_port = False
+            self._restore_view()
+        else:
+            self.plotter.render()
 
     def preview_feature(self, name, position=None):
         """Highlight a placement until the next set_model. Its reference point is in metres."""
@@ -622,7 +670,7 @@ class Viewport(QWidget):
         self._set_picker(enabled, through_metal=enabled)
 
     def set_lumped_pick(self, enabled):
-        """Pick rectangular terminals through a dielectric substrate."""
+        """Pick rectangular or round terminals through a dielectric substrate."""
         self._set_picker(enabled, through_metal=False, terminals=enabled)
 
     def _set_picker(self, enabled, *, through_metal, terminals=False):

@@ -52,6 +52,11 @@ def test_gui_command(monkeypatch):
     assert main(["gui", "design.fem.json"]) == 0
     assert main(["gui", "run.h5"]) == 0
     assert calls == [None, Path("design.fem.json"), Path("run.h5")]
+    monkeypatch.setattr("fem.gui.launch", lambda *, example: calls.append(example) or 0)
+    assert main(["gui", "--example", "dipole"]) == 0
+    assert calls[-1] == "dipole"
+    with pytest.raises(SystemExit):
+        main(["gui", "--example", "dipole", "other.fem.json"])
 
 
 def _ribbon(window, name):
@@ -678,6 +683,23 @@ def test_microstrip_template_opens_a_sheet_and_previews_an_unshielded_port(windo
     assert 1 < modes[0].neff.real < np.sqrt(4.4)
     assert modes[0].neff.imag < 0
     assert window.viewer is None and window.final_mesh is None
+
+
+def test_dipole_feed_tracks_arm_dimensions_and_survives_edit(window):
+    window.actions_by_key["dipole"].trigger()
+    assert window.project.settings.auto_domain and window.project.settings.sweep_points == 5
+    assert window.resolved.circles["Feed"] == pytest.approx((0, 0, 0.003))
+    assert window.resolved.gaps["Feed"][-2:] == pytest.approx((-0.002, 0.002))
+    assert "solver.add_discrete_port(" in window.code.toPlainText()
+    window.parameters.item(1, 1).setText("2.5")
+    window.parameters.item(2, 1).setText("6")
+    assert window.resolved.circles["Feed"] == pytest.approx((0, 0, 0.0025))
+    assert window.resolved.gaps["Feed"][-2:] == pytest.approx((-0.003, 0.003))
+    window.edit("ports", 0)
+    assert window.editor.read("shape") == "Cylinder"
+    assert window.editor.make() == window.project.ports[0]
+    window.editor.apply.click()
+    assert not window.project.ports[0].aperture
 
 
 def test_open_guide_has_one_backed_feed_and_an_open_end(window):

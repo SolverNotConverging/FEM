@@ -10,10 +10,10 @@ from PySide6.QtGui import QAction
 
 import fem
 from fem.common.viewer import ResultViewer
-from . import construction, editors, project as model
+from . import EXAMPLES, construction, editors, project as model
 from .backends import LABELS
 from .patch import lumped_patch_project, patch_project
-from .circular import circular_project
+from .circular import circular_project, dipole_project
 from .mesh_panel import mesh_size_label
 from .appearance import STYLE, icon
 from .jobs import JobRunner
@@ -150,6 +150,7 @@ class Workbench(W.QMainWindow):
         action("guide", "Two-port waveguide", partial(self.new, "guide"), symbol="port")
         action("circular", "Circular waveguide", partial(self.new, "circular"), symbol="cylinder")
         action("radiator", "Open-ended waveguide", partial(self.new, "radiator"), symbol="cylinder")
+        action("dipole", "Round-wire dipole", partial(self.new, "dipole"), symbol="lumped")
         action("patch", "Microstrip-fed patch", partial(self.new, "patch"), symbol="layer")
         action(
             "lumped_patch", "Lumped-fed patch", partial(self.new, "lumped_patch"), symbol="lumped"
@@ -247,7 +248,20 @@ class Workbench(W.QMainWindow):
         file.setObjectName("file")
         file.setText("File")
         menu = W.QMenu(file)
-        for key in "new open save saveas | patch lumped_patch radiator circular guide | python result | exit".split():
+        entries = (
+            "new",
+            "open",
+            "save",
+            "saveas",
+            "|",
+            *EXAMPLES,
+            "|",
+            "python",
+            "result",
+            "|",
+            "exit",
+        )
+        for key in entries:
             if key == "|":
                 menu.addSeparator()
             else:
@@ -1541,6 +1555,13 @@ class Workbench(W.QMainWindow):
             )
         elif example == "lumped_patch":
             self._install(lumped_patch_project(), "Lumped-fed patch")
+        elif example == "dipole":
+            self._install(dipole_project(), "Round-wire dipole")
+            self.log_message(
+                "Select Feed under Ports to inspect the cylindrical 50 Ω gap between the arms. "
+                "Change radius or gap in Parameters to resize the feed. "
+                "After computing, compare the XY and XZ directivity cuts."
+            )
         elif example == "guide":
             self._install(model.antenna_project(), "Two-port waveguide")
         elif example == "radiator":

@@ -127,6 +127,10 @@ finer meshes before using the numbers for design. Reopen a project with
 See the [workbench guide](docs/workbench.md) for port placement, material
 models and mesh comparisons.
 
+For a centre-fed wire antenna, choose **File → Round-wire dipole** or run
+`fem gui --example dipole`. Its [cylindrical 50 Ω feed](shared_images/antenna-dipole-feed.png)
+follows the wire radius and the gap between the two arms.
+
 ## Viewing results
 
 With the `viewer` extra installed, call `show()` on a result or sweep to

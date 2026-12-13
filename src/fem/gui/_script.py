@@ -80,32 +80,117 @@ def _linked_circle(port, model, transverse):
     return f"fem.shapes.Circle(center={center}, radius={base}.radius)"
 
 
+_GAP_HELPERS = '''
+def gap_terminal(shape, axis):
+    """Get the terminal profile in transverse coordinates after parameter edits."""
+    i = 2 * "xyz".index(axis)
+    area = shape.bounds[:i] + shape.bounds[i+2:]
+    rotation = None
+    while isinstance(shape, fem.shapes.Transformed):
+        rotation = shape.matrix if rotation is None else rotation @ shape.matrix
+        shape = shape.shape
+    if isinstance(shape, fem.shapes.Sheet) and shape.axis != axis:
+        raise ValueError("Choose the sheet normal as the port axis.")
+    if isinstance(shape, (fem.shapes.Sheet, fem.shapes.Extrusion)):
+        shape = shape.shape
+    if isinstance(shape, (fem.shapes.Cylinder, fem.shapes.Circle)):
+        center = shape.center
+        if rotation is not None:
+            if any(abs(v) > 1e-12 for j, v in enumerate(rotation[:, 2]) if j != i // 2):
+                raise ValueError("The circular end must be normal to the port axis.")
+            center = ((area[0] + area[1]) / 2, (area[2] + area[3]) / 2)
+        return fem.shapes.Circle(center=center, radius=shape.radius)
+    if rotation is not None and any(sum(abs(row) > 1e-12) != 1 for row in rotation):
+        raise ValueError("The rectangular end must be axis-aligned.")
+    return fem.shapes.Rectangle(bounds=area)
+
+
+def gap_clearance(face, center):
+    if isinstance(face, fem.shapes.Circle):
+        return face.radius - math.dist(face.center, center)
+    u0, u1, v0, v1 = face.bounds
+    u, v = center
+    return min(u - u0, u1 - u, v - v0, v1 - v)
+'''
+
+
+def _cylindrical_gap(port, index):
+    lines = []
+    if port.solid:
+        lines.extend(
+            (
+                f"lower, upper = solids[{port.solid!r}], solids[{port.other!r}]",
+                f"low, high = lower.bounds[{index + 1}], upper.bounds[{index}]",
+                "if high - low <= 1e-15:",
+                '    raise ValueError("The opposing conductor faces need a positive gap.")',
+                f"faces = [gap_terminal(shape, {port.axis!r}) for shape in (lower, upper)]",
+            )
+        )
+    else:
+        lines.append(f"low, high = {_pair(port.gap)}")
+    if port.aperture:
+        lines.extend((f"center = {_pair(port.aperture)}", f"radius = {_length(port.aperture[2])}"))
+        if port.solid:
+            lines.extend(
+                (
+                    "if any(radius > gap_clearance(face, center) + 1e-15 for face in faces):",
+                    '    raise ValueError("The circular aperture must fit entirely on both terminals.")',
+                )
+            )
+    else:
+        lines.extend(
+            (
+                "caps = [face for face in faces if isinstance(face, fem.shapes.Circle)]",
+                "center = caps[0].center",
+                "if len(caps) == 2 and math.dist(center, caps[1].center) > 1e-15:",
+                '    raise ValueError("An automatic gap needs coaxial circular terminals.")',
+                "radius = min(gap_clearance(face, center) for face in faces)",
+            )
+        )
+    span = "(-high, -low)" if port.axis == "y" else "(low, high)"
+    lines.append(f"gap = fem.shapes.Cylinder(center=center, radius=radius, z_range={span})")
+    if port.axis == "x":
+        lines.append("gap = gap.rotated(angle=120, axis=(1, 1, 1))")
+    if port.axis == "y":
+        lines.append("gap = gap.rotated(angle=90, axis=(1, 0, 0))")
+    return lines
+
+
+def _rectangular_gap(port, index, transverse):
+    lines = []
+    if port.solid:
+        pairs = [_pair(port.aperture), _pair(port.aperture[2:])]
+        pairs.insert(index // 2, f"(lower[{index + 1}], upper[{index}])")
+        lines.extend(
+            (
+                f"lower = solids[{port.solid!r}].bounds",
+                f"upper = solids[{port.other!r}].bounds",
+            )
+        )
+    else:
+        pairs = [_pair(port.gap[i : i + 2]) for i in (0, 2, 4)]
+    lines.extend(("gap = fem.shapes.Box(bounds=(", *(f"    {p}," for p in pairs), "))"))
+    if port.solid:
+        lines.extend(
+            (
+                "for face in (lower, upper):",
+                f"    for i in {transverse}:",
+                "        if gap.bounds[i] < face[i] - 1e-15 or gap.bounds[i+1] > face[i+1] + 1e-15:",
+                '            raise ValueError("The aperture must fit on both conductor faces.")',
+            )
+        )
+    return lines
+
+
 def _port(port, modes, model):
     lines = [""]
     index = 2 * "xyz".index(port.axis)
     transverse = tuple(i for i in (0, 2, 4) if i != index)
     if port.kind == "Lumped":
-        if port.solid:
-            pairs = [_pair(port.aperture), _pair(port.aperture[2:])]
-            pairs.insert(index // 2, f"(lower[{index + 1}], upper[{index}])")
-            lines.extend(
-                (
-                    f"lower = solids[{port.solid!r}].bounds",
-                    f"upper = solids[{port.other!r}].bounds",
-                )
-            )
+        if port.shape == "Circle":
+            lines.extend(_cylindrical_gap(port, index))
         else:
-            pairs = [_pair(port.gap[i : i + 2]) for i in (0, 2, 4)]
-        lines.extend(("gap = fem.shapes.Box(bounds=(", *(f"    {p}," for p in pairs), "))"))
-        if port.solid:
-            lines.extend(
-                (
-                    "for face in (lower, upper):",
-                    f"    for i in {transverse}:",
-                    "        if gap.bounds[i] < face[i] - 1e-15 or gap.bounds[i+1] > face[i+1] + 1e-15:",
-                    '            raise ValueError("The aperture must fit on both conductor faces.")',
-                )
-            )
+            lines.extend(_rectangular_gap(port, index, transverse))
         lines.extend(
             (
                 "solver.add_discrete_port(",
@@ -145,9 +230,13 @@ def _port(port, modes, model):
 
 def render_script(project, model, options, conductors):
     settings = project.settings
+    linked_tubes = any(
+        p.kind == "Lumped" and p.shape == "Circle" and p.solid for p in project.ports
+    )
     lines = [
         '"""FEM simulation. Use --output FILE.h5 to select a new path and --view to inspect fields."""',
         "import argparse",
+        *(["import math"] if linked_tubes else []),
         "from pathlib import Path",
         "",
         *(["import numpy as np"] if settings.sweep_stop else []),
@@ -238,6 +327,8 @@ def render_script(project, model, options, conductors):
         lines.append(
             f"solver.add_geometry(shape=solids[{feature.name!r}], material={material}{faces})"
         )
+    if linked_tubes:
+        lines.extend(_GAP_HELPERS.splitlines())
     for port in project.ports:
         lines.extend(_port(port, settings.modes, model))
     thickness = _length(settings.pml_thickness) if settings.pml_thickness else '"auto"'

@@ -13,6 +13,15 @@ and launch the workbench from the repository root.
    python -m pip install -e ".[viewer]"
    python examples/antenna/launch_gui.py
 
+To try the **Round-wire dipole**, run the command below or choose it from
+the **File** menu. Select **Feed** to inspect the cylindrical 50 Ω port.
+Its radius and end faces follow the arm geometry. The workbench sizes the
+domain automatically and uses the same dimensions and sweep as `dipole.py <dipole.py>`_.
+
+.. code-block:: console
+
+   python examples/antenna/launch_gui.py --example dipole
+
 Edit the parameters, inspect the feed modes and build a mesh before starting
 the study. Use **File → Save** to keep a copy. To reopen a saved antenna
 project, pass its filename to the launcher.

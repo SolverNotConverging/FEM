@@ -1,5 +1,7 @@
 """Optional antenna workbench. Project I/O and workers do not require Qt."""
 
+EXAMPLES = ("patch", "lumped_patch", "dipole", "radiator", "circular", "guide")
+
 
 def launch(path=None, *, example=None):
     """Open an existing project or result, or start a new antenna from an example."""

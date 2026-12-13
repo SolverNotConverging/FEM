@@ -35,12 +35,16 @@ def _info() -> int:
 
 
 def main(argv=None):
+    from .gui import EXAMPLES
+
     parser = argparse.ArgumentParser(prog="fem", description="FEM electromagnetic solvers")
     parser.add_argument("--version", action="version", version=f"FEM {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("info", help="print version and direct and modal solver capabilities")
     gui = commands.add_parser("gui", help="open the 3D antenna workbench")
-    gui.add_argument("path", type=Path, nargs="?", help="Antenna project (.json), result or port modes (.h5)")
+    start = gui.add_mutually_exclusive_group()
+    start.add_argument("path", type=Path, nargs="?", help="Antenna project (.json), result or port modes (.h5)")
+    start.add_argument("--example", choices=EXAMPLES, help="Start a new antenna from an example")
     view = commands.add_parser("view", help="open a result archive in the interactive viewer")
     view.add_argument("path", type=Path)
     inspect = commands.add_parser("inspect", help="print a short summary of a result archive")
@@ -52,7 +56,7 @@ def main(argv=None):
         from fem.gui import launch
 
         try:
-            return launch(args.path)
+            return launch(example=args.example) if args.example else launch(args.path)
         except ImportError as exc:
             parser.error(str(exc))
     if args.command == "view":

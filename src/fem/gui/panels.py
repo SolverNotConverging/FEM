@@ -272,7 +272,10 @@ class Navigation(W.QFrame):
                 extra = ""
                 port_type = "Microstrip" if port.microstrip else port.kind
                 if port.kind == "Lumped":
-                    label = f"{port.name} · Lumped ({port.impedance} Ω)"
+                    if port.shape == "Circle":
+                        port_type = "Cylindrical lumped"
+                    shape = "Cylinder" if port.shape == "Circle" else "Lumped"
+                    label = f"{port.name} · {shape} ({port.impedance} Ω)"
                     symbol = "lumped"
                 else:
                     where = (

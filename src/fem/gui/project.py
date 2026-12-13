@@ -76,10 +76,10 @@ class Port:
     """Manual coordinates, one linked waveguide face, or a gap between two conductors.
 
     A linked lumped port uses the positive face of solid, the opposing face of
-    other, and the aperture bounds along the two remaining axes in xyz order.
-    A manual circular waveguide aperture uses (u centre, v centre, radius)
-    in the two transverse axes, also in xyz order. An unshielded microstrip
-    uses a rectangular waveguide aperture specified in manual coordinates.
+    other, and the aperture in the two remaining axes in xyz order. A circle
+    uses (u centre, v centre, radius). A manual cylindrical gap also needs
+    two axial limits. Leave the aperture empty to fit a linked circular gap
+    to its terminals. A microstrip uses a manual rectangular waveguide port.
     """
 
     name: str
@@ -271,6 +271,43 @@ def port_circle(shape):
     # on the cylinder axis, but its half-width would give an incorrect radius.
     center = tuple((bounds[i] + bounds[i + 1]) / 2 for i in (0, 2, 4) if i != 2 * "xyz".index(axis))
     return axis, center, disk.radius
+
+
+def gap_circle(shape):
+    """Return the circular terminal normal, transverse centre and radius in metres."""
+    if isinstance(shape, fem.shapes.Sheet) and type(shape.shape) is fem.shapes.Circle:
+        return shape.axis, shape.shape.center, shape.shape.radius
+    return port_circle(shape)
+
+
+def _gap_clearance(shape, axis, center):
+    """Largest disk radius at this centre, negative when the centre is outside."""
+    cap = gap_circle(shape)
+    if cap is not None:
+        if cap[0] != axis:
+            raise ValueError(f"Select a circular end face normal to {axis}.")
+        return cap[2] - math.dist(center, cap[1])
+    if axis not in port_axes(shape):
+        raise ValueError(f"Select a circular or rectangular terminal normal to {axis}.")
+    i = 2 * "xyz".index(axis)
+    u0, u1, v0, v1 = shape.bounds[:i] + shape.bounds[i + 2 :]
+    u, v = center
+    return min(u - u0, u1 - u, v - v0, v1 - v)
+
+
+def automatic_gap_circle(lower_shape, upper_shape):
+    """Fit a disk centred on the round terminal(s), including a smaller opposing flat face."""
+    ends = (lower_shape, upper_shape)
+    caps = [cap for shape in ends if (cap := gap_circle(shape)) is not None]
+    if not caps:
+        raise ValueError("An automatic gap needs a round terminal. Enter a centre and radius.")
+    axis, center, _ = caps[0]
+    if len(caps) == 2 and math.dist(center, caps[1][1]) > 1e-15:
+        raise ValueError("An automatic gap needs coaxial circular terminals.")
+    radius = min(_gap_clearance(shape, axis, center) for shape in ends)
+    if radius <= 0:
+        raise ValueError("The centre of the circular gap must lie inside both terminals.")
+    return (*center, radius)
 
 
 def _material(item, parameters):
@@ -484,6 +521,56 @@ def _linked_gap(port, parameters, roots, shapes, conductors):
     return aperture[:i] + (ends_a[1], ends_b[0]) + aperture[i:]
 
 
+def _cylindrical_gap(port, parameters, roots, shapes, conductors):
+    """Return axis-aligned bounds and the true transverse disk, both in SI."""
+    i = 2 * "xyz".index(port.axis)
+    aperture = _lengths(port.aperture, parameters)
+    if port.solid:
+        if port.gap or port.face != port.axis + "+" or not port.other:
+            raise ValueError(
+                "Choose a positive face and its opposing conductor instead of axial limits."
+            )
+        for name in (port.solid, port.other):
+            if name not in roots or name not in conductors:
+                raise ValueError(f"Select a final conductor for terminal {name!r}.")
+        lower, upper = shapes[port.solid], shapes[port.other]
+        ends = (lower.bounds[i + 1], upper.bounds[i])
+        # An axis-aligned rotation can leave a roundoff-sized space between touching ends.
+        if ends[1] - ends[0] <= 1e-15:
+            raise ValueError("The opposing conductor faces need a positive gap.")
+        if not aperture:
+            aperture = automatic_gap_circle(lower, upper)
+    else:
+        ends = _lengths(port.gap, parameters)
+    if len(ends) != 2 or ends[0] >= ends[1]:
+        raise ValueError("A cylindrical gap needs two increasing axial limits.")
+    if len(aperture) != 3:
+        raise ValueError("Enter two transverse centre coordinates and a radius.")
+    disk = fem.shapes.Circle(center=aperture[:2], radius=aperture[2])
+    if port.solid:
+        for name in (port.solid, port.other):
+            if disk.radius > _gap_clearance(shapes[name], port.axis, disk.center) + 1e-15:
+                raise ValueError(f"The circular aperture must fit entirely on {name}.")
+    return disk.bounds[:i] + ends + disk.bounds[i:], aperture
+
+
+def _gap_shape(port, model):
+    bounds = model.gaps[port.name]
+    if port.shape == "Rectangle":
+        return fem.shapes.Box(bounds=bounds)
+    u, v, radius = model.circles[port.name]
+    i = 2 * "xyz".index(port.axis)
+    low, high = bounds[i : i + 2]
+    # Match work-plane extrusions: the remaining coordinates stay in xyz order.
+    span = (-high, -low) if port.axis == "y" else (low, high)
+    gap = fem.shapes.Cylinder(center=(u, v), radius=radius, z_range=span)
+    if port.axis == "x":
+        return gap.rotated(angle=120, axis=(1, 1, 1))
+    if port.axis == "y":
+        return gap.rotated(angle=90, axis=(1, 0, 0))
+    return gap
+
+
 def _waveguide_section(port, parameters, roots, shapes, conductors):
     if port.other:
         raise ValueError(f"{port.name}: a waveguide port uses only one face.")
@@ -549,15 +636,19 @@ def _resolve_ports(project, parameters, roots, shapes):
                 circles[port.name] = (*section.center, section.radius)
             ports[port.name] = (position, section.bounds, amplitude)
         elif port.kind == "Lumped":
-            if port.shape != "Rectangle":
-                raise ValueError(f"{port.name}: use a rectangular gap for a lumped port.")
             if resolve_expression(port.impedance, parameters) <= 0:
                 raise ValueError(f"{port.name} needs positive reference impedance.")
-            bounds = (
-                _linked_gap(port, parameters, roots, shapes, conductors)
-                if linked
-                else _lengths(port.gap, parameters)
-            )
+            if port.shape == "Circle":
+                try:
+                    bounds, circles[port.name] = _cylindrical_gap(
+                        port, parameters, roots, shapes, conductors
+                    )
+                except ValueError as exc:
+                    raise ValueError(f"{port.name}: {exc}") from exc
+            elif linked:
+                bounds = _linked_gap(port, parameters, roots, shapes, conductors)
+            else:
+                bounds = _lengths(port.gap, parameters)
             fem.shapes.Box(bounds=bounds)
             gaps[port.name] = bounds
         else:
@@ -684,7 +775,7 @@ def _configure(project, model):
             solver.add_discrete_port(
                 name=port.name,
                 axis=port.axis,
-                gap=fem.shapes.Box(bounds=model.gaps[port.name]),
+                gap=_gap_shape(port, model),
                 impedance=resolve_expression(port.impedance, model.parameters),
                 amplitude=resolve_expression(port.amplitude, model.parameters),
                 phase_deg=phase,

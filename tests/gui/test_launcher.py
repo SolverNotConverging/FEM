@@ -8,6 +8,7 @@ import pytest
 from PySide6.QtWidgets import QApplication
 
 from fem.gui import window
+from fem.gui.circular import dipole_project
 from fem.gui.patch import patch_project
 from fem.gui.project import antenna_project, save_project
 
@@ -15,14 +16,16 @@ from fem.gui.project import antenna_project, save_project
 LAUNCHER = Path(__file__).resolve().parents[2] / "examples" / "antenna" / "launch_gui.py"
 
 
-@pytest.mark.parametrize("saved", [False, True])
-def test_example_opens_a_clean_antenna_without_starting_a_study(monkeypatch, tmp_path, saved):
+@pytest.mark.parametrize("choice", ["default", "dipole", "saved"])
+def test_example_opens_a_clean_antenna_without_starting_a_study(monkeypatch, tmp_path, choice):
     monkeypatch.chdir(tmp_path)
     args = [str(LAUNCHER)]
-    if saved:
+    if choice == "saved":
         path = tmp_path / "two ports.fem.json"
         save_project(antenna_project(), path)
         args.append(path.name)
+    elif choice == "dipole":
+        args.extend(["--example", "dipole"])
     monkeypatch.setattr(sys, "argv", args)
     monkeypatch.setattr(sys, "path", sys.path.copy())
     app = QApplication.instance() or QApplication([])
@@ -39,11 +42,12 @@ def test_example_opens_a_clean_antenna_without_starting_a_study(monkeypatch, tmp
         assert workbench.project == workbench.saved
         assert not workbench.past and not workbench.future
         assert workbench.mesh is None and not workbench.runner.busy
-        if saved:
+        if choice == "saved":
             assert workbench.project == antenna_project()
             assert workbench.path == path
         else:
-            assert workbench.project == patch_project()
+            expected = dipole_project() if choice == "dipole" else patch_project()
+            assert workbench.project == expected
             assert workbench.path is None
             assert not list(tmp_path.iterdir())
     finally:

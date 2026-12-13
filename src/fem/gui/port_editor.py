@@ -3,12 +3,20 @@
 from PySide6 import QtWidgets as W
 from PySide6.QtCore import QSignalBlocker, Signal
 
+from fem import shapes
 from . import project as model
 from .editors import Editor, RANGES, unused
+
+_CIRCLE = ("u", "v", "radius")
 
 
 def _millimetres(bounds):
     return tuple(f"{v * 1000:.12g}" for v in bounds)
+
+
+def _inscribed_circle(bounds):
+    u0, u1, v0, v1 = bounds
+    return _millimetres(((u0 + u1) / 2, (v0 + v1) / 2, min(u1 - u0, v1 - v0) / 2))
 
 
 class PortEditor(Editor):
@@ -51,26 +59,23 @@ class PortEditor(Editor):
                 "and include the strip, substrate and air above the strip."
             )
         metals = set(model.conductor_names(project))
-        boxes = [
-            f.name
-            for f in project.features
-            if f.name in resolved.roots
-            and model.port_box(resolved.shapes[f.name])
-            and (f.material in metals) == self.lumped
-        ]
+        boxes = []
         self.cylinders = {}
         self.terminals = {}
-        if self.lumped:
-            self.terminals = {name: model.port_axes(resolved.shapes[name]) for name in boxes}
-        else:
-            for f in project.features:
-                if f.name in resolved.roots and f.material not in metals:
-                    cap = model.port_circle(resolved.shapes[f.name])
-                    if cap is not None:
-                        self.cylinders[f.name] = cap
+        for f in project.features:
+            if f.name not in resolved.roots or (f.material in metals) != self.lumped:
+                continue
+            shape = resolved.shapes[f.name]
+            cap = model.gap_circle(shape) if self.lumped else model.port_circle(shape)
+            if cap:
+                self.cylinders[f.name] = cap
+                self.terminals[f.name] = cap[0]
+            elif axes := model.port_axes(shape):
+                boxes.append(f.name)
+                self.terminals[f.name] = axes
         candidates = [*boxes, *self.cylinders]
         method = "Between faces" if self.lumped else "Block face"
-        if self.cylinders:
+        if self.cylinders and not self.lumped:
             method = "Solid face" if boxes else "Cylinder end"
         targets = ("Coordinates", method)
         sole_bore = not boxes and len(self.cylinders) == 1
@@ -82,7 +87,7 @@ class PortEditor(Editor):
         self.pick.setCheckable(True)
         self.pick.toggled.connect(self._picking)
         self.form.addRow(self.pick)
-        if self.cylinders:
+        if self.cylinders and not self.lumped:
             self.link_hint = self.hint(
                 f"For a circular guide, choose {method} and select the inner cylinder. "
                 "The aperture follows its end face."
@@ -97,8 +102,7 @@ class PortEditor(Editor):
         self.face_hint = None
         if not eligible:
             self.face_hint = self.hint(
-                "Choose two conductors with parallel rectangular faces. "
-                "Blocks, rectangular layers and rectangular sheets are supported."
+                "Face placement needs two conductors with parallel rectangular or circular faces."
                 if self.lumped
                 else "Face placement needs a dielectric or vacuum block or cylinder."
             )
@@ -111,28 +115,36 @@ class PortEditor(Editor):
             other = next(
                 (
                     n
-                    for n in boxes
+                    for n in candidates
                     if n != lower and set(self.terminals[lower]) & set(self.terminals[n])
                 ),
                 "",
             )
-            if other and not old:
+            if other and not (old and old.solid):
                 common = set(self.terminals[lower]) & set(self.terminals[other])
-                # Preselect the actual lower terminal even if the user started
-                # from the upper sheet. A sheet pair has a unique gap axis.
+                # The selected conductor might be the upper terminal.
                 if len(common) == 1:
-                    i = 2 * "xyz".index(next(iter(common)))
+                    normal = next(iter(common))
+                    i = 2 * "xyz".index(normal)
                     if resolved.shapes[other].bounds[i + 1] < resolved.shapes[lower].bounds[i]:
-                        self.solid.setCurrentText(other)
-                        other = lower
+                        lower, other = other, lower
+                        self.solid.setCurrentText(lower)
+                    if (
+                        not old
+                        and len(candidates) == 2
+                        and self.cylinders
+                        and resolved.shapes[lower].bounds[i + 1] < resolved.shapes[other].bounds[i]
+                    ):
+                        axis = normal
+                        self.placement.setCurrentIndex(1)
             self.other = self.combo(
-                "other", "Upper", boxes, old.other if old and old.other else other
+                "other", "Upper", candidates, old.other if old and old.other else other
             )
         signs = "+" if self.lumped else "-+"
         sides = [a + sign for a in "xyz" for sign in signs]
         face = old.face if old and old.face else axis + signs[0]
         cap = self.cylinders.get(self.solid.currentText())
-        if cap:
+        if cap and not self.lumped:
             normal = cap[0]
             sides = [normal + "-", normal + "+"]
             if not old:
@@ -149,21 +161,7 @@ class PortEditor(Editor):
         self.axis = self.combo("axis", "Direction" if self.lumped else "Normal", "xyz", axis)
         self.position = None
         if self.lumped:
-            self.solid.currentTextChanged.connect(self._terminal_changed)
-            self.other.currentTextChanged.connect(self._terminal_changed)
-            bounds = ("-1", "1", "-1", "1", "0", "1")
-            if old:
-                bounds = _millimetres(resolved.gaps[name]) if old.solid else old.gap
-            self.grid = self.coordinates(RANGES, bounds)
-            transverse = tuple(v for i, v in enumerate(bounds) if "xyz"[i // 2] != axis)
-            self.transverse = W.QGridLayout()
-            self.form.addRow(self.transverse)
-            self.coord_labels = []
-            for i, value in enumerate(old.aperture if old and old.solid else transverse):
-                label = W.QLabel()
-                self.coord_labels.append(label)
-                self.transverse.addWidget(label, i // 2 * 2, i % 2)
-                self.transverse.addWidget(self.text(f"span{i}", None, value), i // 2 * 2 + 1, i % 2)
+            circle = self._gap_fields(old, axis)
         else:
             position, bounds = "0", ("-10", "10", "-4", "4")
             circle = ("0", "0", "5")
@@ -184,17 +182,14 @@ class PortEditor(Editor):
             self.shape = self.combo("shape", "Aperture", ("Rectangle", "Circle"), shape)
             self.position = self.text("position", "Position (mm)", position)
             self.grid = self.coordinates(RANGES[:4], bounds)
-            self.circle = [
-                self.text(key, label, value)
-                for key, label, value in zip(
-                    ("u", "v", "radius"),
-                    ("U centre (mm)", "V centre (mm)", "Radius (mm)"),
-                    circle,
-                    strict=True,
-                )
-            ]
-            self.shape.currentIndexChanged.connect(self._placement)
             self.solid.currentTextChanged.connect(self._solid_changed)
+        self.circle = [
+            self.text(key, label, value)
+            for key, label, value in zip(
+                _CIRCLE, ("U centre (mm)", "V centre (mm)", "Radius (mm)"), circle, strict=True
+            )
+        ]
+        self.shape.currentIndexChanged.connect(self._placement)
         self.geometry_info = self.hint("")
         self.section("Excitation")
         if self.lumped:
@@ -214,12 +209,116 @@ class PortEditor(Editor):
         self.face.currentIndexChanged.connect(self._placement)
         self.axis.currentIndexChanged.connect(self._placement)
         if self.lumped:
+            self.solid.currentTextChanged.connect(self._terminal_changed)
+            self.other.currentTextChanged.connect(self._terminal_changed)
+            self.fit.currentIndexChanged.connect(self._placement)
             self._terminal_changed()
         else:
             self.port_type.currentTextChanged.connect(self._type_changed)
             self._type_changed()
         if old:
             self.display(resolved, old)
+
+    def _gap_fields(self, old, axis):
+        """Keep the six box coordinates separate from the two axial cylinder limits."""
+        cylinder = old is not None and old.shape == "Circle"
+        bounds = ("-1", "1", "-1", "1", "0", "1")
+        circle = ("0", "0", "1")
+        k = 2 * "xyz".index(axis)
+        if old:
+            bounds = (
+                _millimetres(self.resolved.gaps[old.name]) if old.solid or cylinder else old.gap
+            )
+            if cylinder:
+                circle = old.aperture or _millimetres(self.resolved.circles[old.name])
+            else:
+                box = self.resolved.gaps[old.name]
+                circle = _inscribed_circle(box[:k] + box[k + 2 :])
+        shape = "Cylinder" if cylinder else "Rectangle"
+        self.shape = self.combo("shape", "Gap shape", ("Rectangle", "Cylinder"), shape)
+        custom = cylinder and bool(old.aperture)
+        self.fit = self.combo(
+            "fit", "Fit to ends", ("Automatic", "Custom"), "Custom" if custom else "Automatic"
+        )
+        self.grid = self.coordinates(RANGES, bounds)
+        spans = old.aperture if old and old.solid and not cylinder else bounds[:k] + bounds[k + 2 :]
+        self.transverse = W.QGridLayout()
+        self.form.addRow(self.transverse)
+        self.coord_labels = []
+        for i, value in enumerate(spans):
+            label = W.QLabel()
+            self.coord_labels.append(label)
+            self.transverse.addWidget(label, i // 2 * 2, i % 2)
+            self.transverse.addWidget(self.text(f"span{i}", None, value), i // 2 * 2 + 1, i % 2)
+        limits = old.gap if cylinder and not old.solid else bounds[k : k + 2]
+        self.axial = (
+            self.text("start", "Min (mm)", limits[0]),
+            self.text("stop", "Max (mm)", limits[1]),
+        )
+        self._axial_defaults = None if old and not old.solid else (axis, *limits)
+        self._circle_defaults = None if custom else circle
+        return circle
+
+    def _round_end(self):
+        return self.read("solid") in self.cylinders or self.read("other") in self.cylinders
+
+    def _seed_circle(self, circle):
+        """Offer an initial footprint without replacing user-entered expressions."""
+        if tuple(self.read(key) for key in _CIRCLE) == self._circle_defaults:
+            for field, value in zip(self.circle, circle, strict=True):
+                with QSignalBlocker(field):
+                    field.setText(value)
+            self._circle_defaults = circle
+
+    def _gap_placement(self, linked, axis):
+        round_link = linked and self._round_end()
+        self.shape.model().item(0).setEnabled(not round_link)
+        if round_link:
+            with QSignalBlocker(self.shape):
+                self.shape.setCurrentText("Cylinder")
+        cylinder = self.read("shape") == "Cylinder"
+        automatic = round_link and self.read("fit") == "Automatic"
+        self.form.setRowVisible(self.fit, round_link)
+        self.form.setRowVisible(self.grid, not linked and not cylinder)
+        self.form.setRowVisible(self.transverse, linked and not cylinder)
+        for field in self.circle:
+            self.form.setRowVisible(field, cylinder and not automatic)
+        for field, side in zip(self.axial, ("min", "max"), strict=True):
+            self.form.setRowVisible(field, cylinder and not linked)
+            self.form.labelForField(field).setText(f"{axis.upper()} {side} (mm)")
+        if not axis:
+            return "Choose two conductors with parallel faces."
+        if not linked:
+            return (
+                "Set both ends along the gap axis, the transverse centre and the radius."
+                if cylinder
+                else "Enter the gap bounds in mm. Both ends must touch conductors."
+            )
+        if not cylinder:
+            return "Set transverse bounds in mm. The gap follows the two facing conductors."
+        lower, upper = (self.resolved.shapes[self.read(key)] for key in ("solid", "other"))
+        k = 2 * "xyz".index(axis)
+        limits = lower.bounds[k + 1], upper.bounds[k]
+        if limits[0] >= limits[1]:
+            return "Choose lower and upper faces separated by a positive gap."
+        # Seed the manual gap from the faces unless it already has custom coordinates.
+        if (self.read("axis"), self.read("start"), self.read("stop")) == self._axial_defaults:
+            values = _millimetres(limits)
+            with QSignalBlocker(self.axis):
+                self.axis.setCurrentText(axis)
+            for field, value in zip(self.axial, values, strict=True):
+                with QSignalBlocker(field):
+                    field.setText(value)
+            self._axial_defaults = (axis, *values)
+        if not automatic:
+            return "The gap follows both faces. Set a circle that fits on both conductors."
+        try:
+            circle = _millimetres(model.automatic_gap_circle(lower, upper))
+        except ValueError as exc:
+            return f"{exc} Choose Custom to enter a centre and radius."
+        self._seed_circle(circle)
+        u, v, radius = circle
+        return f"Centre ({u}, {v}) mm · Radius {radius} mm. The fit follows the conductor ends."
 
     @property
     def microstrip(self):
@@ -256,64 +355,59 @@ class PortEditor(Editor):
         self._placement()
 
     def _terminal_changed(self):
-        """A rectangular sheet has one normal, even when paired with a solid."""
+        """Sheet faces and cylindrical end caps have one possible gap axis."""
         lower = self.terminals.get(self.read("solid"), "")
         upper = self.terminals.get(self.read("other"), "")
         current = self.read("face")
         with QSignalBlocker(self.face):
             self.face.clear()
-            self.face.addItems([a + "+" for a in lower if a in upper])
+            if self.read("solid") != self.read("other"):
+                self.face.addItems([a + "+" for a in lower if a in upper])
             self.face.setCurrentText(current)
         self._placement()
 
     def _placement(self):
         linked = not self.microstrip and self.placement.currentIndex() == 1
-        if self.cylinders:
+        if self.cylinders and not self.lumped:
             self.form.setRowVisible(self.link_hint, not linked and not self.microstrip)
         for field in (self.solid, self.face, self.other):
             if field is not None:
                 self.form.setRowVisible(field, linked)
         self.form.setRowVisible(self.axis, not linked)
-        circular = not self.lumped and not self.microstrip and self.read("shape") == "Circle"
-        self.form.setRowVisible(self.grid, not linked and not circular)
-        if self.position is not None:
-            self.form.setRowVisible(self.position, not linked)
-        if self.lumped:
-            self.form.setRowVisible(self.transverse, linked)
         axis = self.read("face")[:1] if linked else self.read("axis")
-        if not axis:
-            self.geometry_info.setText("Choose conductors with parallel rectangular faces.")
-            return
-        transverse = "xyz".replace(axis, "")
-        if not self.lumped:
+        if self.lumped:
+            self.geometry_info.setText(self._gap_placement(linked, axis))
+        else:
+            circular = not self.microstrip and self.read("shape") == "Circle"
+            self.form.setRowVisible(self.grid, not linked and not circular)
+            self.form.setRowVisible(self.position, not linked)
             self.form.setRowVisible(self.shape, not linked and not self.microstrip)
             for field in self.circle:
                 self.form.setRowVisible(field, not linked and circular)
-            for a, field in zip(transverse.upper(), self.circle[:2], strict=True):
-                self.form.labelForField(field).setText(f"{a} centre (mm)")
+            self.geometry_info.setText(
+                "The plane and aperture follow the selected end face."
+                if linked
+                else "Set the plane coordinate, centre and radius."
+                if circular
+                else "The rectangle defines a numerical mode calculation plane."
+                if self.microstrip
+                else "Set the plane coordinate and aperture limits."
+            )
+        if not axis:
+            return
+        transverse = "xyz".replace(axis, "")
+        for a, field in zip(transverse.upper(), self.circle[:2], strict=True):
+            self.form.labelForField(field).setText(f"{a} centre (mm)")
         for i, label in enumerate(self.coord_labels):
             side = "max" if i % 2 else "min"
             label.setText(f"{transverse[i // 2].upper()} {side} (mm)")
-        self.geometry_info.setText(
-            "Set transverse bounds in mm. The gap follows the two facing conductors."
-            if self.lumped and linked
-            else "Enter the gap bounds in mm. Both ends must touch conductors."
-            if self.lumped
-            else "The plane and aperture follow the selected end face."
-            if linked
-            else "Set the plane coordinate, centre and radius."
-            if circular
-            else "The rectangle defines a numerical mode calculation plane."
-            if self.microstrip
-            else "Set the plane coordinate and aperture limits."
-        )
 
     def _picking(self, enabled):
         self._first = None
         if enabled:
             self.pick.setText("Cancel picking")
             self.geometry_info.setText(
-                "Click two opposing conductor faces. A rectangular sheet can be picked from either side."
+                "Pick opposing conductor faces or circular ends. Sheets can be picked from either side."
                 if self.lumped
                 else "Click a rectangular face or a circular end of the guide filling."
             )
@@ -327,12 +421,17 @@ class PortEditor(Editor):
             raise ValueError(
                 "Set microstrip placement with the plane coordinate and aperture limits."
             )
-        if self.solid.findText(name) < 0 or len(face) != 2 or face[0] not in "xyz":
+        if (
+            self.solid.findText(name) < 0
+            or len(face) != 2
+            or face[0] not in "xyz"
+            or face[1] not in "+-"
+        ):
             if self.lumped:
-                raise ValueError("Choose a rectangular conductor face or a rectangular sheet.")
+                raise ValueError("Choose a rectangular or circular conductor face.")
             raise ValueError("Choose a rectangular face or a circular end of an eligible solid.")
         if name in self.cylinders and face[0] != self.cylinders[name][0]:
-            raise ValueError("Choose the flat end of the cylinder.")
+            raise ValueError("Choose a circular face along its normal.")
         if self.lumped:
             if face[0] not in self.terminals[name]:
                 raise ValueError("Pick the sheet along its normal.")
@@ -341,8 +440,8 @@ class PortEditor(Editor):
                 self.geometry_info.setText(f"Selected {name} {face}. Pick the opposing face.")
                 return False
             first, side = self._first
-            first_sheet = len(self.terminals[first]) == 1
-            second_sheet = len(self.terminals[name]) == 1
+            first_sheet = isinstance(self.resolved.shapes[first], shapes.Sheet)
+            second_sheet = isinstance(self.resolved.shapes[name], shapes.Sheet)
             if (
                 first == name
                 or side[0] != face[0]
@@ -387,7 +486,13 @@ class PortEditor(Editor):
             if not fits:
                 for i, value in enumerate(_millimetres(spans)):
                     self.fields[f"span{i}"].setText(value)
-            self.other.setCurrentText(upper)
+            if lower not in self.cylinders and upper not in self.cylinders:
+                self._seed_circle(_inscribed_circle(spans))
+            with QSignalBlocker(self.other), QSignalBlocker(self.solid):
+                self.other.setCurrentText(upper)
+                self.solid.setCurrentText(lower)
+            self._terminal_changed()
+            self._first = None
             name, face = lower, face[0] + "+"
         self.solid.setCurrentText(name)
         self.face.setCurrentText(face)
@@ -401,6 +506,9 @@ class PortEditor(Editor):
             k = 2 * "xyz".index(port.axis)
             lo, hi = _millimetres(resolved.gaps[port.name][k : k + 2])
             text = f"Gap along {port.axis}   ·   {lo} to {hi} mm"
+            if port.shape == "Circle":
+                u, v, r = _millimetres(resolved.circles[port.name])
+                text += f"\nCentre ({u}, {v}) mm · Radius {r} mm"
         elif port.name in resolved.circles:
             pos = resolved.ports[port.name][0]
             u, v, r = _millimetres(resolved.circles[port.name])
@@ -415,7 +523,7 @@ class PortEditor(Editor):
         linked = not self.microstrip and self.placement.currentIndex() == 1
         face = read("face") if linked else ""
         if linked and not face:
-            raise ValueError("Choose conductors with parallel rectangular faces.")
+            raise ValueError("Choose two conductors with parallel faces.")
         common = dict(
             name=read("name"),
             axis=face[0] if linked else read("axis"),
@@ -425,20 +533,29 @@ class PortEditor(Editor):
             face=face,
         )
         if self.lumped:
+            cylinder = read("shape") == "Cylinder"
+            if cylinder:
+                automatic = linked and self._round_end() and read("fit") == "Automatic"
+                aperture = () if automatic else tuple(read(key) for key in _CIRCLE)
+                gap = (read("start"), read("stop"))
+            else:
+                aperture = tuple(read(f"span{i}") for i in range(4)) if linked else ()
+                gap = self.values()
             return model.Port(
                 **common,
                 kind="Lumped",
                 impedance=read("impedance"),
-                gap=() if linked else self.values(),
+                shape="Circle" if cylinder else "Rectangle",
+                gap=() if linked else gap,
                 other=read("other") if linked else "",
-                aperture=tuple(read(f"span{i}") for i in range(4)) if linked else (),
+                aperture=aperture,
             )
         shape = "Rectangle" if self.microstrip else read("shape")
         if linked:
             shape = "Circle" if read("solid") in self.cylinders else "Rectangle"
             aperture = ()
         elif shape == "Circle":
-            aperture = tuple(read(k) for k in ("u", "v", "radius"))
+            aperture = tuple(read(k) for k in _CIRCLE)
         else:
             aperture = self.values()
         return model.Port(

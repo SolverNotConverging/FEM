@@ -3,6 +3,7 @@
 from PySide6 import QtWidgets as W
 from PySide6.QtCore import Qt, QSignalBlocker, Signal, QSize
 
+from . import EXAMPLES
 from ._backend_picker import configure_backend
 from .mesh_panel import MeshPanel, mesh_size_label
 from .panels import column, material_summary
@@ -153,11 +154,8 @@ class SettingsPane(W.QFrame):
         self.examples = W.QWidget()
         examples = column(self.examples, 6)
         examples.addWidget(_label("Examples", "sectionTitle"))
-        examples.addWidget(_command(actions["patch"]))
-        examples.addWidget(_command(actions["lumped_patch"]))
-        examples.addWidget(_command(actions["guide"]))
-        examples.addWidget(_command(actions["circular"]))
-        examples.addWidget(_command(actions["radiator"]))
+        for key in EXAMPLES:
+            examples.addWidget(_command(actions[key]))
         form.addWidget(self.examples)
         self.ports, form = _page()
         form.addWidget(_label("Ports", "editorTitle"))
