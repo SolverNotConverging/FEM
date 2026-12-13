@@ -27,6 +27,7 @@ class WaveguidePort:
     amplitude: float
     phase_deg: float
     polarization_axis: tuple[float, float] | None = None
+    microstrip: bool = False
 
     @property
     def bounds(self):
@@ -38,24 +39,148 @@ class WaveguidePort:
     def drive(self):
         return self.amplitude * np.exp(1j * np.deg2rad(self.phase_deg))
 
-    def section(self, basis, candidates, length, tags, names, impedance_edges, quadrature_order):
-        mesh = basis.mesh
+    def _select(self, mesh, candidates, axis, uv, tol):
+        z = mesh.p[axis, mesh.facets[:, candidates]]
+        planar = candidates[np.all(abs(z - self.position) < tol, axis=0)]
+        xy = mesh.p[:, mesh.facets[:, planar]][uv]
+        shape = self.cross_section
+        if isinstance(shape, shapes.Circle):
+            radii = np.hypot(xy[0] - shape.center[0], xy[1] - shape.center[1])
+            inside = np.all(radii <= shape.radius + tol, axis=0)
+        elif isinstance(shape, shapes.Rectangle):
+            lo, hi = np.asarray(shape.bounds).reshape(2, 2).T
+            inside = np.all(
+                (xy >= lo[:, None, None] - tol) & (xy <= hi[:, None, None] + tol), axis=(0, 1)
+            )
+        else:
+            inside = shape.contains(*xy.mean(axis=1))
+        return np.sort(planar[inside])
+
+    def _check_rim(self, mesh, facets, metal, axis, uv, tol):
+        """Require a complete aperture, including conductive walls around its edge."""
+        shape = self.cross_section
+        if not isinstance(shape, (shapes.Circle, shapes.Rectangle)):
+            return
+        edges, counts = np.unique(mesh.f2e[:, facets], return_counts=True)
+        rim = edges[counts == 1]
+        xy = mesh.p[:, mesh.edges[:, rim]][uv]
+        walls = metal[np.ptp(mesh.p[axis, mesh.facets[:, metal]], axis=0) > tol]
+        valid = bool(len(rim)) and np.isin(rim, mesh.f2e[:, walls]).all()
+        if isinstance(shape, shapes.Circle):
+            radii = np.hypot(xy[0] - shape.center[0], xy[1] - shape.center[1])
+            valid &= np.all(abs(radii - shape.radius) <= tol)
+        else:
+            # Interior conductors are allowed, e.g. a shielded microstrip.
+            # All four outer edges must still span the requested rectangle.
+            limits = np.asarray(shape.bounds).reshape(2, 2)
+            for i in (0, 1):
+                lengths = abs(xy[1 - i, 1] - xy[1 - i, 0])
+                for end in limits[i]:
+                    side = np.all(abs(xy[i] - end) <= tol, axis=0)
+                    valid &= abs(lengths[side].sum() - np.ptp(limits[1 - i])) <= tol
+        if not valid:
+            raise GeometryError(
+                f"Port {self.name!r} must match the entire waveguide aperture and its conducting rim. "
+                "Check the face, centre, shape and dimensions."
+            )
+
+    def _open_section(self, mesh, tags, axis, uv, tol):
+        # At a flush end the guide fill and exterior share interior facets.
+        # Read the permittivity on the bore side, never from the exterior.
+        on_plane = abs(mesh.p[axis] - self.position) < tol
+        planar = np.flatnonzero(np.all(on_plane[mesh.facets], axis=0))
+        adjacent = mesh.f2t[:, planar]
+        candidates = planar[np.all((adjacent >= 0) & (adjacent < len(tags)), axis=0)]
+        materials = tags[mesh.f2t[:, candidates]]
+        interface = (materials[0] == 0) != (materials[1] == 0)
+        facets = self._select(mesh, candidates[interface], axis, uv, tol)
+        adjacent = mesh.f2t[:, facets]
+        cells = np.where(tags[adjacent[0]] != 0, adjacent[0], adjacent[1])
+        if len(cells):
+            side = mesh.p[axis, mesh.t[:, cells]].mean(axis=0) > self.position
+            if side.any() and not side.all():
+                raise GeometryError(f"Port {self.name!r} has an ambiguous waveguide interior.")
+        return facets, cells
+
+    def _microstrip_traces(self, mesh, tags, axis, cut):
+        """Distinguish the board from the exterior without assuming an axis sign."""
+        error = (f"Microstrip port {self.name!r} must be at the end of the substrate "
+                 "with background air behind the port.")
+        if cut is None or not len(cut):
+            raise GeometryError(error)
+        cells = mesh.f2t[0, cut]
+        positive = mesh.p[axis, mesh.t[:, cells]].mean(axis=0) > self.position
+        board = np.unique(positive[tags[cells] != 0])
+        if len(board) != 1:
+            raise GeometryError(error)
+        forward = positive == board[0]
+        if not np.any(~forward) or not np.any(tags[cells[forward]] == 0):
+            raise GeometryError(error + " Include air above the strip.")
+        return np.sort(cut[forward]), np.sort(cut[~forward])
+
+    def _microstrip_edges(self, mesh, metal, tri, nodes, axis, tol):
+        """Keep only physical ground and strip edges as electric or impedance walls."""
+        boundary = tri.boundary_facets()
+        walls = metal[np.ptp(mesh.p[axis, mesh.facets[:, metal]], axis=0) > tol]
+        edges = np.unique(mesh.f2e[:, walls])
+        pairs = {tuple(sorted(pair)) for pair in mesh.edges[:, edges].T}
+        line = tri.facets[:, boundary]
+        conducting = np.array([tuple(sorted(pair)) in pairs for pair in nodes[line].T])
+        xy = tri.p[:, line]
+        limits = np.asarray(self.cross_section.bounds).reshape(2, 2)
+        outer = np.zeros(len(boundary), dtype=bool)
+        grounds = 0
+        for i in (0, 1):
+            for end in limits[i]:
+                side = np.all(abs(xy[i] - end) <= tol, axis=0)
+                length = abs(xy[1 - i, 1, side] - xy[1 - i, 0, side]).sum()
+                if abs(length - np.ptp(limits[1 - i])) > tol:
+                    raise GeometryError(f"Microstrip port {self.name!r} has an incomplete aperture.")
+                outer |= side
+                if conducting[side].all():
+                    grounds += 1
+                elif conducting[side].any():
+                    raise GeometryError(f"Microstrip port {self.name!r} has a partially conducting edge.")
+        if grounds != 1 or outer.all() or not conducting[~outer].all():
+            raise GeometryError(
+                f"Microstrip port {self.name!r} needs ground along one full edge, "
+                "a strip inside the aperture and three open edges."
+            )
+        return boundary[conducting], boundary[~conducting]
+
+    def section(self, mesh, element, candidates, length, tags, names, impedance_edges,
+                quadrature_order, *, preview=False, cut=None):
         axis = "xyz".index(self.axis)
         uv = [i for i in range(3) if i != axis]
-        vertices = mesh.p[:, mesh.facets[:, candidates]]
-        on_plane = np.all(abs(vertices[axis] - self.position) < length * 1e-9, axis=0)
-        inside = self.cross_section.contains(*vertices[uv].mean(axis=1))
-        facets = np.sort(candidates[on_plane & inside])
+        tol = length * 1e-9
+        rear = None
+        if self.microstrip:
+            facets, rear = self._microstrip_traces(mesh, tags, axis, cut)
+        else:
+            facets = self._select(mesh, candidates, axis, uv, tol)
+        cells = mesh.f2t[0, facets]
+        face = None
+        if len(facets):
+            face = FacetBasis(mesh, element, facets=facets, intorder=quadrature_order)
+            if np.ptp(face.normals[axis]) > 1e-8:
+                raise GeometryError(f"Port {self.name!r} includes faces with opposing normals.")
+        elif preview and isinstance(self.cross_section, (shapes.Circle, shapes.Rectangle)):
+            facets, cells = self._open_section(mesh, tags, axis, uv, tol)
         if not len(facets):
-            raise GeometryError(f"No conforming reference face for port {self.name!r}.")
-        face = FacetBasis(mesh, basis.elem, facets=facets, intorder=quadrature_order)
-        if np.ptp(face.normals[axis]) > 1e-8:
-            raise GeometryError(f"Port {self.name!r} includes faces with opposing normals.")
+            raise GeometryError(
+                f"No conforming reference face for port {self.name!r}. Check its plane and aperture. "
+                "A driven waveguide port needs conducting backing. Inset the bore end inside the conductor."
+            )
+        if not self.microstrip:
+            self._check_rim(mesh, facets, candidates, axis, uv, tol)
         nodes, local = np.unique(mesh.facets[:, facets], return_inverse=True)
-        tri = MeshTri(mesh.p[uv][:, nodes], local.reshape(3, -1))
+        tri = MeshTri(mesh.p[:, nodes][uv], local.reshape(3, -1))
         hmin, hmax = _edge_extrema(tri.p.T, tri.t.T)
-        info = MeshInfo(tri.nvertices, tri.nelements, hmin, hmax, hmax, basis.elem.maxdeg)
-        boundary = tri.boundary_facets()
+        info = MeshInfo(tri.nvertices, tri.nelements, hmin, hmax, hmax, element.maxdeg)
+        if self.microstrip:
+            boundary, magnetic = self._microstrip_edges(mesh, candidates, tri, nodes, axis, tol)
+        else:
+            boundary = tri.boundary_facets()
         sides = {}
         for edge in boundary:
             pair = tuple(sorted(nodes[tri.facets[:, edge]]))
@@ -65,7 +190,7 @@ class WaveguidePort:
         impedance_facets = [edge for edges in sides.values() for edge in edges]
         data = FEMMesh2D(
             tri,
-            tags[mesh.f2t[0, facets]],
+            tags[cells],
             names,
             {
                 "pec": np.setdiff1d(boundary, impedance_facets),
@@ -74,17 +199,22 @@ class WaveguidePort:
             info,
             0,
         )
-        return PortSection(self, face, uv, data, sides, quadrature_order)
+        if self.microstrip:
+            # Unconstrained tangential electric DOFs give the natural magnetic
+            # boundary on the three distant edges of the 2D mode window.
+            data.boundary_facets["pmc"] = magnetic
+        return PortSection(self, face, uv, data, sides, quadrature_order, rear)
 
 
 @dataclass
 class PortSection:
     port: WaveguidePort
-    face: FacetBasis
+    face: FacetBasis | None
     uv: list
     mesh_data: FEMMesh2D
     wall_facets: dict
     quadrature_order: int
+    rear: np.ndarray | None = None
 
     def solve_modes(self, frequency, props, backend, *, reference=None, tracking=None, selection=DEFAULT_SELECTION):
         data = self.mesh_data
@@ -152,6 +282,8 @@ class PortSection:
         result = replace(
             modes, modes=tuple(ordered), metadata={**modes.metadata, "port_mesh": snapshot,
                 "port_name": self.port.name, "port_position": self.port.position,
+                "port_has_backing": self.face is not None and not self.port.microstrip,
+                "port_microstrip": self.port.microstrip,
                 "requested_port_modes": self.port.num_modes, "channel_transform": transform,
                 "channel_methods": tuple(methods), "channel_blocks": blocks,
                 "polarization_axis": self.port.polarization_axis}
@@ -168,6 +300,8 @@ class PortSection:
     def operators(self, modes):
         """Return magnetic loads, reciprocal amplitude projectors, and the power overlap."""
         face = self.face
+        if face is None:
+            raise GeometryError("A driven waveguide port needs conducting backing.")
         weights = face.dx
         # Each native triangle and its 3D facet use the same symmetric quadrature.
         # Match the point permutation explicitly for either local facet orientation.

@@ -246,6 +246,13 @@ Outputs, visualization, and persistence
   (degrees) to step any field or surface current through :math:`\exp(+i\omega t)`
   with fixed scales. The RCS view computes samples in the background and
   keeps a separate camera from the field view.
+- **RCS overlays:** **Show structure** centres and uniformly scales the target
+  on the 2D polar plot or inside the translucent 3D surface. **Incident wave**
+  draws an arrow pointing towards the target along the plane wave's propagation
+  direction. Both overlays start enabled and can be toggled independently,
+  including after reopening an HDF5 result. The overlays leave the scattering
+  samples unchanged. The radial scale measures scattering width in metres
+  (2D) or radar cross section in square metres (3D).
 - **ParaView export (3D):** ``result.export_vtk("outputs/sphere.vtm")`` writes
   a VTM multiblock collection with the ``vtk`` or ``viewer`` extra.
   It contains volume :math:`\mathbf{E}` and

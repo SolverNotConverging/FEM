@@ -99,6 +99,8 @@ class _PlaneWaveSolver(RadiationBoxSolver):
         dim = len(self._ranges)
         if not isinstance(shape, shapes.Shape) or shape.dimension != dim:
             raise GeometryError(f"Expected a {dim}D shape.")
+        if isinstance(shape, shapes.Sheet):
+            raise GeometryError("Conducting sheets require AntennaSolver3D.")
         self._check_geometry_clearance(shape.bounds, vacuum=self._vacuum(material))
         if material != materials.PEC and not isinstance(material, (materials.GoodConductor,
                                                                     materials.SurfaceImpedance)):

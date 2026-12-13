@@ -159,6 +159,11 @@ and lengths are in metres. 2D coordinates follow the solver's declared plane
      - 3D
      - ``shape``, ``z_range``
      - Extrude any 2D ``Shape`` along ``z_range=(zmin, zmax)``.
+   * - ``shapes.Sheet``
+     - 3D
+     - ``shape``, ``axis='z'``, ``position=0.0``
+     - Place a 2D conductor profile at a coordinate in metres in an antenna
+       model. Each exposed side has an independent field trace.
    * - ``shapes.Union``
      - 1–3D
      - ``shapes``

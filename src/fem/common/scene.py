@@ -13,6 +13,10 @@ class GeometryRecord:
     clip: bool = False
     background: bool = False
 
+    def __post_init__(self):
+        if isinstance(self.shape, shapes.Sheet):
+            raise BackendCapabilityError('Conducting sheets require AntennaSolver3D.')
+
 
 class GeometryHandle:
     """Stable reference to a solver-owned object; edits go through the solver."""

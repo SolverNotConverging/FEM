@@ -36,7 +36,7 @@ class ResultViewer:
                 'Install it with pip install "electromagnetics-fem[viewer]".'
             )
         from PySide6.QtCore import QTimer
-        from PySide6.QtWidgets import (QPushButton, QCheckBox, QComboBox, QHBoxLayout, QLabel, QMainWindow,
+        from PySide6.QtWidgets import (QPushButton, QCheckBox, QComboBox, QDoubleSpinBox, QHBoxLayout, QLabel, QMainWindow,
                                        QSpinBox, QVBoxLayout, QWidget)
 
         self._app = _application()
@@ -44,6 +44,8 @@ class ResultViewer:
         from ._view_patterns import AngularCache
         self._angles = AngularCache()
         self._angular_data = None
+        self._polar_cut = None
+        self._antenna_actions = {}
 
         class Window(QMainWindow):
             def closeEvent(window, event):
@@ -79,7 +81,8 @@ class ResultViewer:
         self._quantity = QComboBox()
         self._mesh = QCheckBox("Mesh")
         self._material = QCheckBox("Material")
-        self._mesh.setChecked(True)
+        self._microstrip = bool(getattr(result, "metadata", {}).get("port_microstrip"))
+        self._mesh.setChecked(not self._microstrip)
         self._material.setChecked(True)
         self._info = QLabel()
         self._info.setWordWrap(True)
@@ -95,7 +98,6 @@ class ResultViewer:
             bar.addWidget(widget)
         bar.addWidget(self._mesh)
         bar.addWidget(self._material)
-        bar.addStretch(1)
         self._layout.addLayout(bar)
         if self._source.antenna or self._source.modal or self._source.scattering:
             controls = QHBoxLayout()
@@ -123,7 +125,48 @@ class ResultViewer:
                     controls.addWidget(self._physical)
                 self._phase.setToolTip(tip)
                 self._play.setToolTip(tip)
+            if self._source.antenna or self._source.scattering:
+                self._structure = QCheckBox("Show structure")
+                self._structure.setChecked(True)
+                self._structure.setToolTip(
+                    "Centre and scale the model inside the pattern without changing the data."
+                )
+                self._structure.toggled.connect(self._render)
+            if self._source.scattering:
+                from fem.scattering.visualization import INCIDENT_COLOR
+
+                self._incident = QCheckBox()
+                self._incident.setChecked(True)
+                self._incident.setToolTip("Show the direction of plane-wave propagation towards the target.")
+                self._incident.setStyleSheet(f"QCheckBox:checked {{ color: {INCIDENT_COLOR} }}")
+                self._incident.toggled.connect(self._render)
+                bar.addWidget(self._structure)
+                bar.addWidget(self._incident)
             if self._source.antenna:
+                from fem.antenna._polar import PLANES
+
+                self._pattern_view = QComboBox()
+                self._pattern_view.addItems(("3D far field", "1D polar cut"))
+                self._pattern_view.setAccessibleName("Far-field view")
+                self._cut_label = QLabel("Cut plane")
+                self._cut_plane = QComboBox()
+                self._cut_plane.addItems(PLANES)
+                self._cut_plane.setAccessibleName("Cut plane")
+                self._cut_plane.setToolTip("Choose XY, XZ, YZ or a vertical plane at a custom azimuth.")
+                self._azimuth = QDoubleSpinBox()
+                self._azimuth.setRange(-360, 360)
+                self._azimuth.setDecimals(1)
+                self._azimuth.setSingleStep(5)
+                self._azimuth.setKeyboardTracking(False)
+                self._azimuth.setPrefix("Azimuth ")
+                self._azimuth.setSuffix("°")
+                self._azimuth.setToolTip("Measure the azimuth from +X toward +Y about the Z axis.")
+                for control in (self._pattern_view, self._structure, self._cut_label,
+                                self._cut_plane, self._azimuth):
+                    controls.addWidget(control)
+                self._pattern_view.currentIndexChanged.connect(self._component_changed)
+                self._cut_plane.currentIndexChanged.connect(self._component_changed)
+                self._azimuth.valueChanged.connect(self._component_changed)
                 self._port = QComboBox()
                 self._inspect = QPushButton("View port modes")
                 self._port_windows = []
@@ -132,6 +175,7 @@ class ResultViewer:
                 controls.addWidget(self._inspect)
             controls.addStretch()
             self._layout.addLayout(controls)
+        bar.addStretch(1)
         self._body = QVBoxLayout()
         self._layout.addLayout(self._body, 1)
         footer = QHBoxLayout()
@@ -168,7 +212,10 @@ class ResultViewer:
 
     def _set_quantities(self) -> None:
         values = self._source.view(self._component.currentText()).quantities
-        previous = self._quantity.currentText()
+        if self._polar_cut is not None:
+            from fem.antenna._polar import QUANTITIES
+            values = QUANTITIES
+        previous = self._quantity.currentText() or ("magnitude" if self._microstrip else "")
         self._quantity.blockSignals(True)
         try:
             self._quantity.clear()
@@ -268,8 +315,6 @@ class ResultViewer:
                 self._port.clear()
                 self._port.addItems(list(case.port_modes))
                 self._port.setCurrentText(previous_port)
-                self._inspect.setVisible(bool(case.port_modes))
-                self._port.setVisible(bool(case.port_modes))
             default = self._component.findText("E")
             if self._source.modal:
                 default = self._component.findText(previous or ("Band diagram" if self._source.show_bands else "E"))
@@ -277,7 +322,8 @@ class ResultViewer:
                 default = next(i for i in range(self._component.count())
                                if self._component.itemText(i).lower().startswith("total"))
             if self._source.antenna:
-                default = self._component.findText(previous or "S-parameters")
+                initial = "Frequency sweep" if self._source.sweep else "S-parameters"
+                default = self._component.findText(previous or initial)
             if default >= 0:
                 self._component.setCurrentIndex(default)
         finally:
@@ -285,16 +331,89 @@ class ResultViewer:
                 widget.blockSignals(False)
         self._component_changed()
 
+    def _add_antenna_toolbar(self):
+        """Expose the workbench's result shortcuts in standalone antenna windows."""
+        from PySide6.QtCore import QSize, Qt
+        from fem.gui.appearance import STYLE, icon
+
+        self._window.setStyleSheet(STYLE)
+        self._window.setWindowIcon(icon("farfield"))
+        toolbar = self._window.addToolBar("Antenna results")
+        toolbar.setMovable(False)
+        toolbar.setIconSize(QSize(22, 22))
+        toolbar.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
+
+        def button(key, symbol, title, callback):
+            action = toolbar.addAction(icon(symbol), title)
+            action.setObjectName(key)
+            action.setCheckable(True)
+            action.triggered.connect(callback)
+            # Clicking the active network plot leaves the component unchanged.
+            action.triggered.connect(self._sync_antenna_actions)
+            self._antenna_actions[key] = action
+
+        if self._source.sweep:
+            button("sweep", "sweep", "Frequency sweep",
+                   lambda: self._component.setCurrentText("Frequency sweep"))
+        button("network", "result", "S-parameters",
+               lambda: self._component.setCurrentText("S-parameters"))
+        toolbar.addSeparator()
+        button("farfield", "farfield", "3D far field", lambda: self._show_pattern(polar=False))
+        button("polar", "polar", "1D polar cut", lambda: self._show_pattern(polar=True))
+        # The toolbar replaces the compact selector used in an embedded tab.
+        self._pattern_view.hide()
+        self._sync_antenna_actions()
+
+    def _sync_antenna_actions(self):
+        component = self._component.currentText()
+        active = {"Frequency sweep": "sweep", "S-parameters": "network"}.get(component)
+        if self._source.view(component).pattern:
+            active = "polar" if self._polar_cut is not None else "farfield"
+        for key, action in self._antenna_actions.items():
+            action.setEnabled(key not in ("polar", "farfield") or self._component.findText("Directivity") >= 0)
+            action.setChecked(active == key)
+
+    def _show_pattern(self, *, polar):
+        """Select a radiation view without starting an intermediate job."""
+        from PySide6.QtCore import QSignalBlocker
+        with QSignalBlocker(self._component), QSignalBlocker(self._pattern_view):
+            if not self._source.view(self._component.currentText()).pattern:
+                self._component.setCurrentText("Directivity")
+            self._pattern_view.setCurrentIndex(int(polar))
+        self._component_changed()
+
     def _component_changed(self) -> None:
-        self._set_quantities()
         component = self._component.currentText()
         self._case.setEnabled(component not in _SWEEP_PLOTS)
         self._mode.setEnabled(self._source.has_modes and component not in _SWEEP_PLOTS)
         self._details.setEnabled(component not in _SWEEP_PLOTS)
-        spatial = self._source.view(component).spatial
+        view = self._source.view(component)
+        spatial = view.spatial
         if self._source.antenna:
+            show_ports = not view.pattern and self._port.count() > 0
+            self._port.setVisible(show_ports)
+            self._inspect.setVisible(show_ports)
+            self._pattern_view.setVisible(view.pattern and not self._antenna_actions)
+            polar = view.pattern and self._pattern_view.currentIndex() == 1
+            plane = self._cut_plane.currentText()
+            self._cut_label.setVisible(polar)
+            self._cut_plane.setVisible(polar)
+            self._azimuth.setVisible(polar and plane == "Custom")
+            angle = self._azimuth.value() % 360 if plane == "Custom" else 0.0
+            self._polar_cut = (plane, angle) if polar else None
+            self._sync_antenna_actions()
+        if self._source.antenna or self._source.scattering:
             self._play.setVisible(spatial)
             self._phase.setVisible(spatial)
+            self._mesh.setVisible(spatial)
+            self._material.setVisible(spatial)
+            self._structure.setVisible(view.angular and self._polar_cut is None)
+        if self._source.scattering:
+            from fem.scattering.visualization import incident_label
+
+            self._incident.setVisible(view.angular)
+            self._incident.setText(incident_label(self._current_case().direction))
+        self._set_quantities()
         if hasattr(self, "_play") and not spatial:
             self._play.setChecked(False)
         self._mesh.setEnabled(spatial)
@@ -363,6 +482,9 @@ class ResultViewer:
         while self._body.count():
             item = self._body.takeAt(0)
             if item.widget() is not None:
+                # A pending plot can outlive this layout pass in a nested Qt
+                # event loop. Keep it from covering the new plot's controls.
+                item.widget().hide()
                 item.widget().deleteLater()
         self._canvas = None
 
@@ -403,14 +525,17 @@ class ResultViewer:
         dispersion = component in ("Dispersion", "Band diagram")
         waveguide = self._source.family == "waveguide"
         view = self._source.view(component)
-        key = view.key(quantity)
+        # A polar cut needs its own radial scale for each plane and case.
+        key = view.key(quantity) if self._polar_cut is None else None
         space = view.space
         face_on = space == "plane"
         periodic_plane = self._source.xz_modal and face_on
-        plane = view.plane
+        # Show the decay across a wide microstrip window with a scalar map.
+        # Real and imaginary components retain their vector arrows.
+        plane = view.plane or (self._microstrip and component in ("E", "H") and quantity == "magnitude")
         network = space in ("network", "frequency")
         scattering_field = self._source.scattering and view.spatial
-        vtk = not view.chart
+        vtk = not view.chart and self._polar_cut is None
         if hasattr(self, "_phase"):
             phase_available = view.spatial and quantity in ("real", "imag")
             self._phase.setEnabled(phase_available)
@@ -422,7 +547,7 @@ class ResultViewer:
         layers = ((id(case), self._mesh.isChecked(), self._material.isChecked())
                   if scattering_field and not self._source.is_3d else None)
         reuse_layers = layers is not None and layers == self._scattering_layers and self._plotter is not None
-        angular = (self._source.antenna and not network and not view.spatial) or space == "rcs"
+        angular = view.angular
         self._angular_data = None
         if not angular:
             self._pattern_poll.stop()
@@ -445,7 +570,7 @@ class ResultViewer:
         self._colour_lock.setEnabled(False)
         try:
             if angular:
-                self._angular_data = self._angles.request(case)
+                self._angular_data = self._angles.request(case, self._polar_cut)
                 if self._angular_data is None:
                     from PySide6.QtWidgets import QLabel
                     self._clear_body()
@@ -454,7 +579,13 @@ class ResultViewer:
                     self._body.addWidget(QLabel(f"Computing {component}…"))
                     self._pattern_poll.start()
                     return
-            if dispersion:
+                self._pattern_poll.stop()
+            if self._polar_cut is not None:
+                from fem.antenna._polar import plot_pattern
+                widget = self._matplotlib(plot_pattern(
+                    self._angular_data, component, quantity, *self._polar_cut, case.frequency
+                ))
+            elif dispersion:
                 widget = self._matplotlib(self._source.result.plot_dispersion())
             elif network:
                 result = case if component == "S-parameters" else self._source.result
@@ -478,12 +609,22 @@ class ResultViewer:
                     self._plotter.enable_parallel_projection()
                     orient = self._plotter.view_zx if periodic_plane else self._plotter.view_xy
                     orient(render=False, bounds=self._plane.geometry.bounds if plane else None)
+                    if self._microstrip and plane:
+                        left, right, bottom, top = self._plane.geometry.bounds[:4]
+                        if right - left >= 2 * (top - bottom):
+                            self._plotter.camera.zoom(1.16)
+                elif saved is None and space == "rcs":
+                    from fem.scattering.visualization import orient_rcs
+
+                    orient_rcs(self._plotter, case.direction)
                 elif saved is None:
                     self._plotter.view_isometric()
                 else:
                     camera = self._plotter.renderer.camera
                     camera.DeepCopy(saved)
                     camera.parallel_projection = bool(saved.GetParallelProjection())
+                    if angular:
+                        self._plotter.reset_camera_clipping_range()
                 # view_isometric() leaves this false even after explicitly framing the scene.
                 self._plotter.renderer.camera.is_set = True
                 self._plotter.suppress_rendering = False
@@ -512,6 +653,8 @@ class ResultViewer:
                     else self._source.info(case, mode))
             if component == "Band diagram":
                 info = f"{len(self._source.cases)} wavevector samples"
+            if space == "rcs" and self._structure.isChecked() and not message:
+                info += "   ·   Structure scaled for display"
             if self._source.periodic and view.spatial:
                 info += "   ·   Physical Bloch field" if self._update_phase is not None else "   ·   Bloch envelope"
             if view.spatial and not self._source.static and component not in _CARTESIAN_COMPONENTS:
@@ -532,8 +675,16 @@ class ResultViewer:
     def _field_2d(self, case, component, quantity):
         if self._source.scattering:
             from fem.scattering.visualization import plot_result
-            return self._matplotlib(plot_result(case, component=component, quantity=quantity,
-                                                sigma=self._angular_data)), ""
+            figure = plot_result(case, component=component, quantity=quantity, sigma=self._angular_data)
+            message = ""
+            if component == "RCS":
+                from fem.scattering._polar_geometry import add_geometry, add_incident_wave
+
+                if self._structure.isChecked() and not add_geometry(figure.axes[0], case):
+                    message = "No scatterer geometry in this result."
+                if self._incident.isChecked():
+                    add_incident_wave(figure.axes[0], case)
+            return self._matplotlib(figure), message
         from matplotlib.figure import Figure
         from fem.electrostatics.result_api import draw_planar_view
         figure = Figure()
@@ -561,12 +712,17 @@ class ResultViewer:
             self._plotter = QtInteractor(self._window, auto_update=False) if plane else QtInteractor(self._window)
             self._plotter.suppress_rendering = True
         plotter = self._plotter
-        overlays = dict(mesh_overlay=self._mesh.isChecked(), material=self._material.isChecked())
+        structure = self._source.view(component).angular
+        overlays = dict(mesh_overlay=self._mesh.isChecked(),
+                        material=(self._structure if structure else self._material).isChecked())
         if plane:
             from ._modal_plane import PlanarModeView
             if self._plane is None:
                 axes = "xz" if self._source.xz_modal else "xy"
-                self._plane = PlanarModeView(plotter, self._source.selected_mode(case, mode), self._source.mesh_data(case), axes)
+                mesh = self._source.mesh_data(case)
+                port_axes = mesh.axes if mesh is not None and "port_mesh" in getattr(case, "metadata", {}) else None
+                self._plane = PlanarModeView(plotter, self._source.selected_mode(case, mode), mesh, axes,
+                                             port_axes=port_axes)
             angle = self._phase.value() if self._phase_active and self._phase.isEnabled() else None
             self._update_phase, message = self._plane.show(component, quantity, angle, **overlays)
         elif (self._source.family == "waveguide" and component in _CARTESIAN_COMPONENTS
@@ -593,7 +749,8 @@ class ResultViewer:
                 self._layer_message = message
         elif self._source.scattering:
             from fem.scattering.visualization import draw_3d
-            message = draw_3d(plotter, case, component, quantity, sigma=self._angular_data, **overlays)
+            message = draw_3d(plotter, case, component, quantity, sigma=self._angular_data,
+                              incident_wave=self._incident.isChecked(), **overlays)
         elif self._source.modal and self._phase_active and self._phase.isEnabled():
             mesh = self._source.mesh_data(case)
             selected = self._source.selected_mode(case, mode)
@@ -623,7 +780,33 @@ class ResultViewer:
                              quantity, self._phase.value(), axes)
 
     # -- public ------------------------------------------------------------
+    def _embed(self, scroll_area):
+        """Host the same controls in a workbench tab, including the status bar."""
+        from PySide6.QtCore import Qt
+
+        self._window.setParent(scroll_area, Qt.WindowType.Widget)
+        scroll_area.setWidget(self._window)
+
+    def _dispose(self):
+        """Release the native view when replacing an embedded result."""
+        for port in getattr(self, "_port_windows", ()):
+            port._dispose()
+        self._window.close()
+        self._clear_body()
+        self._window.deleteLater()
+
+    def _pause(self):
+        if hasattr(self, "_play"):
+            self._play.setChecked(False)
+
     def show(self, *, block: bool = True) -> ResultViewer:
+        if self._source.antenna and not self._antenna_actions:
+            self._add_antenna_toolbar()
+        elif self._source.scattering:
+            from fem.gui.appearance import STYLE, icon
+
+            self._window.setStyleSheet(STYLE)
+            self._window.setWindowIcon(icon("farfield"))
         self._window.show()
         if block:
             self._app.exec()

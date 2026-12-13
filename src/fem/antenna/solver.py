@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass, replace
 from collections.abc import Mapping
+from typing import Literal
 
 import numpy as np
 from scipy.sparse import bmat, eye, hstack, vstack
@@ -22,20 +23,40 @@ from fem.common.errors import ConfigurationError, GeometryError, SolverError
 from fem.common.diagnostics import check_linear_solution
 from fem.common.linalg import DIRECT_SOLVE_METHODS, accelerated_solve, direct_plan
 from fem.common.materials import bulk_values
+from fem.common.pml import PMLSpec
 from fem.common.radiation_pml import shell_matrix
 from fem.common.progress import adaptation_samples, frequency_steps, report_system
 from fem.common.tet_hcurl import conductor_current, tetrahedral_element
 from fem.common.validation import finite_real, positive_integer, positive_real, real_array
 from fem.mesh.radiation import RadiationBoxSolver, build_mesh
 
+from ._walls import (
+    is_wall, partition_faces, patch_facets, surface_losses, trace_power,
+    validate_impedances, wall_material,
+)
 from .farfield import HuygensSurface
 from .ports import DiscretePort, WaveguidePort
 from .results import AntennaResult, AntennaSweep
 
 
-def _recover_fields(basis, coeff, mu, k, conductors):
+def _bulk_loss(electric, dx, eps, mu, k):
+    """Time-averaged loss in the physical volume, excluding the PML."""
+    # Integrate at the assembly points. Squaring the recovered cell means
+    # would miss losses from variations of the field within a tetrahedron.
+    watts = 0.0
+    for field, factor in ((electric, -k * eps.imag), (electric.curl, (1 / mu).imag / k)):
+        indices = np.flatnonzero(factor)
+        for start in range(0, len(indices), 4096):
+            cells = indices[start:start + 4096]
+            norm2 = np.sum(abs(field[:, cells]) ** 2, axis=0)
+            watts += float(np.einsum("eq,eq,e->", dx[cells], norm2, factor[cells]))
+    return watts / (2 * ETA_0)
+
+
+def _recover_fields(basis, coeff, mu, k, conductors, *, electric=None):
     """Cell means and the conductor-side surface current from the FE curl."""
-    electric = basis.interpolate(coeff)
+    if electric is None:
+        electric = basis.interpolate(coeff)
     weights = basis.W / basis.W.sum()
     field = np.einsum("ieq,q->ei", electric, weights)
     mean_curl = np.einsum("ieq,q->ei", electric.curl, weights)
@@ -84,16 +105,51 @@ class _SParameterConvergence:
 
 
 class AntennaSolver3D(RadiationBoxSolver):
-    """Driven antenna in a physical vacuum box surrounded by a Cartesian PML."""
+    """Omit all ranges to fit a radiation box around all solids and ports, or supply all three including the PML.
+    Before meshing, inspect ``domain_bounds`` (outer box), ``physical_bounds`` (PML interface)
+    and ``nf2ff_bounds`` (far-field monitor) as ``(xmin, xmax, ymin, ymax, zmin, zmax)`` in metres.
+    The read-only ``pml_distance`` is the vacuum clearance in metres or None for fixed ranges.
+    """
 
-    def __init__(self, *, frequency, x_range, y_range, z_range, pml_thickness=None, pml_layers=5):
+    # The automatic box depends on the PML profiles, so axes cannot be inferred from its bounds.
+    _pml_axes = "xyz"
+
+    def __init__(
+        self,
+        *,
+        frequency: float,
+        x_range: float | tuple[float, float] | None = None,
+        y_range: float | tuple[float, float] | None = None,
+        z_range: float | tuple[float, float] | None = None,
+        pml_thickness: "float | Literal['auto'] | None" = None,
+        pml_layers: int = 5,
+        domain_frequency: float | None = None,
+        pml_distance: float | None = None,
+    ):
         self.frequency = positive_real(frequency, "frequency")
+        ranges = (x_range, y_range, z_range)
+        if all(value is None for value in ranges):
+            self._fixed_ranges = None
+            self._domain_frequency = (self.frequency if domain_frequency is None
+                                      else positive_real(domain_frequency, "domain_frequency"))
+            self._pml_distance = (C_0 / self._domain_frequency / 4 if pml_distance is None
+                                  else positive_real(pml_distance, "pml_distance"))
+            if pml_thickness is None or (isinstance(pml_thickness, str) and pml_thickness == "auto"):
+                pml_thickness = C_0 / self._domain_frequency / 3
+        else:
+            if any(value is None for value in ranges):
+                raise ConfigurationError("Supply all three axis ranges or omit all three for automatic sizing.")
+            if domain_frequency is not None:
+                raise ConfigurationError("domain_frequency applies only to automatic antenna domains.")
+            if pml_distance is not None:
+                raise ConfigurationError("pml_distance applies only to automatic antenna domains.")
+            self._pml_distance = None
+            self._fixed_ranges = tuple(
+                bounds(value, f"{axis}_range") for axis, value in zip("xyz", ranges, strict=True)
+            )
         self._configure_pml(pml_thickness, pml_layers)
-        self._ranges = tuple(
-            bounds(value, f"{axis}_range")
-            for axis, value in zip("xyz", (x_range, y_range, z_range), strict=True)
-        )
         self._regions = []
+        self._face_impedances = {}
         self._refinements = []
         self._ports = {}
         self._s_parameter_check = None
@@ -102,10 +158,91 @@ class AntennaSolver3D(RadiationBoxSolver):
         self._size = None
         self._mesh = self.mesh_data = self.result = None
 
-    def add_geometry(self, *, shape, material):
-        """Add an isotropic bulk, PEC, or impedance target inside the radiation box."""
+    @property
+    def pml_distance(self):
+        """Vacuum gap to the PML in metres, or None for explicitly supplied box ranges."""
+        return self._pml_distance
+
+    @property
+    def domain_bounds(self):
+        """Outer Cartesian bounds including the PML, in metres, before or after meshing."""
+        return tuple(map(float, np.ravel(self._ranges)))
+
+    @property
+    def physical_bounds(self):
+        """Cartesian bounds of the physical region inside the PML, in metres."""
+        return tuple(map(float, self._physical_ranges(self._pml_profiles).ravel()))
+
+    @property
+    def nf2ff_bounds(self):
+        """Cartesian bounds of the closed near-to-far-field surface, in metres."""
+        return tuple(map(float, self._nf2ff_surface().bounds))
+
+    def _automatic_interior(self, pending=None):
+        extents = self._enclosed_bounds()
+        if pending is not None:
+            extents.append(pending)
+        # The origin is a placeholder only for a completely empty project.
+        if extents:
+            boxes = np.asarray(extents).reshape(-1, 3, 2)
+            envelope = np.column_stack((boxes[:, :, 0].min(axis=0), boxes[:, :, 1].max(axis=0)))
+        else:
+            envelope = np.zeros((3, 2))
+        return envelope + [-self._pml_distance, self._pml_distance]
+
+    @property
+    def _ranges(self):
+        if self._fixed_ranges is not None:
+            return self._fixed_ranges
+        width = self._pml_profiles["x-"].thickness
+        return self._automatic_interior() + [-width, width]
+
+    def _physical_ranges(self, profiles):
+        if self._fixed_ranges is None:
+            return self._automatic_interior()
+        return super()._physical_ranges(profiles)
+
+    def _check_geometry_clearance(self, extents, *, vacuum=False):
+        if self._fixed_ranges is not None:
+            return super()._check_geometry_clearance(extents, vacuum=vacuum)
+        if self._nf_box is not None or self._nf_distance is not None:
+            limits = self._automatic_interior(extents)
+            self._validate_interior(limits)
+            self._check_inside(extents, self._configured_monitor(limits).bounds,
+                               "The NF2FF surface must enclose all geometry and sources with vacuum clearance.")
+
+    def add_pml(
+        self, *, thickness: float | Literal["auto"] = "auto", order: int = 3,
+        sigma_max: float = 5.0, direction: str = "all",
+    ) -> PMLSpec:
+        """Configure an exterior PML. Automatic antenna domains require all six sides."""
+        if self._fixed_ranges is None:
+            if self._pml_direction(direction) != "all":
+                raise ConfigurationError("An automatic antenna domain requires a PML on all six sides.")
+            if isinstance(thickness, str) and thickness == "auto":
+                thickness = C_0 / self._domain_frequency / 3
+        return super().add_pml(thickness=thickness, order=order, sigma_max=sigma_max, direction=direction)
+
+    def add_geometry(self, *, shape, material, face_impedances=None):
+        """Add isotropic bulk, PEC, or impedance geometry inside the radiation box.
+
+        A conducting solid excludes its interior. A Sheet applies its material
+        independently to both exposed sides of its zero-thickness profile.
+
+        For a solid conductor, map selected faces to SurfaceImpedance or GoodConductor
+        objects. A Box or rectangular Extrusion supports x-, x+, y-, y+, z- and
+        z+ at its Cartesian limits. Cylinders and other extrusions support z caps.
+        After transforms and cuts, only surviving axis-aligned faces qualify.
+        Remaining faces retain the original material. Waveguide reference planes
+        replace the cap condition and must leave each selected patch some area.
+        """
         if not isinstance(shape, shapes.Shape) or shape.dimension != 3:
             raise GeometryError("Antenna geometry must be three-dimensional.")
+        if isinstance(shape, shapes.Sheet):
+            if isinstance(material, materials.Material):
+                raise ConfigurationError("A sheet requires PEC, a good conductor or surface impedance.")
+            if face_impedances:
+                raise ConfigurationError("Set the sheet material directly to apply it to both sides.")
         self._check_geometry_clearance(shape.bounds, vacuum=self._vacuum(material))
         if isinstance(material, materials.Material):
             eps, mu = bulk_values(material, form="scalar")
@@ -117,11 +254,16 @@ class AntennaSolver3D(RadiationBoxSolver):
             material, (materials.SurfaceImpedance, materials.GoodConductor)
         ):
             raise ConfigurationError("Expected a bulk material, PEC, or surface impedance.")
+        patches = validate_impedances(shape, material, face_impedances)
         self._regions.append((shape, material))
+        if patches:
+            self._face_impedances[len(self._regions)] = patches
         self._mesh = self.mesh_data = self.result = None
 
     def _enclosed_bounds(self):
-        return super()._enclosed_bounds() + [port.bounds for port in self._ports.values()]
+        solids = ([shape.bounds for shape, _ in self._regions] if self._fixed_ranges is None
+                  else super()._enclosed_bounds())
+        return solids + [port.bounds for port in self._ports.values()]
 
     def _validate_port(self, name, axis):
         if not isinstance(name, str) or not name.strip() or name in self._ports:
@@ -139,6 +281,7 @@ class AntennaSolver3D(RadiationBoxSolver):
         mode=1,
         num_modes=None,
         polarization_axis=None,
+        microstrip=False,
         amplitude=1.0,
         phase_deg=0.0,
     ):
@@ -146,10 +289,16 @@ class AntennaSolver3D(RadiationBoxSolver):
 
         A transverse direction (u, v) orients the first member of a fundamental
         pair in the two remaining Cartesian axes, in their natural order.
+        Use microstrip=True for a rectangular window at an unshielded board
+        edge. Span the ground along one edge and include air around the strip.
         """
         self._validate_port(name, axis)
         if not isinstance(cross_section, shapes.Shape) or cross_section.dimension != 2:
             raise GeometryError("cross_section must be a 2D aperture shape.")
+        if not isinstance(microstrip, bool):
+            raise ConfigurationError("microstrip must be a boolean.")
+        if microstrip and (type(cross_section) is not shapes.Rectangle or polarization_axis is not None):
+            raise ConfigurationError("A microstrip port requires a rectangle without a polarization axis.")
         rank = positive_integer(mode, "mode")
         count = rank if num_modes is None else positive_integer(num_modes, "num_modes")
         if rank > count:
@@ -168,10 +317,21 @@ class AntennaSolver3D(RadiationBoxSolver):
             rank,
             *_drive(amplitude, phase_deg),
             polarization_axis,
+            microstrip,
         )
+        if microstrip:
+            for other in self._microstrip_ports():
+                lo, hi = np.asarray(cross_section.bounds).reshape(2, 2).T
+                a, b = np.asarray(other.cross_section.bounds).reshape(2, 2).T
+                if (other.axis == axis and other.position == port.position
+                        and np.all(np.maximum(a, lo) < np.minimum(b, hi))):
+                    raise GeometryError(f"Microstrip ports {name!r} and {other.name!r} overlap.")
         self._check_geometry_clearance(port.bounds)
         self._ports[name] = port
         self._mesh = self.mesh_data = self.result = None
+
+    def _microstrip_ports(self):
+        return [p for p in self._ports.values() if isinstance(p, WaveguidePort) and p.microstrip]
 
     def add_discrete_port(self, *, name, axis, gap, impedance=50.0, amplitude=1.0, phase_deg=0.0):
         """Assign a box or cylindrical feed gap between conductors with a real reference impedance."""
@@ -185,7 +345,14 @@ class AntennaSolver3D(RadiationBoxSolver):
 
     def solve_port_modes(self, *, port, frequency=None, backend="cpu",
                          tracking: bool | ModeTracking=False, reference=None, selection: ModeSelection | None=None):
-        """Compute the selected port's 2D ModeSet for inspection before a driven solve."""
+        """Compute the selected port's 2D ModeSet for inspection before a driven solve.
+
+        A circular or rectangular guide with an explicit fill ending flush at
+        the conducting rim can be inspected on its interior mesh interface.
+        Such a preview has metadata["port_has_backing"] set to False. Driving
+        the guide requires a conducting end cap and a propagating launch mode.
+        A microstrip port uses the board-side trace and can be driven without a cap.
+        """
         if not isinstance(self._ports.get(port), WaveguidePort):
             raise ConfigurationError(f"Expected a waveguide port, got {port!r}.")
         config = resolve_tracking(tracking,reference)
@@ -193,10 +360,15 @@ class AntennaSolver3D(RadiationBoxSolver):
         if selection.direction != "forward":
             raise ConfigurationError("Port modes use the forward direction relative to the reference plane.")
         f = self.frequency if frequency is None else positive_real(frequency, "frequency")
-        _, _, sections, _ = self._prepare(f)
-        from fem.common.linalg import resolve_eigen_backend
-        return sections[port].solve_modes(f, self._properties(), resolve_eigen_backend(backend),
-                                          reference=reference, tracking=config, selection=selection)
+        self._ensure_mesh(f)
+        walls, metal = self._metal_faces()
+        section = self._waveguide_section(self._ports[port], metal, walls, preview=True)
+        if self._face_impedances and section.face is not None:
+            # This port alone must not replace a whole explicit wall assignment.
+            patch_facets(self._mesh, self._faces, np.setdiff1d(metal, section.face.find))
+        # Let the 2D solver select Auto after it has assembled the port system.
+        return section.solve_modes(f, self._properties(), backend,
+                                   reference=reference, tracking=config, selection=selection)
 
     def _port_tracking(self, tracking, reference):
         if reference is not None:
@@ -244,21 +416,39 @@ class AntennaSolver3D(RadiationBoxSolver):
         size = self._driven_mesh_size(C_0 / frequency, element_order, max_element_size, preset, wavelength_elements)
         point_size = size if preset and cad_point_size is None else cad_point_size
         material_aware = max_element_size is None
+        refinements = list(self._refinements)
+        # The TE11 pair is sensitive to the polygonal approximation of the rim.
+        # Resolve the aperture locally, even with a coarse explicit volume size.
+        for port in self._ports.values():
+            if isinstance(port, WaveguidePort) and isinstance(port.cross_section, shapes.Circle):
+                local = port.cross_section.radius / 6
+                if local < size:
+                    bounds = port.bounds.reshape(3, 2)
+                    bounds["xyz".index(port.axis)] += [-local / 2, local / 2]
+                    refinements.append((shapes.Box(bounds=bounds), local))
         physical, snapshot, faces = build_mesh(
             self._physical_ranges(self._pml_profiles),
             self._regions,
             size,
             interior_box=self._surface,
-            refinements=self._refinements,
+            refinements=refinements,
             adaptive_sizes=self._adaptive_sizes,
             material_aware=material_aware,
             cad_point_size=point_size,
             wavelength=C_0 / frequency, resolve_skin_depth=resolve_skin_depth,
             geometry_tolerance=size / 64 if preset and geometry_tolerance is None else geometry_tolerance,
             port_apertures=[p.bounds for p in self._ports.values() if isinstance(p, WaveguidePort)],
+            port_cuts=[shapes.Sheet(shape=p.cross_section, axis=p.axis, position=p.position)
+                       for p in self._microstrip_ports()],
             port_gaps={p.name: p.gap for p in self._ports.values() if isinstance(p, DiscretePort)},
         )
-        snapshot = replace(snapshot, info={**snapshot.info, "mesh_preset": preset, "cad_point_size": point_size})
+        if self._face_impedances:
+            snapshot, faces = partition_faces(physical, snapshot, faces, self._regions, self._face_impedances)
+        info = {**snapshot.info, "mesh_preset": preset, "cad_point_size": point_size}
+        if self._fixed_ranges is None:
+            info.update(domain_bounds=self.domain_bounds, physical_bounds=self.physical_bounds,
+                        domain_frequency=self._domain_frequency, pml_distance=self.pml_distance)
+        snapshot = replace(snapshot, info=info)
         self._attach_pml(physical, snapshot, faces, element_order, quadrature_order)
         self._physics_mesh_options = dict(geometry_tolerance=geometry_tolerance, resolve_skin_depth=resolve_skin_depth)
         self._mesh_auto_materials = material_aware
@@ -288,50 +478,60 @@ class AntennaSolver3D(RadiationBoxSolver):
             finally:
                 self._adaptive_sizes = None
 
+    def _metal_faces(self):
+        wall_groups = [(wall_material(self._regions, self._face_impedances, key), f)
+                       for key, f in self._faces.items() if is_wall(key)]
+        metal = np.concatenate([f for _, f in wall_groups] or [np.empty(0, dtype=int)])
+        return wall_groups, metal
+
+    def _waveguide_section(self, port, conductors, wall_groups, *, preview=False):
+        # A reference face replaces its cap condition. The edges inherit the
+        # side-wall material from the faces that continue along the guide.
+        axis = "xyz".index(port.axis)
+        length = max(b - a for a, b in self._ranges)
+        impedance_edges = {}
+        for wall, faces in wall_groups:
+            if wall == materials.PEC:
+                continue
+            vertices = self._mesh.p[axis, self._mesh.facets[:, faces]]
+            side_faces = faces[np.ptp(vertices, axis=0) > length * 1e-9]
+            edges = np.unique(self._mesh.f2e[:, side_faces])
+            impedance_edges.update(
+                (tuple(sorted(pair)), wall) for pair in self._mesh.edges[:, edges].T
+            )
+        metadata = self.mesh_data.metadata
+        cut = None
+        if port.microstrip:
+            cut = self._faces.get(-1 - self._microstrip_ports().index(port))
+        return port.section(
+            self._mesh, tetrahedral_element(self._mesh_orders["element_order"]),
+            conductors, length, metadata["element_tags"], metadata["physical_names"],
+            impedance_edges, self._mesh_orders["quadrature_order"], preview=preview, cut=cut,
+        )
+
     def _prepare(self, max_frequency):
         self._ensure_mesh(max_frequency)
-        quadrature = self._mesh_orders["quadrature_order"]
         basis = Basis(
             self._mesh, tetrahedral_element(self._mesh_orders["element_order"]),
-            elements=np.arange(len(self.mesh_data.elements)), intorder=quadrature
+            elements=np.arange(len(self.mesh_data.elements)), intorder=self._mesh_orders["quadrature_order"]
         )
-        wall_groups = [(self._regions[i - 1][1], f) for i, f in self._faces.items() if i]
-        metal = np.concatenate([f for _, f in wall_groups] or [np.empty(0, dtype=int)])
+        wall_groups, metal = self._metal_faces()
         conductors = metal.copy()
         sections = {}
         boundaries = dict(self.mesh_data.metadata["boundary_facets"])
-        tags = self.mesh_data.metadata["element_tags"]
-        length = max(b - a for a, b in self._ranges)
         for port in self._ports.values():
             if isinstance(port, DiscretePort):
+                if port.name in self.mesh_data.metadata.get("gaps_in_metal", ()):
+                    raise GeometryError(f"Gap {port.name!r} must be filled with bulk material or vacuum.")
                 cells = self.mesh_data.metadata["port_gap_cells"][port.name]
                 sections[port.name] = port.voltage_trace(basis, metal, cells)
                 continue
-            # A reference face replaces its cap condition. The edges inherit the
-            # side-wall material from the faces that continue along the guide.
-            axis = "xyz".index(port.axis)
-            impedance_edges = {}
-            for wall, faces in wall_groups:
-                if wall == materials.PEC:
-                    continue
-                vertices = self._mesh.p[axis, self._mesh.facets[:, faces]]
-                side_faces = faces[np.ptp(vertices, axis=0) > length * 1e-9]
-                edges = np.unique(self._mesh.f2e[:, side_faces])
-                impedance_edges.update(
-                    (tuple(sorted(pair)), wall) for pair in self._mesh.edges[:, edges].T
-                )
-            section = port.section(
-                basis,
-                conductors,
-                length,
-                tags,
-                self.mesh_data.metadata["physical_names"],
-                impedance_edges,
-                quadrature,
-            )
+            section = self._waveguide_section(port, conductors, wall_groups)
             facets = section.face.find
             conductors = np.setdiff1d(conductors, facets)
             boundaries[f"port:{port.name}"] = self._mesh.facets[:, facets].T
+            if section.rear is not None:
+                boundaries[f"port_rear:{port.name}"] = self._mesh.facets[:, section.rear].T
             sections[port.name] = section
         pec = np.concatenate(
             [f for mat, f in wall_groups if mat == materials.PEC] or [np.empty(0, dtype=int)]
@@ -339,9 +539,10 @@ class AntennaSolver3D(RadiationBoxSolver):
         remaining = np.intersect1d(pec, conductors)
         boundaries["pec"] = self._mesh.facets[:, remaining].T
         boundaries["sibc"] = self._mesh.facets[:, np.setdiff1d(conductors, remaining)].T
-        self.mesh_data = replace(
-            self.mesh_data, metadata={**self.mesh_data.metadata, "boundary_facets": boundaries}
-        )
+        metadata = {**self.mesh_data.metadata, "boundary_facets": boundaries}
+        if self._face_impedances:
+            metadata["face_impedance_facets"] = patch_facets(self._mesh, self._faces, conductors)
+        self.mesh_data = replace(self.mesh_data, metadata=metadata)
         fixed = basis.get_dofs(facets=np.union1d(remaining, self._pml_wall)).all()
         return basis, basis.complement_dofs(fixed), sections, conductors
 
@@ -456,9 +657,11 @@ class AntennaSolver3D(RadiationBoxSolver):
         matrix = asm(interior, basis) + shell_matrix(
             basis, len(tags), self._physical_ranges(self._pml_profiles), self._pml_profiles, k
         )
-        natural_walls = []
-        for owner, facets in self._faces.items():
-            material = self._regions[owner - 1][1]
+        natural_walls, wall_keys = [], []
+        for key, facets in self._faces.items():
+            if not is_wall(key):
+                continue
+            material = wall_material(self._regions, self._face_impedances, key)
             if material == materials.PEC:
                 continue
             facets = np.intersect1d(facets, conductors)
@@ -468,6 +671,16 @@ class AntennaSolver3D(RadiationBoxSolver):
             face = FacetBasis(self._mesh, basis.elem, facets=facets, intorder=quadrature)
             matrix += ratio * asm(impedance, face)
             natural_walls.append((facets, ratio))
+            wall_keys.append(key)
+
+        # The modal condition acts on the board side of each port cut only.
+        # Terminate the independent exterior trace with vacuum admittance.
+        rear_faces = []
+        for port in self._microstrip_ports():
+            rear = sections[port.name].rear
+            face = FacetBasis(self._mesh, basis.elem, facets=rear, intorder=quadrature, dofs=basis.dofs)
+            matrix += asm(impedance, face)
+            rear_faces.append(face)
 
         ports = tuple(self._ports.values())
         plan = direct_plan(request, dofs=len(free), dimension=3, rhs=len(ports), nnz=matrix.nnz)
@@ -564,7 +777,8 @@ class AntennaSolver3D(RadiationBoxSolver):
                         prescribed = 1j * ETA_0 * np.einsum("m,mifq->ifq", amplitudes, port_profiles[col])
                         port_traces.append((sections[port.name].face, prescribed))
                 indicators, residual, components, report = driven_residual(
-                    basis, coeff, eps, 1 / mu, k, quadrature, walls=natural_walls,
+                    basis, coeff, eps, 1 / mu, k, quadrature,
+                    walls=natural_walls + [(face.find, 1.0) for face in rear_faces],
                     gap_sources=gap_sources, port_traces=port_traces, absorber=absorber, cache=cache,
                     marking_weights=self._marking_weights)
                 for key, value in report.items():
@@ -594,8 +808,17 @@ class AntennaSolver3D(RadiationBoxSolver):
                 inward = -total.copy()
                 inward[port.mode - 1] += 2 * incident[col]
                 accepted += np.vdot(inward, flux @ total).real
-        field, magnetic, current, current_vertices = _recover_fields(basis, coeff, mu, k, conductors)
+        electric = basis.interpolate(coeff)
+        bulk_loss = _bulk_loss(electric, basis.dx, eps, mu, k)
+        field, magnetic, current, current_vertices = _recover_fields(
+            basis, coeff, mu, k, conductors, electric=electric
+        )
+        del electric
         surface = HuygensSurface.sample(self._mesh, basis.elem, self._surface, coeff, k, quadrature)
+        losses = surface_losses(basis, coeff, quadrature, wall_keys, natural_walls, self._regions)
+        if rear_faces:
+            losses["port_rear_power_w"] = sum(float(trace_power(face, coeff, 1 / ETA_0).sum())
+                                               for face in rear_faces)
         return AntennaResult(
             frequency,
             channels,
@@ -610,6 +833,8 @@ class AntennaSolver3D(RadiationBoxSolver):
             current,
             float(accepted),
             {
+                **losses,
+                "bulk_loss_w": bulk_loss,
                 "backend": backend, "requested_backend": str(request), **plan.diagnostics(),
                 "linear_backward_errors": errors, "solve_seconds": perf_counter() - start,
                 "ndofs": basis.N, "element_order": self._mesh_orders["element_order"],

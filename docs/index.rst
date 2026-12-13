@@ -39,6 +39,7 @@ Measured results and reproduction scripts are in the
    :caption: Guide
 
    getting_started
+   workbench
    conventions
    materials_and_shapes
    adaptivity

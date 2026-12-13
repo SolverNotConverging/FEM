@@ -5,6 +5,40 @@ from fem.common.errors import ConfigurationError
 from fem.common._vector_plot import aligned_components, draw_vectors, phase_glyphs
 
 COMPONENTS = ("incident", "total", "scattered", "RCS")
+INCIDENT_COLOR = "#bb3557"
+
+
+def incident_label(direction):
+    """Keep propagation unambiguous even when looking along the arrow."""
+    for axis, value in zip("XYZ", direction, strict=False):
+        if abs(value) == 1:
+            return f"Incident wave ({'+' if value > 0 else '−'}{axis})"
+    return "Incident wave (" + ", ".join(f"{v:.3g}" for v in direction) + ")"
+
+
+def orient_rcs(plotter, direction):
+    """Open side-on to the wave, including for vertical or oblique incidence."""
+    reference = (0., 0., 1.) if abs(direction[2]) < 0.9 else (0., 1., 0.)
+    side = np.cross(direction, reference)
+    side /= np.linalg.norm(side)
+    up = np.cross(side, direction)
+    # Tilt around the propagation axis to reveal depth without foreshortening the arrow.
+    plotter.view_vector(side + 0.45 * up, viewup=up, render=False)
+
+
+def _incident_arrow(plotter, direction, surface, radius):
+    import pyvista as pv
+
+    # End upstream of both the target and the lobe so the arrow is also
+    # visible when the RCS surface is opaque. Propagation points inwards.
+    upstream = max(0.425 * radius, -(surface.points @ direction).min())
+    length = 0.55 * radius
+    tail = -(upstream + 0.08 * radius + length) * direction
+    arrow = pv.Arrow(start=tail, direction=direction,
+                     scale=length, tip_length=0.31, tip_radius=0.075,
+                     shaft_radius=0.022)
+    plotter.add_mesh(arrow, name="rcs_incident", color=INCIDENT_COLOR,
+                     ambient=0.6, diffuse=0.4, pickable=False)
 
 
 def field_views(result):
@@ -40,18 +74,32 @@ def rcs_surface(result, *, sigma=None):
     return surface
 
 
-def draw_3d(plotter, result, component, quantity, *, mesh_overlay=False, material=False, sigma=None):
+def draw_3d(plotter, result, component, quantity, *, mesh_overlay=False, material=False,
+            sigma=None, incident_wave=False):
     if component == "RCS":
+        from fem.common._pattern_geometry import add_pattern_geometry, add_pattern_surface
+
         surface = rcs_surface(result, sigma=sigma)
-        if surface["RCS_m2"].any():
-            plotter.add_mesh(surface, scalars="RCS_m2", cmap="viridis", lighting=False, name="pattern",
-                             scalar_bar_args={"title": "RCS (m^2)", "fmt": "%.2g"})
+        message = ""
+        peak = surface["RCS_m2"].max()
+        if not np.isfinite(peak):
+            raise ConfigurationError("Cannot display non-finite RCS values.")
+        if incident_wave:
+            _incident_arrow(plotter, result.direction, surface, peak or 1.)
+        if peak > 0:
+            overlay = material and add_pattern_geometry(plotter, result, peak)
+            if material and not overlay:
+                message = "No scatterer geometry in this result."
+            add_pattern_surface(plotter, surface, surface["direction"], scalars="RCS_m2",
+                                overlay=overlay, title="RCS (m²)", fmt="%.2g")
         else:
             plotter.add_points(np.zeros((1, 3)), point_size=8)
             plotter.add_text("Zero RCS in all directions", position="lower_left")
-        plotter.add_text("Bistatic RCS", font_size=12)
+            if material:
+                message = "Zero RCS leaves no radial scale for the structure."
+        plotter.add_text("Bistatic RCS", position="upper_right", font_size=12)
         plotter.add_axes()
-        return ""
+        return message
     message, _ = draw_field_3d(plotter, result, component, quantity,
                                mesh_overlay=mesh_overlay, material=material)
     return message

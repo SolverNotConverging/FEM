@@ -32,6 +32,7 @@ DESCRIPTIONS = {
     "background_material": "Bulk Material assigned to unfilled space.",
     "boundary": "Exterior boundary preset (materials.PEC or materials.PMC).",
     "material": "Bulk Material, ideal boundary (PEC/PMC), or supported SIBC assignment.",
+    "face_impedances": "Override selected conductor faces with a SurfaceImpedance or GoodConductor. Boxes and rectangular extrusions accept x-, x+, y-, y+, z-, z+. Cylinders and other extrusions accept z caps.",
     "geometry": "Handle returned by add_geometry or a geometry helper.",
     "max_element_size": "Maximum initial element edge length in metres.",
     "resolution": "Initial node count(s); use instead of max_element_size.",
@@ -146,6 +147,7 @@ TYPES = {
     "reference": "Mode set or port mapping or None",
     "mode_id": "int",
     "polarization_axis": "array-like | None",
+    "microstrip": "bool",
     "consecutive_checks": "int",
     "cross_section": "Shape",
     "density": "float",
@@ -155,6 +157,7 @@ TYPES = {
     "electric_vector": "tuple[float, float, float]",
     "element_order": "int",
     "epsilon": "float | complex | array-like",
+    "face_impedances": "Mapping[str, SurfaceImpedance | GoodConductor] | None",
     "frequencies": "Sequence[float]",
     "frequency": "float",
     "gap": "Box | Cylinder",
@@ -522,11 +525,15 @@ def render_references():
             }
             if family == "antenna":
                 descriptions.update(
+                    domain_frequency="Positive frequency in hertz for automatic box and absorber sizing. Omit to use frequency. Only available with automatic ranges.",
+                    pml_distance="Vacuum gap from every side of the model to the PML in metres. Defaults to a quarter wavelength at the sizing frequency. Only available with automatic ranges.",
+                    pml_thickness="Exterior PML thickness per side in metres. None or 'auto' uses one third wavelength at the sizing frequency.",
                     adaptive_tolerance="Physical residual tolerance. With None, the default is 0.02. If S-parameter convergence is configured, its tolerance also supplies the default PML tolerance.",
                     name="Unique port name.",
                     axis="Waveguide or feed axis ('x', 'y', or 'z').",
                     position="Reference plane coordinate in metres along the guide axis.",
                     cross_section="2D ``fem.shapes`` object selecting the conforming port aperture.",
+                    microstrip="Use a rectangular window on an unshielded board edge. Place one edge on ground and include the strip, substrate and additional air.",
                     num_modes="Retained termination mode count; None defaults to the selected mode rank.",
                     mode="One-based effective-index rank of the launched mode.",
                     gap="``Box`` or ``Cylinder`` spanning the two feed conductors along the port axis.",
@@ -559,13 +566,20 @@ def render_references():
                 cls = getattr(module, cls_name)
                 for method in methods:
                     if method == "__init__":
-                        out += entry(cls_name, cls, f"a configured ``{cls_name}``", descriptions)
+                        ctor_desc = descriptions.copy()
+                        if family == "antenna":
+                            for axis in "xyz":
+                                ctor_desc[f"{axis}_range"] = f"Total {axis} extent or increasing bounds in metres, including the PML."
+                        out += entry(cls_name, cls, f"a configured ``{cls_name}``", ctor_desc)
                     else:
-                        method_desc = (
-                            {**descriptions, "direction": "One exterior face, an axis pair, or 'all' exterior faces."}
-                            if method == "add_pml"
-                            else descriptions
-                        )
+                        method_desc = descriptions.copy()
+                        if family == "antenna" and method == "add_geometry":
+                            method_desc["shape"] = "Solid in metres or a two-sided ``fem.shapes.Sheet``. Use PEC, SurfaceImpedance or GoodConductor on a sheet."
+                        if method == "add_pml":
+                            method_desc["direction"] = "One exterior face, an axis pair, or 'all' exterior faces."
+                            if family == "antenna":
+                                method_desc["direction"] += " Automatic ranges require 'all'."
+                                method_desc["thickness"] = "PML thickness per side in metres. 'auto' uses one third wavelength at the sizing frequency."
                         out += entry(f"{cls_name}.{method}", getattr(cls, method), returns[method], method_desc)
 
             out += section("Returned results")

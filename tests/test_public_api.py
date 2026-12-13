@@ -49,6 +49,36 @@ def test_shared_shapes_support_boolean_and_transformed_geometry() -> None:
         shapes.Polygon(points=((0.0, 0.0), (1.0, 0.0), (2.0, 0.0)))
 
 
+def test_nested_transforms_visit_the_base_bounds_only_once():
+    visits = 0
+
+    class CountedSphere(shapes.Sphere):
+        @property
+        def bounds(self):
+            nonlocal visits
+            visits += 1
+            return super().bounds
+
+    sphere = CountedSphere(center=(0, 0, 0), radius=1)
+    shape = sphere.translated(offset=(0, 0, 5))
+    shape = shapes.Union(shapes=(shape, shapes.Sphere(center=(0, 0, 6), radius=1)))
+    for _ in range(5):
+        shape = shape.rotated(angle=90)
+    visits = 0
+    assert shape.dimension == 3
+    assert visits == 0
+    assert shape.bounds == pytest.approx((-1, 1, -1, 1, 4, 7))
+    assert visits == 1
+
+
+def test_chained_rotations_bound_the_original_corners():
+    box = shapes.Box(bounds=((-24, 24), (-17, 17), (0, 20)))
+    turned = box.rotated(angle=45, center=(3, 4, 5))
+    shifted = turned.translated(offset=(10, 4, 1))
+    restored = shifted.rotated(angle=-45, center=(13, 8, 6))
+    assert restored.bounds == pytest.approx((-14, 34, -13, 21, 1, 21))
+
+
 @pytest.mark.gmsh
 @pytest.mark.parametrize(
     "shape",

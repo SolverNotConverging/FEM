@@ -14,6 +14,20 @@ def add_shape(gmsh, shape, origin, scale):
         if len(found) != 1:
             raise BackendCapabilityError('This FEM mesher requires each Boolean object to be one connected face/solid; add disconnected parts separately.')
         return found[0]
+    if isinstance(shape, s.Sheet):
+        from math import pi
+        normal = 'xyz'.index(shape.axis)
+        transverse = origin[:normal] + origin[normal+1:]
+        face = add_shape(gmsh, shape.shape, transverse, scale)
+        # XY profile (u, v, 0) becomes (0, u, v) or (u, 0, v).
+        if normal == 0:
+            occ.rotate([face], 0., 0., 0., 1., 1., 1., 2*pi/3)
+        elif normal == 1:
+            occ.rotate([face], 0., 0., 0., 1., 0., 0., pi/2)
+        offset = [0.] * 3
+        offset[normal] = (shape.position - origin[normal]) * scale
+        occ.translate([face], *offset)
+        return face
     if isinstance(shape, s.Transformed):
         item = add_shape(gmsh, shape.shape, origin, scale)
         if shape.angle:

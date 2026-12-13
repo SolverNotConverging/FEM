@@ -39,16 +39,12 @@ solver.add_geometry(
     shape=fem.shapes.Union(shapes=(line, fem.shapes.Difference(shape=patch, tool=inset))),
     material=copper,
 )
-# A short launch enclosure defines the port perimeter at the board edge.
-# Its forward end opens onto the uniform microstrip before the inset.
-port_y, port_z = (-0.009, 0.009), (0., 0.008)
-launch = fem.shapes.Box(bounds=((port_x - 0.0005, port_x + 0.002),
-                                (-0.0095, 0.0095), (0., 0.0085)))
-bore = fem.shapes.Box(bounds=((port_x, port_x + 0.003), port_y, port_z))
-solver.add_geometry(shape=fem.shapes.Difference(shape=launch, tool=bore), material=copper)
+# Numerical window at the board edge, from the ground to the air above the line.
+port_y, port_z = (-0.0225, 0.0225), (0., 0.020)
 solver.add_waveguide_port(
     name="microstrip", axis="x", position=port_x,
-    cross_section=fem.shapes.Rectangle(bounds=(port_y, port_z)), mode=1, num_modes=3,
+    cross_section=fem.shapes.Rectangle(bounds=(port_y, port_z)), microstrip=True,
+    mode=1, num_modes=3,
 )
 solver.add_pml(thickness="auto")
 solver.add_nf2ff(distance="auto")

@@ -251,6 +251,48 @@ def test_dielectric_sphere_rayleigh_rcs_and_vtk(tmp_path):
     np.testing.assert_allclose(sphere.points, sphere["direction"] * sphere["RCS_m2"][:, None])
 
 
+def _check_rcs_controls(viewer, dim):
+    assert viewer._structure.isVisible() and viewer._structure.isChecked()
+    assert viewer._incident.isVisible() and viewer._incident.isChecked()
+    assert "(+X)" in viewer._incident.text()
+    assert not viewer._material.isVisible() and not viewer._play.isVisible()
+    samples = viewer._angular_data
+    original = samples.copy()
+    if dim == 3:
+        viewer._plotter.camera.azimuth += 17
+        viewer._plotter.camera.zoom(1.1)
+        pose = viewer._plotter.camera_position
+        angle = viewer._plotter.camera.view_angle
+    else:
+        limits = viewer._canvas.figure.axes[0].get_ylim()
+
+    for structure, incident in ((True, True), (False, True), (False, False), (True, False), (True, True)):
+        viewer._structure.setChecked(structure)
+        viewer._incident.setChecked(incident)
+        assert viewer._angular_data is samples
+        assert viewer._material.isChecked() and viewer._mesh.isChecked()
+        assert ("Structure scaled" in viewer._info.text()) == structure
+        if dim == 3:
+            actors = viewer._plotter.actors
+            assert ("boundary_sibc" in actors) == structure
+            assert ("pattern_grid" in actors) == structure
+            assert ("rcs_incident" in actors) == incident
+            assert (actors["pattern"].prop.opacity < 1) == structure
+            data = actors["pattern"].mapper.dataset
+            assert data.active_scalars_name == "RCS_m2"
+            np.testing.assert_array_equal(data["RCS_m2"], original)
+            np.testing.assert_allclose(data.points, data["direction"] * original[:, None])
+            np.testing.assert_allclose(list(viewer._plotter.camera_position), list(pose))
+            assert viewer._plotter.camera.view_angle == pytest.approx(angle)
+        else:
+            ax = viewer._canvas.figure.axes[0]
+            gids = {artist.get_gid() for artist in ax.get_children()}
+            assert ("rcs_structure" in gids) == structure
+            assert ("rcs_incident" in gids) == incident
+            np.testing.assert_array_equal(ax.lines[0].get_ydata(), original)
+            np.testing.assert_allclose(ax.get_ylim(), limits)
+
+
 @pytest.mark.parametrize(("dim", "polarization"), [(2, "TE"), (2, "TM"), (3, None)])
 def test_shared_viewer_switches_fields_and_rcs(dim, polarization, tmp_path, drag_to_rotate):
     outer = (-1/3, 1 + 1/3)
@@ -320,7 +362,9 @@ def test_shared_viewer_switches_fields_and_rcs(dim, polarization, tmp_path, drag
             assert viewer._status.currentMessage() == ""
             if component == "RCS":
                 assert not viewer._quantity.isEnabled() and not viewer._mesh.isEnabled()
+                _check_rcs_controls(viewer, dim)
             else:
+                assert not viewer._incident.isVisible() and not viewer._structure.isVisible()
                 viewer._quantity.setCurrentText("imag")
                 assert viewer._quantity.isEnabled() and viewer._mesh.isEnabled()
             if dim == 3:

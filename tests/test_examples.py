@@ -19,7 +19,8 @@ import fem
 
 ROOT = Path(__file__).resolve().parents[1] / "examples"
 EXAMPLES = sorted(p for p in ROOT.rglob("*.py") if "outputs" not in p.parts)
-SCRIPTS = [p for p in EXAMPLES if "post_processing" not in p.parts]
+LAUNCHER = ROOT / "antenna" / "launch_gui.py"
+SCRIPTS = [p for p in EXAMPLES if "post_processing" not in p.parts and p != LAUNCHER]
 
 
 @pytest.mark.parametrize("path", EXAMPLES, ids=[p.relative_to(ROOT).as_posix() for p in EXAMPLES])
@@ -34,9 +35,11 @@ def test_example_imports_only_public_names(path):
             assert not any(part.startswith("_") for part in node.module.split(".")), path.name
         if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name) and node.value.id == "fem":
             assert hasattr(fem, node.attr), f"{path.name}: fem.{node.attr}"
-    assert "sys.path" not in source
-    # Examples are plain top-to-bottom scripts, not modules.
-    assert "__main__" not in source and "def main" not in source, path.name
+    if path != LAUNCHER:
+        # Simulation and postprocessing examples run top to bottom. The
+        # interactive launcher locates this checkout and guards its event loop.
+        assert "sys.path" not in source
+        assert "__main__" not in source and "def main" not in source, path.name
 
 
 def test_every_family_has_examples_and_an_index():

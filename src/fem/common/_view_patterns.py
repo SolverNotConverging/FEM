@@ -37,31 +37,41 @@ def _evaluate(case, directions, stop):
 
 
 class AngularCache:
-    """Retain only the current case. A cancelled worker never gets to publish its results."""
+    """Keep the 3D sphere and the most recent plane cut for the current case."""
 
     def __init__(self):
         self._pool = None
-        self._case = self._future = self._data = None
+        self._case = self._cut = self._future = None
+        self._data = {}
 
-    def request(self, case):
+    def request(self, case, cut=None):
         if case is not self._case:
             self.cancel()
-            directions = _directions(case.dimension)
+            self._data.clear()
+            self._case = case
+        if cut != self._cut:
+            self.cancel()
+            self._cut = cut
+        if cut in self._data:
+            return self._data[cut]
+        if self._future is None:
+            if cut is None:
+                vectors = _directions(case.dimension)
+            else:
+                from fem.antenna._polar import directions
+                _, vectors = directions(*cut)
+                # Sample directly on the requested plane, independently of
+                # the coarser tessellation used for the 3D display.
+                self._data = {k: v for k, v in self._data.items() if k is None}
             self._stop = Event()
             if self._pool is None:
                 self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="fem-pattern")
-            self._future = self._pool.submit(_evaluate, case, directions, self._stop)
-            self._case = case
-            self._data = None
-        if self._future is not None and self._future.done():
+            self._future = self._pool.submit(_evaluate, case, vectors, self._stop)
+        if self._future.done():
             future = self._future
             self._future = None
-            try:
-                self._data = future.result()
-            except Exception:
-                self._case = None
-                raise
-        return self._data
+            self._data[cut] = future.result()
+        return self._data.get(cut)
 
     @property
     def ready(self):
@@ -71,11 +81,12 @@ class AngularCache:
         if self._future is not None:
             self._stop.set()
             self._future.cancel()
-            self._case = self._future = None
+            self._future = None
 
     def close(self):
         self.cancel()
-        self._case = self._data = None
+        self._case = self._cut = None
+        self._data.clear()
         if self._pool is not None:
             self._pool.shutdown(wait=False, cancel_futures=True)
             self._pool = None

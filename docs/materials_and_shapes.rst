@@ -53,6 +53,11 @@ compose shapes. ``translated()`` and ``rotated()`` return transformed immutable
 shapes. A solver checks dimensions and backend capabilities when geometry is
 assigned.
 
+For antenna conductors, ``Sheet(shape=profile, axis="z", position=0.0)`` places
+a zero-thickness 2D profile in 3D. Transform or combine the profile before
+placement. The `antenna guide <solvers/antenna.rst>`_ describes how to apply
+the same impedance material to a sheet or a solid.
+
 In electrostatic, waveguide and periodic models, ``add_geometry()`` returns a
 handle with ``name``, ``shape``, ``material``, and ``clip``. Pass the
 handle to ``set_material()``, ``set_shape()``, or ``remove()`` using the

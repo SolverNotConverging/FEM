@@ -25,7 +25,7 @@ def test_network_phase_keeps_frequency_zoom_but_rescales_y():
     sweep = fem.AntennaSweep((_network(1e9, 90), _network(2e9, 135)))
     view = ResultViewer(sweep)
     try:
-        view._component.setCurrentText("Frequency sweep")
+        assert view._component.currentText() == "Frequency sweep"
         assert not view._probe.isEnabled()
         ax = view._canvas.figure.axes[0]
         ax.set_xlim(1.1, 1.65)
@@ -44,6 +44,15 @@ def test_network_phase_keeps_frequency_zoom_but_rescales_y():
     finally:
         view._clear_body()
         view._window.close()
+
+
+def test_antenna_power_summary_and_face_losses():
+    case = _network(3e9, 0)
+    source = _Source(case)
+    assert "surface loss" not in source.info(case, 0)
+    case.metadata.update(surface_loss_w=0.025, face_impedance_losses_w={3: {"z+": 0.012}})
+    assert "surface loss 0.025 W" in source.info(case, 0)
+    assert "Region 3 · z+ face loss = 0.012 W" in source.details(case, 0)
 
 
 def test_eigenfrequency_scalar_material_and_diagnostics():

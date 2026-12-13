@@ -1,4 +1,4 @@
-"""Command-line entry point: ``fem info``, ``fem view`` and ``fem inspect``."""
+"""Command-line entry point for the modelling workbench and result utilities."""
 import argparse
 from pathlib import Path
 
@@ -39,6 +39,8 @@ def main(argv=None):
     parser.add_argument("--version", action="version", version=f"FEM {__version__}")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("info", help="print version and direct and modal solver capabilities")
+    gui = commands.add_parser("gui", help="open the 3D antenna workbench")
+    gui.add_argument("path", type=Path, nargs="?", help="Antenna project (.json), result or port modes (.h5)")
     view = commands.add_parser("view", help="open a result archive in the interactive viewer")
     view.add_argument("path", type=Path)
     inspect = commands.add_parser("inspect", help="print a short summary of a result archive")
@@ -46,6 +48,13 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if args.command == "info":
         return _info()
+    if args.command == "gui":
+        from fem.gui import launch
+
+        try:
+            return launch(args.path)
+        except ImportError as exc:
+            parser.error(str(exc))
     if args.command == "view":
         from fem.common.viewer import show
         show(args.path)

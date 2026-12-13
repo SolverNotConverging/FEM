@@ -51,7 +51,7 @@ def _field_surface(fields, points, axes):
 
 
 class PlanarModeView:
-    def __init__(self, plotter, mode, mesh, axes):
+    def __init__(self, plotter, mode, mesh, axes, *, port_axes=None):
         self.plotter, self.mode, self.mesh, self.axes = plotter, mode, mesh, axes
         fields = mode.fields
         self.points = sample_points(fields)
@@ -70,7 +70,7 @@ class PlanarModeView:
         self.scalar = plotter.add_mesh(self.grid, scalars="Field", preference=association, name="modal_plane",
                                        lighting=False, show_scalar_bar=False, reset_camera=False, render=False)
         self.bar = plotter.add_scalar_bar(title="Field", mapper=self.scalar.mapper, vertical=True,
-                                          position_x=.85, position_y=.23, width=.10, height=.56,
+                                          position_x=.80 if port_axes else .85, position_y=.23, width=.10, height=.56,
                                           title_font_size=13, label_font_size=11, fmt="%.3g", render=False)
         self.tables = {}
         self.vectors = self.cloud = self.wire = self.material = self.legend = None
@@ -78,7 +78,17 @@ class PlanarModeView:
         self.field_key = self.update_phase = None
         bounds = self.geometry.bounds
         self.span = max(bounds[1]-bounds[0], bounds[3]-bounds[2], bounds[5]-bounds[4]) or 1.
-        plotter.show_bounds(bounds=bounds, xtitle="x (m)", ytitle="y (m)", ztitle="z (m)",
+        titles = dict(xtitle="x (m)", ytitle="y (m)", ztitle="z (m)")
+        if port_axes:
+            # A small rectangular port has little room for vertical tick labels.
+            # The field and probe coordinates remain in SI units.
+            ranges = np.asarray(bounds) * 1000
+            ranges[abs(ranges) < self.span * 1e-8] = 0.
+            titles.update(xtitle=f"{port_axes[0]} (mm)", ytitle=f"{port_axes[1]} (mm)",
+                          ztitle=f"{port_axes[1]} (mm)", axes_ranges=ranges,
+                          n_xlabels=4 if bounds[1]-bounds[0] >= self.span * .8 else 2,
+                          n_ylabels=2, n_zlabels=2)
+        plotter.show_bounds(bounds=bounds, **titles,
                             show_yaxis=axes == "xy", show_ylabels=axes == "xy",
                             show_zaxis=axes == "xz", show_zlabels=axes == "xz",
                             font_size=10, bold=False, ticks="outside", fmt="%.3g")

@@ -1,10 +1,11 @@
 # FEM
 
-Finite-element electromagnetic solvers for electrostatics, guided waves, periodic
-structures and plane-wave scattering. FEM uses conforming meshes and supports
+Finite-element electromagnetic solvers for antennas, electrostatics, guided waves,
+cavity resonances, periodic structures and scattering. FEM uses conforming meshes and supports
 material interfaces, full-vector fields and adaptive refinement. It is a
 pure-Python package with shared CPU/GPU sparse solvers and an interactive
-PySide6/PyVista result viewer.
+PySide6/PyVista result viewer. The [antenna workbench](#antenna-workbench)
+lets you build, mesh and simulate a model, then export it as Python.
 
 ```python
 import fem
@@ -88,6 +89,44 @@ the method that ran.
 FEM supports Python 3.11–3.13 on Windows, Linux and macOS.
 Try `python examples/waveguide/1d_parallel_plate_waveguide.py`.
 
+## Antenna workbench
+
+Run `fem gui` for a blank antenna or start with the
+[microstrip-fed patch](examples/antenna/launch_gui.py) from the repository root.
+
+```sh
+python examples/antenna/launch_gui.py
+```
+
+Choose a material, then place a parameterised object. The radiation box,
+PML and far-field monitor follow the geometry. In this example a 3 mm strip
+feeds an inset patch on FR-4. The orange grid shows the unshielded port at
+the edge of the board.
+
+![Antenna workbench with the microstrip port selected at the board edge](shared_images/antenna-workbench.png)
+
+1. Select **Ports → Feed** and calculate the [port modes](shared_images/antenna-port-mode.png)
+   at 2.45 GHz. This preview only solves the cross-section.
+2. Press **F6** to inspect the [3D mesh](shared_images/antenna-mesh.png).
+   Compare meshes and choose the mesh and solver backend in **Study**.
+3. Press **F5** and choose an HDF5 file. The example sweeps five frequencies
+   from 2.35 to 2.55 GHz. Use **File → Export Python** to reproduce the study.
+
+The [workbench Results tab](shared_images/antenna-workbench-results.png)
+and standalone viewer both offer **3D far field** and
+**1D polar cut**. Toggle **Show structure** to see the antenna inside the
+pattern, or select **XY**, **XZ**, **YZ** or a custom azimuth for a cut.
+
+| 3D directivity with the antenna overlaid | XZ cut at 2.45 GHz |
+| --- | --- |
+| [![Directivity of the simulated patch with the structure visible](shared_images/antenna-far-field.png)](shared_images/antenna-far-field.png) | [![Polar plot of directivity through the feed axis](shared_images/antenna-polar-cut.png)](shared_images/antenna-polar-cut.png) |
+
+These screenshots use the example's coarse mesh. Check convergence on
+finer meshes before using the numbers for design. Reopen a project with
+`fem gui patch.fem.json` or inspect a saved result with `fem view patch.h5`.
+See the [workbench guide](docs/workbench.md) for port placement, material
+models and mesh comparisons.
+
 ## Viewing results
 
 With the `viewer` extra installed, call `show()` on a result or sweep to
@@ -113,9 +152,12 @@ and material regions overlaid.
 
 ![Copper microstrip viewer showing Ey magnitude and the triangular mesh](shared_images/waveguide-microstrip.png)
 
-**3D copper-sphere scattering.** The bistatic radar cross section at 3 GHz.
+**Copper sphere at 3 GHz.** Select **RCS** and use **Show structure** to see
+the scaled sphere inside the bistatic scattering pattern. **Incident wave**
+shows the direction of propagation, here along +X. This example reached its
+two-refinement limit before the mesh converged.
 
-![3D scattering viewer showing the bistatic RCS surface of a copper sphere](shared_images/scattering-copper-sphere.png)
+![Copper sphere inside a translucent 3D RCS surface with a red arrow pointing along +X toward the sphere](shared_images/scattering-copper-sphere.png)
 
 **Sectoral horn antenna.** Surface current at 10 GHz, selected from the
 frequency sweep.

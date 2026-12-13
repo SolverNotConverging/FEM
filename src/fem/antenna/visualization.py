@@ -130,6 +130,7 @@ def draw_3d(
     directions = np.asarray(sphere.points, dtype=float)
     values = (getattr(case.far_field(directions), PATTERNS[component]) if pattern is None
               else pattern[PATTERNS[component]])
+    message = ""
     if not np.isfinite(values).all() or not np.any(values):
         plotter.add_text(f"{component}: no measurable power")
     else:
@@ -137,9 +138,19 @@ def draw_3d(
         del sphere.point_data["Normals"]
         label = f"{component} (dBi)"
         sphere[label] = 10 * np.log10(np.maximum(values, 1e-15))
-        plotter.add_mesh(sphere, scalars=label, lighting=False, cmap="viridis", name="pattern")
+        from fem.common._pattern_geometry import add_pattern_geometry, add_pattern_surface
+
+        overlay = False
+        if material:
+            overlay = add_pattern_geometry(plotter, case, np.max(values))
+            if overlay:
+                message = "Antenna centred and scaled for display."
+            else:
+                message = "No antenna material geometry in this result."
+        add_pattern_surface(plotter, sphere, directions, scalars=label, overlay=overlay,
+                            title=component.replace(" ", "\n") + "\n(dBi)", fmt="%.1f")
     plotter.add_axes()
-    return "", None
+    return message, None
 
 
 def plot_result(case, component, quantity, phase_deg):

@@ -44,9 +44,9 @@ Solver construction and operations
 
 .. code-block:: python
 
-    AntennaSolver3D(*, frequency, x_range, y_range, z_range, pml_thickness=None, pml_layers=5)
+    AntennaSolver3D(*, frequency, x_range=None, y_range=None, z_range=None, pml_thickness=None, pml_layers=5, domain_frequency=None, pml_distance=None)
 
-Driven antenna in a physical vacuum box surrounded by a Cartesian PML.
+Omit all ranges to fit a radiation box around all solids and ports, or supply all three including the PML. Before meshing, inspect ``domain_bounds`` (outer box), ``physical_bounds`` (PML interface) and ``nf2ff_bounds`` (far-field monitor) as ``(xmin, xmax, ymin, ymax, zmin, zmax)`` in metres. The read-only ``pml_distance`` is the vacuum clearance in metres or None for fixed ranges.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -63,30 +63,40 @@ Driven antenna in a physical vacuum box surrounded by a Cartesian PML.
      - ``—``
      - Operating frequency in hertz; finite and positive.
    * - ``x_range``
-     - ``float | tuple[float, float]``
-     - Yes
-     - ``—``
-     - Physical x extent or increasing bounds, in metres.
-   * - ``y_range``
-     - ``float | tuple[float, float]``
-     - Yes
-     - ``—``
-     - Physical y extent or increasing bounds, in metres.
-   * - ``z_range``
-     - ``float | tuple[float, float]``
-     - Yes
-     - ``—``
-     - Physical z extent or increasing bounds, in metres.
-   * - ``pml_thickness``
-     - ``float | None``
+     - ``float | tuple[float, float] | None``
      - No
      - ``None``
-     - Exterior PML thickness per side in metres; None uses one third free-space wavelength.
+     - Total x extent or increasing bounds in metres, including the PML.
+   * - ``y_range``
+     - ``float | tuple[float, float] | None``
+     - No
+     - ``None``
+     - Total y extent or increasing bounds in metres, including the PML.
+   * - ``z_range``
+     - ``float | tuple[float, float] | None``
+     - No
+     - ``None``
+     - Total z extent or increasing bounds in metres, including the PML.
+   * - ``pml_thickness``
+     - ``float | Literal['auto'] | None``
+     - No
+     - ``None``
+     - Exterior PML thickness per side in metres. None or 'auto' uses one third wavelength at the sizing frequency.
    * - ``pml_layers``
      - ``int``
      - No
      - ``5``
      - Number of mesh layers normal to each face of the physical box.
+   * - ``domain_frequency``
+     - ``float | None``
+     - No
+     - ``None``
+     - Positive frequency in hertz for automatic box and absorber sizing. Omit to use frequency. Only available with automatic ranges.
+   * - ``pml_distance``
+     - ``float | None``
+     - No
+     - ``None``
+     - Vacuum gap from every side of the model to the PML in metres. Defaults to a quarter wavelength at the sizing frequency. Only available with automatic ranges.
 
 Returns: a configured ``AntennaSolver3D``.
 
@@ -95,9 +105,9 @@ Returns: a configured ``AntennaSolver3D``.
 
 .. code-block:: python
 
-    AntennaSolver3D.add_geometry(*, shape, material)
+    AntennaSolver3D.add_geometry(*, shape, material, face_impedances=None)
 
-Add an isotropic bulk, PEC, or impedance target inside the radiation box.
+Add isotropic bulk, PEC, or impedance geometry inside the radiation box.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -112,12 +122,17 @@ Add an isotropic bulk, PEC, or impedance target inside the radiation box.
      - ``Shape``
      - Yes
      - ``—``
-     - Continuous fem.shapes object in metres.
+     - Solid in metres or a two-sided ``fem.shapes.Sheet``. Use PEC, SurfaceImpedance or GoodConductor on a sheet.
    * - ``material``
      - ``MaterialAssignment``
      - Yes
      - ``—``
      - Passive isotropic bulk Material, PEC, SurfaceImpedance, or GoodConductor.
+   * - ``face_impedances``
+     - ``Mapping[str, SurfaceImpedance | GoodConductor] | None``
+     - No
+     - ``None``
+     - Override selected conductor faces with a SurfaceImpedance or GoodConductor. Boxes and rectangular extrusions accept x-, x+, y-, y+, z-, z+. Cylinders and other extrusions accept z caps.
 
 Returns: None.
 
@@ -159,7 +174,7 @@ Returns: None.
 
     AntennaSolver3D.add_pml(*, thickness='auto', order=3, sigma_max=5.0, direction='all')
 
-Add a polynomial PML on selected exterior sides. Auto thickness is one third wavelength.
+Configure an exterior PML. Automatic antenna domains require all six sides.
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -174,7 +189,7 @@ Add a polynomial PML on selected exterior sides. Auto thickness is one third wav
      - ``float | Literal['auto']``
      - No
      - ``'auto'``
-     - PML thickness in metres inside each selected outer face, or 'auto' (one third free-space wavelength).
+     - PML thickness per side in metres. 'auto' uses one third wavelength at the sizing frequency.
    * - ``order``
      - ``int``
      - No
@@ -189,7 +204,7 @@ Add a polynomial PML on selected exterior sides. Auto thickness is one third wav
      - ``str``
      - No
      - ``'all'``
-     - One exterior face, an axis pair, or 'all' exterior faces.
+     - One exterior face, an axis pair, or 'all' exterior faces. Automatic ranges require 'all'.
 
 Returns: the ``PMLSpec`` profile.
 
@@ -239,7 +254,7 @@ Returns: None.
 
 .. code-block:: python
 
-    AntennaSolver3D.add_waveguide_port(*, name, axis, position, cross_section, mode=1, num_modes=None, polarization_axis=None, amplitude=1.0, phase_deg=0.0)
+    AntennaSolver3D.add_waveguide_port(*, name, axis, position, cross_section, mode=1, num_modes=None, polarization_axis=None, microstrip=False, amplitude=1.0, phase_deg=0.0)
 
 Assign a wave port, retaining close partners of the requested channels.
 
@@ -287,6 +302,11 @@ Assign a wave port, retaining close partners of the requested channels.
      - No
      - ``None``
      - Optional real two-vector for the first channel of a fundamental pair, in the remaining Cartesian axes in order.
+   * - ``microstrip``
+     - ``bool``
+     - No
+     - ``False``
+     - Use a rectangular window on an unshielded board edge. Place one edge on ground and include the strip, substrate and additional air.
    * - ``amplitude``
      - ``float``
      - No

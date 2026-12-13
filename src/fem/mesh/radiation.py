@@ -200,8 +200,9 @@ class RadiationBoxSolver(RFAdaptivityMixin, ElectromagneticSolverMixin):
                 local = np.argmax(physical.t2f[:, cells] == facets, axis=0)
                 self._faces[owner] = mesh.t2f[local, cells]
         boundary = mesh.boundary_facets()
-        metals = np.concatenate(list(self._faces.values())) if self._faces else []
-        self._pml_wall = np.setdiff1d(boundary, metals)
+        # Both conductor faces and numerical port cuts are internal boundaries.
+        internal = np.concatenate(list(self._faces.values())) if self._faces else []
+        self._pml_wall = np.setdiff1d(boundary, internal)
         self._physical_domain = physical, snapshot, faces
         self._mesh = mesh
         self._mesh_orders = dict(element_order=element_order, quadrature_order=quadrature_order)
@@ -294,15 +295,43 @@ def _local_sizes(gmsh, refinements, origin, scale, size, view, material_entities
         fields.setAsBackgroundMesh(combined)
 
 
-def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port_apertures=(), refinements=(),
+def _cut_refinements(gmsh, cuts, surfaces, origin, scale):
+    """Resolve the strip-to-ground gap independently of the size of the air window."""
+    for i, cut in enumerate(cuts, 1):
+        faces = [face for face, owner in surfaces.items() if owner == -i]
+        if not faces:
+            continue
+        corners = gmsh.model.getBoundary(faces, combined=False, oriented=False, recursive=True)
+        if not corners:
+            continue
+        points = np.array([gmsh.model.getValue(0, tag, []) for _, tag in corners]) / scale + origin
+        axis = "xyz".index(cut.axis)
+        uv = [j for j in range(3) if j != axis]
+        lo, hi = np.asarray(cut.shape.bounds).reshape(2, 2).T
+        # The signal conductor adds interior vertices to the aperture. Exclude
+        # the dielectric/air interface endpoints on the sides of the window.
+        distance = np.minimum(points[:, uv] - lo, hi - points[:, uv]).min(axis=1)
+        inside = distance > 1e-9 / scale
+        if not inside.any():
+            continue
+        gap = max(distance[inside].min(), (hi - lo).min() / 20)
+        padding = np.full(3, 2 * gap)
+        padding[axis] = gap / 2
+        extent = np.column_stack((points[inside].min(0) - padding, points[inside].max(0) + padding))
+        yield shapes.Box(bounds=extent), gap / 2
+
+
+def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port_apertures=(), port_cuts=(), refinements=(),
                adaptive_sizes=None, material_aware=False, cad_point_size=None, geometry_tolerance=None,
                resolve_skin_depth=False, wavelength=None):
+    """Mesh the physical domain, tagging each two-sided port cut by its negative 1-based index."""
     import gmsh
 
     dim = len(ranges)
     if not isinstance(resolve_skin_depth, (bool, np.bool_)):
         raise ConfigurationError("resolve_skin_depth must be a boolean.")
     port_gaps = {} if port_gaps is None else port_gaps
+    port_cuts = tuple(port_cuts)
     box = (shapes.Rectangle if dim == 2 else shapes.Box)(bounds=ranges)
     origin = np.array(ranges)[:, 0]
     scale = 1 / max(b - a for a, b in ranges)
@@ -318,11 +347,24 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port
             gmsh.option.setNumber(key, value)
         domain = add_shape(gmsh, box, origin, scale)
         targets = [add_shape(gmsh, shape, origin, scale) for shape, _ in regions]
+        sheet_ids = {i for i, entity in enumerate(targets, start=1) if dim == 3 and entity[0] == 2}
+        for i in sheet_ids:
+            material = regions[i - 1][1]
+            if material != materials.PEC and not isinstance(
+                material, (materials.GoodConductor, materials.SurfaceImpedance)
+            ):
+                raise ConfigurationError("A sheet requires PEC, a good conductor or surface impedance.")
+        sheet_surfaces, cut_surfaces = {}, {}
         labels_in = list(range(len(targets) + 1))
         if interior_box is not None:
             # A conforming vacuum interface for antenna Huygens integration.
             targets.insert(0, add_shape(gmsh, interior_box, origin, scale))
             labels_in.insert(0, 0)
+        for i, cut in enumerate(port_cuts, start=1):
+            if dim != 3 or not isinstance(cut, shapes.Sheet) or not isinstance(cut.shape, shapes.Rectangle):
+                raise GeometryError("A numerical port cut must be a rectangular sheet in a 3D domain.")
+            targets.append(add_shape(gmsh, cut, origin, scale))
+            labels_in.append(-i)
         gap_entities = {}
         gap_inputs = {}
         for name, gap in port_gaps.items():
@@ -341,6 +383,13 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port
                 for entity in fragments:
                     if entity[0] == dim:
                         owners[entity] = index
+                    elif entity[0] == 2 and index in sheet_ids:
+                        # OCC can return a shared patch for coplanar sheets.
+                        # As with bulk regions, the last assignment wins.
+                        sheet_surfaces[entity] = index
+                    elif entity[0] == 2 and index < 0:
+                        if cut_surfaces.setdefault(entity, index) != index:
+                            raise GeometryError("Numerical port cuts cannot overlap on the same plane.")
         else:
             owners[domain] = 0
         gmsh.model.occ.synchronize()
@@ -371,13 +420,18 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port
                             gmsh.model.mesh.field.setNumber(boundary_size, "VOut", size * scale)
                             ids.append(boundary_size)
         if material_aware:
+            if sheet_surfaces:
+                edges = gmsh.model.getBoundary(list(sheet_surfaces), combined=False, oriented=False)
+                if edges:
+                    ids.append(_boundary_transition(gmsh, edges, .5 * size * scale, size * scale))
             if conductors:
                 faces = gmsh.model.getBoundary(conductors, combined=True, oriented=False)
                 edges = (faces if dim == 2 else
                          sorted({edge for face in faces for edge in gmsh.model.getBoundary([face], oriented=False)}))
                 if edges:
                     ids.append(_boundary_transition(gmsh, edges, .5 * size * scale, size * scale))
-            for bounds in (*port_apertures, *(gap.bounds for gap in port_gaps.values())):
+            boxes = (*port_apertures, *(cut.bounds for cut in port_cuts), *(gap.bounds for gap in port_gaps.values()))
+            for bounds in dict.fromkeys(tuple(np.ravel(box)) for box in boxes):
                 limits = (np.asarray(bounds).reshape(dim, 2) - origin[:, None]) * scale
                 widths = np.ptp(limits, axis=1)
                 local = min(.7 * size * scale, widths[widths > 0].min() / 3)
@@ -393,6 +447,8 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port
                     material = regions[owner - 1][1]
                     if isinstance(material, materials.Material):
                         material_entities[entity] = np.sqrt(abs(np.prod(bulk_values(material, form="scalar"))))
+        if port_cuts:
+            refinements = (*refinements, *_cut_refinements(gmsh, port_cuts, cut_surfaces, origin, scale))
         _local_sizes(gmsh, refinements, origin, scale, size, view, material_entities, ids)
         if cad_point_size is not None:
             # Explicit CAD vertex lengths replace Gmsh's automatic point sizing.
@@ -419,16 +475,25 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port
         if adaptive_sizes is not None:
             from fem.adaptivity.remeshing import adapt_cad_interiors
             adapt_cad_interiors(gmsh, dim, adaptive_sizes, origin, scale)
+        sheet_faces = {}
+        # Only exposed physical sheets supersede coplanar numerical cuts.
+        for surfaces in (cut_surfaces, sheet_surfaces):
+            if not surfaces:
+                continue
+            from ._sheets import sheet_triangles
+            sheet_faces.update(sheet_triangles(gmsh, surfaces, owners, set(conductors)))
         tags, xyz, _ = gmsh.model.mesh.getNodes()
         order = np.argsort(tags)
         cells, labels, metal_faces = [], [], {}
         gap_cells = {name: [] for name in port_gaps}
+        gaps_in_metal = set()
         cell_offset = 0
         for (_, entity), owner in owners.items():
             gaps = gap_entities.get((dim, entity), ())
             if owner and not isinstance(regions[owner - 1][1], materials.Material):
-                if gaps:
-                    raise GeometryError(f"Gap {gaps[0]!r} must be filled with bulk material or vacuum.")
+                # Check invalid feeds when assembling their voltage traces. A
+                # separate waveguide mode preview can still use this mesh.
+                gaps_in_metal.update(gaps)
                 for _, face in gmsh.model.getBoundary([(dim, entity)], oriented=False):
                     _, nodes = gmsh.model.mesh.getElementsByType(1 if dim == 2 else 2, face)
                     for face_nodes in nodes.reshape(-1, dim):
@@ -447,11 +512,19 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port
         elements = inverse.reshape(-1, dim + 1)
     # Canonical local vertex order fixes the tangential face frame shared by
     # the two quadratic Nédélec functions on each face.
-    native = (MeshTri if dim == 2 else MeshTet)(points.T, elements.T, sort_t=True)
-    boundary = native.boundary_facets()
-    face_nodes = np.sort(used[native.facets[:, boundary]].T, axis=1)
-    owners = np.array([metal_faces.get(tuple(nodes), 0) for nodes in face_nodes])
-    surfaces = {int(owner): boundary[owners == owner] for owner in np.unique(owners)}
+    element_tags = np.concatenate(labels)
+    if sheet_faces:
+        from ._sheets import sheet_mesh
+        native, surfaces, element_tags = sheet_mesh(
+            points, elements, element_tags, used, sheet_faces, metal_faces, gap_cells
+        )
+        points = native.p.T
+    else:
+        native = (MeshTri if dim == 2 else MeshTet)(points.T, elements.T, sort_t=True)
+        boundary = native.boundary_facets()
+        face_nodes = np.sort(used[native.facets[:, boundary]].T, axis=1)
+        owners = np.array([metal_faces.get(tuple(nodes), 0) for nodes in face_nodes])
+        surfaces = {int(owner): boundary[owners == owner] for owner in np.unique(owners)}
     boundaries = {}
     names = {0: "background"}
     context = []
@@ -462,10 +535,12 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port
         if owner in surfaces:
             kind = "pec" if material == materials.PEC else "sibc"
             boundaries.setdefault(kind, []).append(native.facets[:, surfaces[owner]].T)
-    metadata = {"element_tags": np.concatenate(labels), "physical_names": names,
+    metadata = {"element_tags": element_tags, "physical_names": names,
                 "boundary_facets": {kind: np.vstack(parts) for kind, parts in boundaries.items()},
                 "context": {"background": _context_value(materials.vacuum), "regions": context}}
     if port_gaps:
         metadata["port_gap_cells"] = {name: np.asarray(indices, dtype=int) for name, indices in gap_cells.items()}
+    if gaps_in_metal:
+        metadata["gaps_in_metal"] = tuple(sorted(gaps_in_metal))
     snapshot = MeshSnapshot(points, native.t.T, tuple("xyz"[:dim]), {"size": size}, metadata)
     return native, snapshot, surfaces

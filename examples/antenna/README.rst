@@ -1,7 +1,33 @@
 Antenna examples
 ================
 
-Run a script from the repository root. Each sweeps five frequencies and opens
+Interactive workbench
+---------------------
+
+Run `launch_gui.py <launch_gui.py>`_ to open the **Microstrip-fed patch**
+as a new, unsaved antenna project. Install the viewer dependencies once
+and launch the workbench from the repository root.
+
+.. code-block:: console
+
+   python -m pip install -e ".[viewer]"
+   python examples/antenna/launch_gui.py
+
+Edit the parameters, inspect the feed modes and build a mesh before starting
+the study. Use **File → Save** to keep a copy. To reopen a saved antenna
+project, pass its filename to the launcher.
+
+.. code-block:: console
+
+   python examples/antenna/launch_gui.py my_patch.fem.json
+
+From another directory, use the full path to the launcher. Relative project
+paths start in your current directory.
+
+Simulation scripts
+------------------
+
+Run one of the four scripts below from the repository root. Each sweeps five frequencies and opens
 the shared result viewer. Select a frequency to inspect the fields and radiation
 pattern on the final shared mesh.
 Each sweep saves its fields and network data to ``outputs/<example>/sweep.h5``.
@@ -19,7 +45,8 @@ physical box with a five-layer PML.
 * `Through waveguide <through_waveguide.py>`_ sweeps a dielectric-filled
   two-port line from 7 to 9 GHz. It seeds the input channel with the 9 GHz port solution and saves the network and a frequency-response plot.
 * `Microstrip patch <microstrip_patch.py>`_ launches the fundamental microstrip
-  mode at the board edge. A continuous copper strip feeds an inset
+  mode at the board edge using a 45 × 20 mm numerical aperture. The line
+  is unshielded. A continuous copper strip feeds an inset
   in the copper patch above a finite copper ground plane. The FR-4 substrate
   uses relative permittivity 4.4 and loss tangent 0.02. The example reports
   the port effective index, input reflection and broadside realized gain from 2.35 to 2.55 GHz.

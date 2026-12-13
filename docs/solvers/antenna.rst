@@ -35,16 +35,12 @@ waveguide across five frequencies from 7 to 9 GHz and prints :math:`S_{11}` and
 
     frequencies = np.linspace(7e9, 9e9, 5)
     solver = fem.AntennaSolver3D(
-        frequency=8e9,
-        x_range=(-0.036, 0.036), y_range=(-0.030, 0.030), z_range=(-0.040, 0.040),
+        frequency=frequencies[-1], domain_frequency=frequencies[0],
     )
     u, v, ends = (-0.010, 0.010), (-0.004, 0.004), (-0.015, 0.015)
     bore = fem.shapes.Box(bounds=(u, v, ends))
     housing = fem.shapes.Box(bounds=((-0.012, 0.012), (-0.006, 0.006), (-0.017, 0.017)))
-    solver.add_geometry(
-        shape=fem.shapes.Difference(shape=housing, tool=bore),
-        material=fem.materials.PEC,
-    )
+    solver.add_geometry(shape=housing, material=fem.materials.PEC)
     solver.add_geometry(
         shape=bore,
         material=fem.Material(name="Dielectric", epsilon=2.25),
@@ -73,12 +69,13 @@ waveguide across five frequencies from 7 to 9 GHz and prints :math:`S_{11}` and
 Step-by-step walkthrough
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
-1. **Create the solver:** ``AntennaSolver3D(frequency=8e9, x_range=..., y_range=..., z_range=...)``
-   allocates the radiation box (which includes the six-sided exterior PML) and
-   sets the reference frequency used for default PML sizing.
-2. **Build the structure:** A Boolean ``Difference`` creates a hollow PEC
-   waveguide shell around ``bore``, and the second ``add_geometry`` fills the
-   bore with :math:`\varepsilon_r = 2.25` dielectric.
+1. **Create the solver** using 9 GHz to size the mesh and 7 GHz to size
+   the vacuum gap and six-sided exterior PML. The radiation box grows to
+   enclose the geometry and ports as you add them.
+2. **Build the structure** by adding the PEC housing first. The second
+   ``add_geometry`` replaces metal inside the bore with
+   :math:`\varepsilon_r = 2.25` dielectric. Where solids overlap, the last
+   material added wins.
 3. **Assign ports:** ``add_waveguide_port`` places conforming 2D modal ports on
    both flat ends of the bore (``axis="z"``), retaining three termination modes
    (``num_modes=3``) and launching mode rank 1 (``mode=1``, fundamental
@@ -98,8 +95,8 @@ Workflow
 
 Every antenna or multiport simulation follows five stages:
 
-1. **Construct** ``fem.AntennaSolver3D`` with reference frequency and total box
-   bounds (including PML).
+1. **Construct** ``fem.AntennaSolver3D`` with the reference frequency.
+   Optionally supply all three axis ranges to fix the outer box including the PML.
 2. **Build the geometry and feeds** with ``add_geometry``, ``add_waveguide_port``,
    ``add_discrete_port``, optional ``set_excitation``, ``add_mesh_refinement``,
    ``add_pml``, and ``add_nf2ff``. Optionally call ``solve_port_modes(port=...)``
@@ -118,6 +115,42 @@ Geometry edits invalidate ``mesh_data`` and ``result``; remeshing invalidates
 ``result``. ``solve()`` and ``sweep()`` never save files or open windows
 automatically.
 
+Automatic radiation box
+-----------------------
+
+``fem.AntennaSolver3D(frequency=2.4e9)`` fits the box to the outermost
+coordinates of all solids, including vacuum regions, and all ports. Only an
+empty model uses the origin as its centre. Each side has a vacuum gap of
+one quarter of the free-space wavelength followed by a PML one third of a
+wavelength thick. For a sweep, set ``domain_frequency`` to the lowest frequency
+in hertz to size both layers using the longest wavelength. It defaults to
+``frequency``.
+
+Set ``pml_distance`` to a positive length in metres to choose a different gap.
+For example, this model uses 15 mm of vacuum and a 25 mm absorber on every side.
+
+.. code-block:: python
+
+    solver = fem.AntennaSolver3D(frequency=2.4e9, pml_distance=0.015)
+    solver.add_pml(thickness=0.025)
+    solver.add_geometry(
+        shape=fem.shapes.Box(bounds=((0.08, 0.10), (-0.01, 0.01), (0, 0.001))),
+        material=fem.materials.PEC,
+    )
+    print(solver.pml_distance, solver.physical_bounds)
+    print(solver.domain_bounds, solver.nf2ff_bounds)
+
+You can set ``add_pml`` before or after adding geometry. With automatic
+ranges, it applies to all six sides and extends outwards from the vacuum gap.
+The automatic near-to-far-field monitor stays inside this gap. The three
+read-only bounds give ``(xmin, xmax, ymin, ymax, zmin, zmax)`` in metres for
+the physical region, outer box and monitor, respectively, even before meshing.
+
+To fix the outer bounds instead, supply ``x_range``, ``y_range`` and ``z_range``
+together. These bounds include the PML. Omit ``domain_frequency`` and
+``pml_distance`` in this mode. The property ``solver.pml_distance`` returns
+``None`` because the clearances can differ on each side.
+
 Key API
 -------
 
@@ -129,19 +162,21 @@ Key API
      - Arguments and defaults
      - Usage
    * - ``AntennaSolver3D``
-     - ``frequency``, ``x_range``, ``y_range``, ``z_range``,
-       ``pml_thickness=None``, ``pml_layers=5``
-     - Create a 3D driven antenna/multiport solver. Box ranges include the
-       exterior PML (default :math:`\lambda_0 / 3` per side, 5 layers).
+     - ``frequency``, ``x_range=None``, ``y_range=None``, ``z_range=None``,
+       ``pml_thickness=None``, ``pml_layers=5``, ``domain_frequency=None``,
+       ``pml_distance=None``
+     - Create a driven antenna or multiport solver with an automatic box
+       or three fixed ranges including the PML.
    * - ``add_geometry``
-     - ``shape``, ``material``
+     - ``shape``, ``material``, ``face_impedances=None``
      - Add an isotropic bulk ``Material``, ``PEC``, ``SurfaceImpedance``, or
        ``GoodConductor`` (e.g. ``materials.copper``) inside the physical box.
    * - ``add_waveguide_port``
      - ``name``, ``axis``, ``position``, ``cross_section``, ``mode=1``,
        ``num_modes=None``, ``amplitude=1.0``, ``phase_deg=0.0``,
-       ``polarization_axis=None``
-     - Assign a conforming 2D numerical modal port on a flat conductor end face.
+       ``polarization_axis=None``, ``microstrip=False``
+     - Assign a conforming 2D numerical modal port on a flat conductor end face
+       or an unshielded microstrip at the board edge.
        ``mode`` selects a one-based port channel. ``num_modes`` requests
        termination modes and may expand to complete a cluster.
    * - ``add_discrete_port``
@@ -192,8 +227,136 @@ and ``RadiationPattern`` fields, see the
 `antenna API reference <../api/antenna.rst>`_ and
 `materials and shapes <../materials_and_shapes.rst>`_.
 
+Conducting sheets and solids
+----------------------------
+
+Assign ``SurfaceImpedance`` or ``GoodConductor`` directly to a shape to
+apply a surface impedance boundary condition (SIBC). A solid excludes its
+interior from the field mesh. Its exposed faces, including curved surfaces,
+receive the boundary condition. A zero-thickness ``Sheet`` has a separate
+tangential field on each exposed side. This models an opaque conductor.
+The fields can couple around a free edge. PEC uses the same geometry rules.
+
+.. code-block:: python
+
+    film = fem.SurfaceImpedance(impedance=0.2 + 0.1j)
+    footprint = fem.shapes.Rectangle(bounds=((-0.005, 0.005), (-0.006, 0.006)))
+    patch = fem.shapes.Sheet(shape=footprint, axis="z", position=0.0015)
+    solver.add_geometry(shape=patch, material=film)
+
+The profile coordinates are the two remaining axes in x, y, z order. Place a
+substrate first to embed a sheet in it. A later solid replaces a sheet inside
+its volume. A sheet placed on a solid metal surface has one exposed side.
+For overlapping coplanar sheets the later assignment wins on the overlap.
+
+The result metadata includes the time-averaged conductor loss in watts under
+``surface_loss_w`` and totals by region under ``region_surface_losses_w``.
+``bulk_loss_w`` reports electric and magnetic absorption integrated over the
+physical cells at the field quadrature points. It excludes the PML.
+Regions are numbered from 1 in insertion order. For the sheet above, when
+added as region 1, ``result.metadata["face_impedance_losses_w"][1]`` gives
+the loss on each exposed side under ``"z+"`` and ``"z-"``. The positive
+side faces the half-space above the sheet.
+
+Impedance on selected conductor faces
+-------------------------------------
+
+Use ``face_impedances`` to set the surface impedance of an exposed face while
+keeping the original conductor on the other faces. For example, this plate has
+a coating on its upper face and copper on its lower face. The four side
+walls remain PEC.
+
+.. code-block:: python
+
+    plate = fem.shapes.Box(bounds=((-0.01, 0.01), (-0.005, 0.005), (0, 0.001)))
+    solver.add_geometry(
+        shape=plate,
+        material=fem.materials.PEC,
+        face_impedances={
+            "z+": fem.materials.SurfaceImpedance(impedance=2 + 2j),
+            "z-": fem.materials.copper,
+        },
+    )
+
+For a box or a rectangular extrusion, ``x-`` and ``x+`` denote its minimum and
+maximum x faces. The same rule applies to y and z. Cylinders and other
+extrusions support the two z caps. Transformed solids use global face names
+for faces that remain axis-aligned. Subtraction preserves exposed portions
+of the original faces. Interior cut surfaces cannot be selected this way.
+The base material must be PEC,
+``GoodConductor`` or ``SurfaceImpedance``. A waveguide port replaces the
+condition on its aperture and inherits the adjoining side walls. Every
+selected face must retain some exposed area after geometry and port assignment.
+
+For an override on the upper face of the first region, inspect
+``result.metadata["face_impedance_losses_w"][1]["z+"]`` in watts and
+``result.mesh_data.metadata["face_impedance_facets"][1]["z+"]`` for the
+corresponding triangles. Regions are numbered from 1 in insertion order.
+
 Execution, formulation, and outputs
 -----------------------------------
+
+Circular waveguide ports
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+Add the housing first and the filling second. Use the filling's centre,
+radius and end position for the port. This example previews both fundamental
+polarizations without assembling the driven 3D system.
+
+.. code-block:: python
+
+    import fem
+
+    solver = fem.AntennaSolver3D(frequency=8e9)
+    housing = fem.shapes.Cylinder(center=(0, 0), radius=0.014, z_range=(-0.0005, 0.0205))
+    bore = fem.shapes.Cylinder(center=(0, 0), radius=0.013, z_range=(0, 0.020))
+    solver.add_geometry(shape=housing, material=fem.materials.PEC)
+    solver.add_geometry(shape=bore, material=fem.materials.vacuum)
+    solver.add_waveguide_port(
+        name="Input", axis="z", position=0.0, num_modes=2,
+        cross_section=fem.shapes.Circle(center=bore.center, radius=bore.radius),
+    )
+    solver.mesh(max_element_size=0.010, element_order=1)
+    modes = solver.solve_port_modes(port="Input")
+    print(modes.neff)
+
+The preview uses the selected port's conforming mesh and checks its conducting
+rim. It also accepts a flush opening between the filling and exterior vacuum.
+In this case ``modes.metadata["port_has_backing"]`` is false. A driven solve
+requires conducting backing at each conventional guide port and a propagating launch
+mode. A below-cutoff preview still returns evanescent modes.
+
+Unshielded microstrip ports
+~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Use ``microstrip=True`` with a rectangular window at the end of a substrate.
+The ground must span one complete edge of the window. Keep the strip inside
+the aperture and leave background air behind the board. Both conducting
+sheets and finite-thickness conductors work. For the board in
+``examples/antenna/microstrip_patch.py``, the ground is at z = 0 and the
+3 mm strip lies on 1.6 mm of FR-4.
+
+.. code-block:: python
+
+    solver.add_waveguide_port(
+        name="microstrip", axis="x", position=-0.029, microstrip=True,
+        cross_section=fem.shapes.Rectangle(bounds=((-0.0225, 0.0225), (0, 0.020))),
+        mode=1, num_modes=3,
+    )
+
+The 2D mode solve inherits the strip and ground materials. Its three open
+edges use a magnetic boundary approximation. The mesh refines around the
+strip independently of the width of the air window. Check the fundamental
+field near the line and compare its effective index and the driven reflection
+as you enlarge the window. Higher modes can depend strongly on its size.
+
+The 3D model has no enclosing metal or backing plate. The solver separates
+the two traces of the window, applies the modal condition on the board side
+and uses a first-order vacuum absorbing condition on the exterior trace.
+``modes.metadata["port_microstrip"]`` distinguishes this driveable port from
+a flush guide preview. In a power balance, include
+``result.metadata["port_rear_power_w"]`` separately from radiated power
+and material losses.
 
 Mathematical formulation, ports, and far fields
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
@@ -238,11 +401,11 @@ degree-5 quadrature; pass ``element_order=1`` to ``mesh()`` for first order):
   incident vector :math:`\mathbf{a}`; ``result.active_s_parameters`` gives
   :math:`(S\mathbf{a})_i / a_i` (NaN at undriven ports, whose outgoing wave
   remains in ``result.outgoing``).
-- **PML and NF2FF far fields:** A six-sided polynomial Cartesian PML (default
-  :math:`\lambda_0 / 3`, 5 layers, PEC outer wall) absorbs outgoing radiation.
-  A closed vacuum Huygens box (default :math:`0.3\lambda_0` inside each PML
-  face, capped at half the clearance to the structure; coordinates recorded in
-  ``mesh_data.info["nf2ff_bounds"]``) samples :math:`\hat{\mathbf{n}} \times \mathbf{H}`
+- **PML and NF2FF far fields** use a polynomial Cartesian absorber with five
+  layers and a PEC outer wall by default. A closed vacuum Huygens box sits
+  :math:`0.3\lambda_0` inside each PML face at the reference ``frequency``,
+  capped at half the clearance to the model. The solver records the box in
+  ``mesh_data.info["nf2ff_bounds"]`` and samples :math:`\hat{\mathbf{n}} \times \mathbf{H}`
   and :math:`-\hat{\mathbf{n}} \times \mathbf{E}`. ``result.far_field(directions)``
   returns the complex coefficient of :math:`\exp(-ik_0 r)/r` (V), intensity
   :math:`U` (W/sr), directivity (:math:`4\pi U / P_{\text{rad}}`), gain
@@ -296,13 +459,20 @@ provides indexing (``sweep[i]``), ``sweep.frequencies``, and stacked
 **Interactive viewer (``show()``):** Select frequency (for sweeps) and switch
 between **S-parameters** (magnitude in dB or phase in degrees), **Frequency
 sweep**, **Total E**, **Total H**, **Surface current**, **Directivity**,
-**Gain**, and **Realized gain** (3D surfaces with linear radius and dBi colour
-scale). Click **View port modes** (or call ``case.show_port_modes(port=...)``)
+**Gain**, and **Realized gain**. Choose **3D far field** on the toolbar
+for a plot with linear radius and dBi colour. Toggle **Show structure**
+to display the antenna's conductor faces and
+dielectric regions at the centre, uniformly scaled for display. Choose
+**1D polar cut** for a direct 1° sampling of an XY, XZ, YZ or custom vertical
+cut. Custom azimuth rotates from +X toward +Y around the Z axis. Select
+dBi or linear power ratios. Click **View port modes** from the network
+or field view (or call ``case.show_port_modes(port=...)``)
 to inspect any waveguide port in the 2D mode viewer. For all vector views, set
 **Phase** in degrees or click **Animate phase** to cycle through one RF period
 with fixed arrow and colour scales. The frequency sweep keeps its horizontal
 zoom when switching between dB and phase and uses separate vertical limits.
-The three radiation views share one background calculation per selected case.
+The three radiation quantities share a background calculation for each
+set of directions. The viewer caches the 3D pattern and the last cut for the selected case.
 
 **Persistence:** ``result.save(path)`` and ``sweep.save(path)`` write atomic
 ``fem-results`` HDF5 archives (schema ``2.0``). Reopen them with

@@ -77,6 +77,11 @@ class View:
     spatial: bool = False
     plane: bool = False
     chart: bool = False
+    pattern: bool = False
+
+    @property
+    def angular(self):
+        return self.pattern or self.space == "rcs"
 
     def key(self, quantity):
         # The x domain is frequency in both views, but the ordinate units change.
@@ -185,7 +190,7 @@ class _Source:
         if self.antenna:
             from fem.antenna.visualization import PATTERNS
             if component in PATTERNS:
-                return View(component, ("dBi",))
+                return View(component, ("dBi",), pattern=True)
             if component == "Frequency sweep":
                 return View("frequency", ("dB", "phase"), chart=True)
             if component == "S-parameters":
@@ -253,12 +258,16 @@ class _Source:
         if self.antenna:
             summary.extend((f"incident {case.incident_power:.4g} W",
                             f"accepted {case.accepted_power:.4g} W", f"radiated {case.radiated_power:.4g} W"))
+            if "surface_loss_w" in case.metadata:
+                summary.append(f"surface loss {case.metadata['surface_loss_w']:.4g} W")
         methods = getattr(case, "metadata", {}).get("channel_methods")
         if methods is not None and methods[mode] != "native":
             summary.append(f"Channel {mode+1} · {methods[mode].replace('_', ' ')}")
         elif hasattr(selected, "neff") and not transported:
             neff = complex(selected.neff)
             summary.append(f"neff = {neff.real:.6g} {neff.imag:+.3g}j")
+        if "port_mesh" in getattr(case, "metadata", {}) and selected.metadata.get("classification"):
+            summary.append(selected.metadata["classification"].capitalize())
         pol = getattr(selected, "polarization", None)
         if pol:
             summary.append(str(pol))
@@ -303,6 +312,10 @@ class _Source:
         mode = self.selected_mode(case, index)
         info = getattr(case, "solve_info", {})
         rows = [self.info(case, index)]
+        if self.antenna:
+            for region, faces in case.metadata.get("face_impedance_losses_w", {}).items():
+                for side, loss in faces.items():
+                    rows.append(f"Region {region} · {side} face loss = {loss:.6g} W")
         for key in ("tracking_status", "tracking_overlap", "subspace_overlap", "branch_ids",
                     "symmetry_resolved", "symmetry_projection", "azimuthal_order", "mesh_neff_change",
                     "candidate_tolerance", "native_neff"):

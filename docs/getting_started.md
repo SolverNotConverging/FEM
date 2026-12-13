@@ -75,10 +75,19 @@ same controls for a new result with `result.show()` or an archive with
 `fem.show("modes.h5")`. Keep a sweep archive in place while browsing it.
 The viewer opens the first case and reads further cases on demand.
 
-The viewer starts with **Mesh** and **Material** enabled. Toggle them to control
+Use **Mesh** and **Material** to control
 the overlays, and use **Reset view** to fit the current selection. Modal viewers
 offer field components and vectors. In a sweep, select a field component to
 enable the case selector for frequencies or wavevectors.
+
+For antenna results, choose **3D far field** and toggle **Show structure**.
+To compare radiation in different planes, select **1D polar cut** and choose
+**XY**, **XZ**, **YZ** or a **Custom** azimuth. The antenna workbench and
+the standalone viewer use the same pattern controls.
+
+For scattering results, select **RCS**. Toggle **Show structure** to see a
+scaled view of the target and **Incident wave** to see the direction the wave
+travels. Both controls work on 2D polar plots and 3D surfaces.
 
 ### Compare fields and inspect a solve
 

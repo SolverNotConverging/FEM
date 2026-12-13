@@ -191,6 +191,36 @@ class Cylinder(Shape):
 
 
 @dataclass(frozen=True, kw_only=True)
+class Sheet(Shape):
+    """Zero-thickness antenna conductor in a coordinate plane.
+
+    The 2D profile uses the remaining coordinates in x, y, z order.
+    For example, axis='y' places an xz profile at y=position in metres.
+    """
+    shape: Shape
+    axis: str = 'z'
+    position: float = 0.
+
+    def __post_init__(self):
+        if not isinstance(self.shape, Shape) or self.shape.dimension != 2:
+            raise GeometryError('A sheet requires a two-dimensional profile.')
+        if self.axis not in ('x', 'y', 'z'):
+            raise GeometryError('Sheet axis must be x, y or z.')
+        object.__setattr__(self, 'position', _point((self.position,), 1)[0])
+
+    @property
+    def bounds(self):
+        i = 2 * 'xyz'.index(self.axis)
+        bounds = self.shape.bounds
+        return (*bounds[:i], self.position, self.position, *bounds[i:])
+
+    def contains(self, x, y, z):
+        coordinates = list(np.broadcast_arrays(x, y, z))
+        axial = coordinates.pop('xyz'.index(self.axis))
+        return (axial == self.position) & self.shape.contains(*coordinates)
+
+
+@dataclass(frozen=True, kw_only=True)
 class Extrusion(Shape):
     shape: Shape
     z_range: tuple
@@ -210,6 +240,8 @@ class Union(Shape):
     shapes: tuple
     def __post_init__(self):
         shapes = tuple(self.shapes)
+        if any(isinstance(s, Sheet) for s in shapes):
+            raise GeometryError('Combine profiles before placing a sheet.')
         if len(shapes) < 2 or len({s.dimension for s in shapes}) != 1:
             raise GeometryError('Boolean geometry requires at least two shapes of the same dimension.')
         object.__setattr__(self, 'shapes', shapes)
@@ -236,6 +268,8 @@ class Difference(Shape):
     shape: Shape
     tool: Shape
     def __post_init__(self):
+        if isinstance(self.shape, Sheet) or isinstance(self.tool, Sheet):
+            raise GeometryError('Cut the profile before placing a sheet.')
         if self.shape.dimension != self.tool.dimension:
             raise GeometryError('Difference shapes must have the same dimension.')
     @property
@@ -253,6 +287,8 @@ class Transformed(Shape):
     center: tuple | None = None
     axis: tuple = (0., 0., 1.)
     def __post_init__(self):
+        if isinstance(self.shape, Sheet):
+            raise GeometryError('Transform the profile or change the sheet axis and position.')
         dim = self.shape.dimension
         object.__setattr__(self, 'offset', _point(self.offset, dim))
         object.__setattr__(self, 'center', (0.,)*dim if self.center is None else _point(self.center, dim))
@@ -261,20 +297,32 @@ class Transformed(Shape):
             raise GeometryError('Invalid rotation angle or axis.')
         object.__setattr__(self, 'axis', axis)
     @property
+    def dimension(self):
+        # The offset already has the validated dimension. Avoid revisiting child bounds.
+        return len(self.offset)
+    @property
     def matrix(self):
         a = np.deg2rad(self.angle)
-        if self.shape.dimension == 1:
+        if self.dimension == 1:
             return np.ones((1, 1))
-        if self.shape.dimension == 2:
+        if self.dimension == 2:
             return np.array(((np.cos(a), -np.sin(a)), (np.sin(a), np.cos(a))))
         v = np.array(self.axis)/np.linalg.norm(self.axis)
         k = np.array(((0, -v[2], v[1]), (v[2], 0, -v[0]), (-v[1], v[0], 0)))
         return np.eye(3)*np.cos(a)+(1-np.cos(a))*np.outer(v, v)+np.sin(a)*k
     @property
     def bounds(self):
-        b = self.shape.bounds
-        corners = np.array(list(product(*zip(b[::2], b[1::2], strict=True))))
-        p = (corners-self.center) @ self.matrix.T+self.center+self.offset
+        # Transform the original box corners through the full chain. Reboxing after
+        # each rotation can make an in-domain solid appear to cross the outer wall.
+        shape: Shape = self
+        chain = []
+        while isinstance(shape, Transformed):
+            chain.append(shape)
+            shape = shape.shape
+        b = shape.bounds
+        p = np.array(list(product(*zip(b[::2], b[1::2], strict=True))))
+        for step in reversed(chain):
+            p = (p-step.center) @ step.matrix.T+step.center+step.offset
         return tuple(v for lo, hi in zip(p.min(axis=0), p.max(axis=0), strict=True) for v in (lo, hi))
     def contains(self, *coordinates):
         arrays = np.broadcast_arrays(*coordinates)
@@ -284,5 +332,5 @@ class Transformed(Shape):
 
 
 __all__ = ['Interval', 'Rectangle', 'Circle', 'Annulus', 'Ellipse', 'Polygon',
-           'RoundedRectangle', 'Box', 'Sphere', 'Cylinder', 'Ellipsoid', 'Extrusion',
+           'RoundedRectangle', 'Box', 'Sphere', 'Cylinder', 'Ellipsoid', 'Extrusion', 'Sheet',
            'Union', 'Difference', 'Intersection', 'Transformed']
