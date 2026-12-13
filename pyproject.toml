@@ -20,7 +20,8 @@ dependencies = [
 Repository = "https://github.com/SolverNotConverging/FEM"
 
 [project.optional-dependencies]
-viewer = ["pyvista>=0.44", "pyvistaqt>=0.11", "PySide6>=6.6,<7"]
+# 6.12.0 loses references to None on Linux CPython 3.11 during repeated Qt/VTK redraws.
+viewer = ["pyvista>=0.44", "pyvistaqt>=0.11", "PySide6>=6.6,!=6.12.0,<7"]
 vtk = ["pyvista>=0.44"]
 # GPU factorization with NVIDIA cuDSS (pick the extra matching your CUDA runtime).
 cuda12 = ["cupy-cuda12x>=13.6,<15", "nvidia-cudss-cu12>=0.8,<0.9"]
@@ -34,7 +35,7 @@ pardiso = [
 fem = "fem.__main__:main"
 
 [dependency-groups]
-test = ["pytest>=8,<10", "docutils", "pyvista>=0.44", "pyvistaqt>=0.11", "PySide6>=6.6,<7"]
+test = ["pytest>=8,<10", "docutils", "pyvista>=0.44", "pyvistaqt>=0.11", "PySide6>=6.6,!=6.12.0,<7"]
 lint = ["ruff>=0.14,<1", "mypy>=1.16,<3"]
 docs = ["sphinx>=8", "myst-parser>=4"]
 dev = [{ include-group = "test" }, { include-group = "lint" }, "pandas"]
