@@ -180,6 +180,6 @@ Build the HTML docs with `uv run --group docs sphinx-build -W docs docs/_build/h
 
 ## License
 
-FEM is licensed under the [MIT + NO CLAUDE License (MITNC-1.0)](LICENSE).
+FEM is licensed under the [MIT License](LICENSE).
 Dependencies retain their own licenses. Gmsh is
 GPL-2.0-or-later and PySide6 is LGPL-3.0.
