@@ -199,7 +199,6 @@ class _Fields:
         gmsh.option.setNumber("Mesh.MeshSizeMin", floor)
         gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
         gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
-        gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 24)
 
 
 def _edge_fields(fields, domain, materials, targets, sizing, adjacency):

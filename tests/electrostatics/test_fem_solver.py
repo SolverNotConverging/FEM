@@ -37,7 +37,7 @@ def test_1d_linear_dirichlet_solution_and_field(capsys) -> None:
     result = solver.solve(backend="cpu", max_refinements=0)
     report = capsys.readouterr().err
     ndofs = result.potential_coefficients.size
-    assert "element_order=2  quadrature_order=6" in report
+    assert "element_order=2  geometry_order=2  quadrature_order=6" in report
     assert f"elements={len(mesh.elements)}  field_dofs={ndofs}  free_field_dofs={ndofs - 2}" in report
 
     x = mesh.nodes[:, 0]

@@ -308,7 +308,7 @@ Returns: the configured PML profile.
 
 .. code-block:: python
 
-    EigenfrequencySolver2D.mesh(*, max_element_size=None, element_order=1)
+    EigenfrequencySolver2D.mesh(*, max_element_size=None, element_order=1, geometry_order=2)
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -328,7 +328,12 @@ Returns: the configured PML profile.
      - ``int``
      - No
      - ``1``
-     - Finite-element polynomial order (1 or 2).
+     - Field interpolation order (1 or 2).
+   * - ``geometry_order``
+     - ``int | str``
+     - No
+     - ``2``
+     - Coordinate mapping degree, 1 (Q1), 2 (Q2, default) or 3 (Q3). Also accepts the Q labels.
 
 Returns: the initial mesh stored in ``mesh_data``.
 
@@ -798,7 +803,7 @@ Returns: the configured PML profile.
 
 .. code-block:: python
 
-    EigenfrequencySolver3D.mesh(*, max_element_size=None, element_order=1)
+    EigenfrequencySolver3D.mesh(*, max_element_size=None, element_order=1, geometry_order=2)
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -818,7 +823,12 @@ Returns: the configured PML profile.
      - ``int``
      - No
      - ``1``
-     - Finite-element polynomial order (1 or 2).
+     - Field interpolation order (1 or 2).
+   * - ``geometry_order``
+     - ``int | str``
+     - No
+     - ``2``
+     - Coordinate mapping degree, 1 (Q1), 2 (Q2, default) or 3 (Q3). Also accepts the Q labels.
 
 Returns: the initial mesh stored in ``mesh_data``.
 

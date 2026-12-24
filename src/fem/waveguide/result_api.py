@@ -132,7 +132,7 @@ def _read_case(group, dimension):
         raise PersistenceError("Archive does not contain waveguide modes of the declared dimension.")
     if mesh is not None and (not isinstance(mesh, MeshSnapshot) or len(mesh.axes) != dimension):
         raise PersistenceError("Invalid waveguide mesh snapshot.")
-    object.__setattr__(result, "_mesh_snapshot", mesh)
+    result._set_mesh_snapshot(mesh)
     return result
 
 

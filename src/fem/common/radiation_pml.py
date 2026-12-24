@@ -10,6 +10,10 @@ def extend_box(mesh, ranges, profiles, layers):
     Physical nodes and cells keep their indices. Sorting each base triangle's
     vertex IDs gives adjacent triangular prisms the same diagonal on shared faces.
     """
+    from fem.mesh.curved import with_geometry
+    from skfem import MeshTri, MeshTet
+    geometry = getattr(mesh, "geometry", None)
+    simplex = MeshTri if mesh.dim() == 2 else MeshTet
     tolerance = max(b - a for a, b in ranges) * 1e-9
     for axis, limits in enumerate(ranges):
         surface = mesh.facets[:, mesh.boundary_facets()]
@@ -33,8 +37,8 @@ def extend_box(mesh, ranges, profiles, layers):
                     cells.append(np.vstack((base[: split + 1], top[split:])))
                 base = top
                 offset += len(nodes)
-        mesh = type(mesh)(np.hstack(points), np.hstack(cells))
-    return mesh
+        mesh = simplex(np.hstack(points), np.hstack(cells))
+    return with_geometry(mesh, geometry)
 
 
 def material_diagonal(x, ranges, profiles):

@@ -26,7 +26,8 @@ solver = fem.ModeSolver2D(
 )
 solver.add_circle(center=(0, 0), radius=core_radius, material=core, name="core")
 # Use the glass wavelength to size the core and surrounding cladding.
-solver.mesh("Normal")
+# The core boundary uses Q2 by default. Try "Q1" or "Q3" at the same field order.
+solver.mesh("Normal", geometry_order="Q2")
 modes = solver.solve(num_modes=4, direction="forward", max_refinements=2, backend="auto")
 modes.save(OUTPUT_FOLDER / "results.h5")
 

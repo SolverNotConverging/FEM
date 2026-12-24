@@ -9,11 +9,8 @@ from fem.common._modal_pml import matched_subspace_overlaps, weighted_field_samp
 
 def mesh_match(coarse, fine):
     """Pair coarse centroids with the nearest finer samples, weighted by cell volume."""
-    vertices = coarse.nodes[coarse.elements]
-    weights = abs(np.linalg.det(vertices[:, 1:] - vertices[:, :1]))
-    points = fine.nodes[fine.elements].mean(axis=1)
-    nearest = cKDTree(points).query(vertices.mean(axis=1))[1]
-    return weights, nearest
+    nearest = cKDTree(fine.cell_centers).query(coarse.cell_centers)[1]
+    return coarse.cell_measures, nearest
 
 
 def frequency_changes(old, new, match, tolerance):

@@ -112,14 +112,13 @@ def draw_field_3d(plotter, result, component, quantity, *, mesh_overlay=False, m
     mesh = result.mesh_data
     if component == "Surface current":
         from fem.common.tet_hcurl import surface_vector_samples
-        centers, vectors = surface_vector_samples(mesh.coordinates[result.current_facets],
-                                                  result.surface_current_vertices)
+        centers, vectors = surface_vector_samples(mesh, result.current_facets, result.surface_current_vertices)
         values, label, title = vectors.T, "|Js| (A/m)", component
     elif result.dimension == 2:
         field, symbol = component.removesuffix(" vector").split()
         transverse = symbol == ("E" if result.polarization == "TE" else "H")
         if transverse:
-            xy = mesh.coordinates[mesh.elements].mean(axis=1)
+            xy = mesh.cell_centers
             vectors = getattr(result, f"{field.lower()}_transverse")
             values = [*vectors.T, np.zeros(len(xy))]
         else:
@@ -129,7 +128,7 @@ def draw_field_3d(plotter, result, component, quantity, *, mesh_overlay=False, m
         label = "|E| (V/m)" if symbol == "E" else "|H| (A/m)"
         title = component
     else:
-        centers = mesh.coordinates[mesh.elements].mean(axis=1)
+        centers = mesh.cell_centers
         field, symbol = component.split()
         name = field.lower() if symbol == "E" else f"{field.lower()}_h"
         values = getattr(result, name).T
@@ -150,9 +149,10 @@ def draw_field_3d(plotter, result, component, quantity, *, mesh_overlay=False, m
     if material and result.dimension == 2:
         for kind, edges in mesh.metadata.get("boundary_facets", {}).items():
             if np.asarray(edges).size:
-                xy = mesh.coordinates[np.asarray(edges)].reshape(-1, 2)
-                plotter.add_lines(np.column_stack((xy, np.zeros(len(xy)))), width=2, name=f"boundary_{kind}",
-                                  color="#b87333" if kind == "sibc" else "black")
+                from fem.common._mesh_display import edge_lines
+                lines = edge_lines(mesh.coordinates, edges, mesh.metadata.get("geometry"))
+                plotter.add_mesh(lines, line_width=2, name=f"boundary_{kind}",
+                                 color="#b87333" if kind == "sibc" else "black")
     return message, update
 
 
@@ -162,15 +162,18 @@ def draw_planar_field(ax, result, component, quantity, *, phase_deg=None):
     ax.set_title(f"{component} ({unit}) · {quantity}")
     mesh = result.mesh_data
     if symbol.endswith("t"):
-        centers = mesh.coordinates[mesh.elements].mean(axis=1)
+        centers = mesh.cell_centers
         vectors = getattr(result, f"{field.lower()}_transverse")
         return draw_vectors(ax, centers, vectors.T, mesh.coordinates, vertical_axis="y",
                             quantity=quantity, label=f"|{symbol}| ({unit})", phase_deg=phase_deg)
     phasors = getattr(result, field.lower())
+    from fem.common._mesh_display import triangulate
+    points, cells, _, phasors = triangulate(mesh.coordinates, mesh.elements, mesh.metadata.get("geometry"),
+                                            values=phasors)
     transform = {"real": np.real, "imag": np.imag, "magnitude": np.abs}[quantity]
     values = transform(phasors)
     limit = np.max(abs(phasors) if phase_deg is not None else abs(values)) or 1.
-    artist = ax.tripcolor(*mesh.coordinates.T, mesh.elements, values, shading="gouraud",
+    artist = ax.tripcolor(*points.T, cells, values, shading="gouraud",
                           vmin=0 if quantity == "magnitude" else -limit, vmax=limit,
                           cmap="viridis" if quantity == "magnitude" else "coolwarm")
     ax.set(xlabel="x (m)", ylabel="y (m)", aspect="equal")

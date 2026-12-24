@@ -19,7 +19,7 @@ from .results import AntennaResult, AntennaSweep
 
 def _restore_modes(**values):
     modes = ModeSet(**values)
-    object.__setattr__(modes, "_mesh_snapshot", modes.metadata["port_mesh"])
+    modes._set_mesh_snapshot(modes.metadata["port_mesh"])
     return modes
 
 

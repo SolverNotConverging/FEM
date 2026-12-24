@@ -117,6 +117,7 @@ def _fed_blocks():
 @pytest.mark.gmsh
 def test_impedance_faces_gap_and_sweep_replay_on_physics_mesh(tmp_path):
     project = _fed_blocks()
+    project = replace(project, settings=replace(project.settings, geometry_order=3))
     path = tmp_path / "fed.fem.json"
     save_project(project, path)
     assert load_project(path) == project
@@ -125,6 +126,7 @@ def test_impedance_faces_gap_and_sweep_replay_on_physics_mesh(tmp_path):
     assert model.gaps["Feed"][4:] == (model.shapes["A"].bounds[5], model.shapes["B"].bounds[4])
     script = tmp_path / "fed.py"
     script.write_text(python_source(project), encoding="utf-8")
+    assert "geometry_order=3" in script.read_text(encoding="utf-8")
     replay = runpy.run_path(str(script))
     assert replay["solids"] == model.shapes
     np.testing.assert_array_equal(replay["frequencies"], [7.5e9, 8e9])
@@ -132,6 +134,7 @@ def test_impedance_faces_gap_and_sweep_replay_on_physics_mesh(tmp_path):
     solver = build_solver(project)
     assert solver.frequency == replay["solver"].frequency == 8e9
     assert solver.mesh_data.info["mesh_preset"] == "extremely coarse"
+    assert solver.mesh_data.info["geometry_order"] == 3
     assert set(solver.mesh_data.metadata["face_impedance_facets"]) == {1, 2}
     assert len(solver.mesh_data.metadata["port_gap_cells"]["Feed"])
 
@@ -150,6 +153,7 @@ def test_invalid_material_boundary_port_and_sweep_are_rejected():
         replace(project, settings=replace(project.settings, sweep_stop="start")),
         replace(project, settings=replace(project.settings, sweep_points=1)),
         replace(project, settings=replace(project.settings, size="Physics:Unknown")),
+        replace(project, settings=replace(project.settings, geometry_order=4)),
         replace(project, features=(replace(project.features[0], support="B"), project.features[1])),
     ):
         with pytest.raises(ValueError):

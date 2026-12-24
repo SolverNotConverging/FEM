@@ -28,22 +28,34 @@ def _planar_overlays(ax, mesh, mesh_overlay, material, *, outline_regions=False)
         if mesh_overlay:
             ax.vlines(points[:, 0], 0, 1, transform=ax.get_xaxis_transform(), color='black', linewidth=.3, alpha=.3)
     else:
+        from ._mesh_display import sample_edges, triangulate
+        from matplotlib.collections import LineCollection
+
+        geometry = mesh.metadata.get("geometry")
         if regions is not None and outline_regions:
-            from matplotlib.collections import LineCollection
             # Leave the scalar colour map visible inside each material boundary.
             for region, colour in enumerate(colours):
                 triangles = cells[regions[0] == region, :3]
                 edges = triangles[:, [[0, 1], [1, 2], [2, 0]]].reshape(-1, 2)
                 edges, counts = np.unique(np.sort(edges, axis=1), axis=0, return_counts=True)
-                ax.add_collection(LineCollection(points[edges[counts == 1]], colors=[colour], linewidths=1.6,
-                                                 zorder=3))
+                boundary = edges[counts == 1]
+                segments = sample_edges(points, boundary, geometry) if geometry is not None else points[boundary]
+                ax.add_collection(LineCollection(segments, colors=[colour], linewidths=1.6, zorder=3))
         elif regions is not None:
             from matplotlib.colors import ListedColormap
-            ax.tripcolor(points[:, 0], points[:, 1], cells[:, :3],
-                         facecolors=regions[0].astype(float), cmap=ListedColormap(colours),
+            vertices, faces, values = points, cells[:, :3], regions[0]
+            if geometry is not None:
+                vertices, faces, owners = triangulate(points, faces, geometry)
+                values = values[owners]
+            ax.tripcolor(vertices[:, 0], vertices[:, 1], faces,
+                         facecolors=values.astype(float), cmap=ListedColormap(colours),
                          vmin=-.5, vmax=len(colours)-.5, alpha=.25, zorder=0)
         if mesh_overlay:
-            ax.triplot(points[:, 0], points[:, 1], cells[:, :3], color='black', linewidth=.3, alpha=.4)
+            if geometry is None:
+                ax.triplot(points[:, 0], points[:, 1], cells[:, :3], color='black', linewidth=.3, alpha=.4)
+            else:
+                edges = sample_edges(points, cells[:, :3], geometry)
+                ax.add_collection(LineCollection(edges, colors='black', linewidths=.3, alpha=.4))
     if regions is not None:
         from matplotlib.patches import Patch
         ax.legend(handles=[Patch(color=colour, label=label, alpha=.5)
@@ -114,7 +126,7 @@ def populate_3d(plotter: Any, mode: Any, mesh: Any, component: str, quantity: st
 
 
 def add_3d_overlays(plotter, mesh, *, mesh_overlay, material, boundary_facets=None, sample_axes=None):
-    import pyvista as pv
+    from ._mesh_display import edge_lines, exterior_faces, triangle_surface
 
     message = ""
     if mesh is not None and tuple(sample_axes or ()) == ("x",) and len(mesh.axes) == 1:
@@ -122,7 +134,8 @@ def add_3d_overlays(plotter, mesh, *, mesh_overlay, material, boundary_facets=No
     if mesh is not None and (mesh_overlay or material):
         if len(mesh.axes) < 3:
             return _planar_vector_overlays(plotter, mesh, mesh_overlay, material, axes=sample_axes)
-        grid = _tetra_grid(mesh)
+        geometry = mesh.metadata.get("geometry")
+        grid = _tetra_grid(mesh) if geometry is None else None
         if material:
             legend = []
             regions = cell_materials(mesh)
@@ -137,9 +150,17 @@ def add_3d_overlays(plotter, mesh, *, mesh_overlay, material, boundary_facets=No
                         legend.append([label, "#8c8c8c"])
                         continue  # leave the background open so the field stays visible
                     legend.append([label, _hex(colour)])
-                    cells = grid.extract_cells(np.flatnonzero(index == region))
+                    if geometry is None:
+                        cells = grid.extract_cells(np.flatnonzero(index == region))
+                    else:
+                        faces = exterior_faces(mesh.elements[index == region])
+                        cells, _ = triangle_surface(mesh.coordinates, faces, geometry)
                     plotter.add_mesh(cells, color=_hex(colour), opacity=0.35, show_edges=False)
-                plotter.add_mesh(grid.extract_surface(), style="wireframe", color="grey", opacity=0.3)
+                if geometry is None:
+                    plotter.add_mesh(grid.extract_surface(), style="wireframe", color="grey", opacity=0.3)
+                elif not mesh_overlay:
+                    skin = edge_lines(mesh.coordinates, exterior_faces(mesh.elements), geometry)
+                    plotter.add_mesh(skin, color="grey", opacity=.3)
             boundaries = (mesh.metadata.get("boundary_facets", {})
                           if boundary_facets is None else boundary_facets)
             for kind, colour in (("pec", "#666666"), ("pmc", "#9467bd"), ("sibc", "#b87333")):
@@ -149,22 +170,24 @@ def add_3d_overlays(plotter, mesh, *, mesh_overlay, material, boundary_facets=No
                 if not groups:
                     continue
                 triangles = np.concatenate(groups)
-                faces = np.column_stack((np.full(len(triangles), 3), triangles))
-                surface = pv.PolyData(np.asarray(mesh.coordinates, dtype=float), faces.ravel())
+                surface, _ = triangle_surface(mesh.coordinates, triangles, geometry)
                 plotter.add_mesh(surface, name=f"boundary_{kind}", color=colour,
                                  opacity=0.45, show_edges=False)
                 legend.append([kind.upper(), colour])
             for name, triangles in boundaries.items():
                 if name.startswith("port:"):
-                    faces = np.column_stack((np.full(len(triangles), 3), triangles))
-                    surface = pv.PolyData(mesh.coordinates, faces.ravel())
+                    surface, _ = triangle_surface(mesh.coordinates, triangles, geometry)
                     plotter.add_mesh(surface, name=name, color="teal", opacity=.7)
                     legend.append([name.removeprefix("port:"), "teal"])
             if legend:
                 plotter.add_legend(legend, bcolor="white", face="rectangle", loc="upper left",
                                    size=(0.45, 0.05 * len(legend) + 0.02))
         if mesh_overlay:
-            plotter.add_mesh(grid, style="wireframe", color="black", opacity=0.15)
+            if geometry is None:
+                plotter.add_mesh(grid, style="wireframe", color="black", opacity=0.15)
+            else:
+                lines = edge_lines(mesh.coordinates, mesh.elements, geometry)
+                plotter.add_mesh(lines, name="mesh_edges", color="black", opacity=.15)
     elif mesh is None and (mesh_overlay or material):
         message = "This result records no mesh."
     plotter.add_axes()
@@ -273,14 +296,35 @@ def _line_field_background(plotter, x, mesh, mesh_overlay, material, *, peak=Non
     return "This result records no mesh." if mesh is None and (mesh_overlay or material) else ""
 
 
+def _curved_plane_surface(mesh, axes):
+    import pyvista as pv
+    from ._mesh_display import triangulate
+
+    # Keep the original vertex numbering for nodal field interpolation.
+    points, faces, owners = triangulate(mesh.coordinates, mesh.elements, mesh.metadata["geometry"])
+    return pv.PolyData.from_regular_faces(_spatial_points(points, axes), faces), owners
+
+
+def _curved_plane_lines(mesh, axes):
+    from ._mesh_display import edge_lines
+
+    lines = edge_lines(mesh.coordinates, mesh.elements, mesh.metadata["geometry"])
+    if tuple(axes) != ("x", "y"):
+        lines.points = _spatial_points(lines.points, axes)
+    return lines
+
+
 def _planar_vector_overlays(plotter, mesh, mesh_overlay, material, *, axes=None):
     import pyvista as pv
-    points = _spatial_points(mesh.coordinates, axes or mesh.axes)
-    cells = mesh.elements
-    n = cells.shape[1]
-    cell_type = pv.CellType.LINE if n == 2 else pv.CellType.TRIANGLE
-    grid = pv.UnstructuredGrid(np.column_stack((np.full(len(cells), n), cells)).ravel(),
-                               np.full(len(cells), cell_type), points)
+    axes = axes or mesh.axes
+    curved = mesh.metadata.get("geometry") is not None
+    if not curved:
+        points = _spatial_points(mesh.coordinates, axes)
+        cells = mesh.elements
+        n = cells.shape[1]
+        cell_type = pv.CellType.LINE if n == 2 else pv.CellType.TRIANGLE
+        grid = pv.UnstructuredGrid(np.column_stack((np.full(len(cells), n), cells)).ravel(),
+                                   np.full(len(cells), cell_type), points)
     message = ""
     if material:
         regions = cell_materials(mesh)
@@ -288,23 +332,24 @@ def _planar_vector_overlays(plotter, mesh, mesh_overlay, material, *, axes=None)
             message = "This result records no material regions."
         else:
             indices, labels = regions
+            if curved:
+                grid, owners = _curved_plane_surface(mesh, axes)
+                indices = indices[owners]
             for i, (label, colour) in enumerate(zip(labels, _region_colours(labels), strict=True)):
                 plotter.add_mesh(grid.extract_cells(np.flatnonzero(indices == i)), color=_hex(colour),
                                  opacity=.25, label=label)
             plotter.add_legend()
     if mesh_overlay:
-        plotter.add_mesh(grid, style="wireframe", color="black", opacity=.25)
+        wire = _curved_plane_lines(mesh, axes) if curved else grid
+        plotter.add_mesh(wire, style="wireframe", color="black", opacity=.25)
     plotter.add_axes()
     return message
 
 
 def _tetra_grid(mesh: Any):
-    import pyvista as pv
+    from ._mesh_display import tetra_grid
 
-    cells = np.asarray(mesh.elements)[:, :4]
-    connectivity = np.hstack([np.full((len(cells), 1), 4), cells]).ravel()
-    return pv.UnstructuredGrid(connectivity, np.full(len(cells), pv.CellType.TETRA),
-                               np.asarray(mesh.coordinates, dtype=float))
+    return tetra_grid(mesh.coordinates, mesh.elements, mesh.metadata.get("geometry"))
 
 
 def add_arrows(plotter: Any, points: np.ndarray, components: list[np.ndarray], quantity: str,

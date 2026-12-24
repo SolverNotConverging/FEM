@@ -36,6 +36,9 @@ def _parts(case):
     if mesh is None:
         return
 
+    from ._mesh_display import exterior_faces, triangle_surface
+    geometry = mesh.metadata.get("geometry")
+
     def compact(cells):
         # Only referenced vertices may contribute to the bounds. The whole
         # coordinate table includes the outer wall of the absorbing layer.
@@ -57,15 +60,18 @@ def _parts(case):
     for kind, color in (("pec", "#ef9c37"), ("sibc", impedance_color), ("conductor", "#ef9c37")):
         cells = facets.get(kind)
         if cells is not None and len(cells):
-            surface = pv.PolyData.from_regular_faces(*compact(np.asarray(cells)))
+            surface, _ = triangle_surface(mesh.coordinates, cells, geometry)
             label = "Copper" if kind == "sibc" and copper else kind.upper()
             yield f"boundary_{kind}", label, surface, color
 
     palette = ("#346483", "#407d74", "#785789")
     colors = {}
     for tag, name, cells in _volume_regions(mesh):
-        points, connectivity = compact(cells)
-        grid = pv.UnstructuredGrid({pv.CellType.TETRA: connectivity}, points)
+        if geometry is None:
+            points, connectivity = compact(cells)
+            grid = pv.UnstructuredGrid({pv.CellType.TETRA: connectivity}, points)
+        else:
+            grid, _ = triangle_surface(mesh.coordinates, exterior_faces(cells), geometry)
         color = colors.setdefault(name, palette[len(colors) % len(palette)])
         yield f"dielectric:{tag}", name, grid, color
 

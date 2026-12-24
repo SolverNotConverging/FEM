@@ -153,6 +153,10 @@ Pick two corners for a brick, or the centre and rim for a cylinder. Hold
 
 1. Choose **File → Two-port waveguide**. Inspect the dimensions of the
    dielectric-filled guide in the **Parameters** table and open **Mesh**.
+   **Geometry order** controls the shape of curved edges and faces. Choose
+   Q1 (linear), Q2 (quadratic, default) or Q3 (cubic) independently of the
+   field order. The mesh preview and section views follow the curved
+   element geometry. Mesh lines mark the original element boundaries.
 2. Choose **Build mesh** (**F6**) to generate the first tetrahedral mesh.
    Choose a different preset or enter a new maximum size such as `7` mm,
    then build again. Manual presets use fractions of the longest domain side.

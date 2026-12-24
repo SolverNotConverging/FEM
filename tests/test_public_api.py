@@ -167,6 +167,7 @@ def test_every_solver_shares_one_workflow():
             assert hasattr(solver, name), (solver.__name__, name)
         mesh = inspect.signature(solver.mesh).parameters
         assert mesh["element_order"].default == 2
+        assert mesh["geometry_order"].default == 2
         assert mesh["quadrature_order"].default == 5
         solve = inspect.signature(solver.solve).parameters
         assert "backend" in solve

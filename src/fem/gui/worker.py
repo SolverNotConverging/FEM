@@ -10,7 +10,7 @@ from fem.common.contracts import mesh_snapshot
 from .project import build_solver, load_project, solve
 
 
-def mesh_signatures(points, elements, tags):
+def mesh_signatures(points, elements, tags, geometry=None):
     """Compare deterministic meshes without staging a second large array archive."""
 
     def digest(array):
@@ -23,15 +23,31 @@ def mesh_signatures(points, elements, tags):
         signature.update(array)
         return signature.hexdigest()
 
-    return digest(points), digest(elements), digest(tags)
+    geometry = geometry or {}
+    return (
+        digest(points),
+        digest(elements),
+        digest(tags),
+        digest(geometry.get("vertices")),
+        digest(geometry.get("offsets")),
+    )
 
 
 def _verify_mesh(mesh, expected):
     snapshot = mesh_snapshot(mesh)
     actual = mesh_signatures(
-        snapshot.coordinates, snapshot.elements, snapshot.metadata["element_tags"]
+        snapshot.coordinates,
+        snapshot.elements,
+        snapshot.metadata["element_tags"],
+        snapshot.metadata.get("geometry"),
     )
-    labels = ("node coordinates", "tetrahedron connectivity", "material tags")
+    labels = (
+        "node coordinates",
+        "tetrahedron connectivity",
+        "material tags",
+        "geometry vertices",
+        "geometry offsets",
+    )
     differences = [name for name, a, b in zip(labels, actual, expected, strict=True) if a != b]
     if differences:
         raise ValueError(
@@ -43,7 +59,9 @@ def _verify_mesh(mesh, expected):
 def main():
     parser = argparse.ArgumentParser(description="Run one FEM antenna workbench job")
     parser.add_argument("action", choices=("mesh", "solve", "port"))
-    parser.add_argument("--expected-mesh", nargs=3, metavar=("POINTS", "ELEMENTS", "TAGS"))
+    parser.add_argument(
+        "--expected-mesh", nargs=5, metavar=("POINTS", "ELEMENTS", "TAGS", "VERTICES", "OFFSETS")
+    )
     parser.add_argument("--port")
     parser.add_argument("--frequency", type=float)
     args = parser.parse_args()
@@ -103,6 +121,9 @@ def main():
     faces = [walls[key] for key in ("pec", "sibc") if key in walls and len(walls[key])]
     if faces:
         arrays["metal"] = np.concatenate(faces)
+    if geometry := snapshot.metadata.get("geometry"):
+        arrays["geometry_vertices"] = geometry["vertices"]
+        arrays["geometry_offsets"] = geometry["offsets"]
     np.savez("mesh.npz", **arrays)
 
 

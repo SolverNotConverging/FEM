@@ -80,9 +80,10 @@ def physical_quadrature(solver, result):
     if fields.metadata.get("sampling") == "element-quadrature":
         weights = abs(solver.system.basis.dx).ravel()
     else:
-        mesh = solver.mesh_data.mesh
-        vertices = mesh.p[:, mesh.t].transpose(2, 1, 0)
-        weights = abs(np.linalg.det(vertices[:, 1:] - vertices[:, :1]))
+        # Automatic PML trials precede the result snapshot. Both polarizations
+        # of a periodic solve share this physical mesh and its cell measures.
+        from fem.mesh.curved import cell_measures
+        weights = cell_measures(solver.mesh_data.mesh)
     return physical, weights
 
 

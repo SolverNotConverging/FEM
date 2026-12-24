@@ -383,7 +383,7 @@ def render_script(project, model, options, conductors):
                 '            parser.error("Choose a positive, finite port frequency.")',
             )
         )
-    lines.append(f"    solver.mesh({size}, element_order={settings.order})")
+    lines.append(f"    solver.mesh({size}, element_order={settings.order}, geometry_order={settings.geometry_order})")
     if waveguides:
         lines.extend(
             (

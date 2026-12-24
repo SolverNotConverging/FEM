@@ -73,7 +73,7 @@ def test_explicit_mesh_settings_survive_refinement_and_edit():
     assert report["effective_max_element_size"] == 0.1
     solver.add_circle(center=(0.5, 0.5), radius=0.2, material=fem.Material(epsilon=12))
     edited = solver.solve(num_modes=1, backend="cpu")
-    assert edited.solve_info["mesh_settings"] == dict(max_element_size=0.2, element_order=2)
+    assert edited.solve_info["mesh_settings"] == dict(max_element_size=0.2, element_order=2, geometry_order=2)
     assert edited.solve_info["effective_max_element_size"] == 0.2
     assert edited.mesh_data.info["element_order"] == 2
 

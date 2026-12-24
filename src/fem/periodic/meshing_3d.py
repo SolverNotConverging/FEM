@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Mapping
 from fem.mesh.gmsh_session import gmsh_session
+from fem.mesh.curved import attach_geometry, read_geometry, retry_curved_mesh
+from fem.common.discretization import geometry_degree
 
 from fem.mesh.periodic_traces import periodic_edge_pairs
 import numpy as np
@@ -28,6 +30,7 @@ class MeshInfo3D:
     maximum_edge: float
     requested_maximum_edge: float
     element_order: int = 1
+    geometry_order: int = 2
     material_aware: bool = True
     refinement_regions: int = 0
 
@@ -302,7 +305,7 @@ def _pair_surfaces(gmsh, geometry, partition, widths, scale, periodic_axes, labe
 
 
 def _generate_tetrahedra(gmsh, geometry, partition, surface_groups, *, scale, maximum,
-                         material_aware, refinement_scale, adaptive_sizes, geometry_tolerance):
+                         material_aware, refinement_scale, adaptive_sizes, geometry_tolerance, _curve_density):
     """Combine material, conductor and adaptive sizing before tetrahedralization."""
     memberships, solve_set = partition.memberships, partition.solve_set
     xmin, ymin, zmin = geometry.x_span[0], geometry.y_span[0], geometry.z_span[0]
@@ -381,7 +384,7 @@ def _generate_tetrahedra(gmsh, geometry, partition, surface_groups, *, scale, ma
     gmsh.option.setNumber("Mesh.MeshSizeMin", 1e-12)
     gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
     gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
-    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 24)
+    gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", _curve_density)
     gmsh.model.mesh.setSize(gmsh.model.getEntities(0), maximum * scale)
     gmsh.model.mesh.generate(3)
 
@@ -475,11 +478,14 @@ def _read_connectivity(gmsh, geometry, partition, surface_groups, periodic_surfa
     return points, tetrahedra, material_tags, periodic_node_pairs, boundary_node_facets
 
 
+@retry_curved_mesh
 def discretize_3d(
     geometry: GeometryModel3D,
     *,
     adaptive_sizes=None,
+    geometry_order: int | str = 2,
     geometry_tolerance: float | None = None,
+    _curve_density: int = 24,
     max_element_size: float | None = None,
     wavelength_elements: int = 8,
     preset: str | None = None,
@@ -489,7 +495,7 @@ def discretize_3d(
     _refinement_scale: float = 1.0,
     periodic_axes=None,
 ) -> PeriodicMesh3D:
-    """Generate a first-order tetrahedral mesh with matching ``z`` faces."""
+    """Generate a conforming tetrahedral mesh with matching ``z`` faces."""
 
     label_axes = periodic_axes is not None
     if periodic_axes is None:
@@ -531,6 +537,7 @@ def discretize_3d(
         raise MeshError("Gmsh could not be imported for periodic 3D meshing.") from exc
 
     scale = 1.0 / reference
+    geometry_order = geometry_degree(geometry_order)
     with gmsh_session(gmsh) as occ:
         try:
             partition = _partition_cell(gmsh, occ, geometry, scale)
@@ -540,11 +547,12 @@ def discretize_3d(
             _generate_tetrahedra(
                 gmsh, geometry, partition, surface_groups, scale=scale, maximum=maximum,
                 material_aware=material_aware, refinement_scale=refinement_scale,
-                adaptive_sizes=adaptive_sizes, geometry_tolerance=geometry_tolerance,
+                adaptive_sizes=adaptive_sizes, geometry_tolerance=geometry_tolerance, _curve_density=_curve_density,
             )
             points, tetrahedra, material_tags, periodic_node_pairs, boundary_node_facets = (
                 _read_connectivity(gmsh, geometry, partition, surface_groups, pairs, scale, reference)
             )
+            controls = read_geometry(gmsh, 3, geometry_order, (xmin, ymin, zmin), scale)
         except MeshError:
             raise
         except Exception as exc:
@@ -568,6 +576,7 @@ def discretize_3d(
             for name, group in boundary_node_facets.items()
         }
     mesh = MeshTet(points.T, tetrahedra.T, sort_t=(element_order == 2))
+    mesh = attach_geometry(mesh, controls)
     edge_nodes = np.asarray(mesh.edges.T, dtype=np.int64)
     edge_pairs = periodic_edge_pairs(edge_nodes, periodic_node_pairs)
     boundary_indices = np.asarray(mesh.boundary_facets(), dtype=np.int64)
@@ -616,6 +625,7 @@ def discretize_3d(
             maximum_edge=hmax,
             requested_maximum_edge=maximum,
             element_order=element_order,
+            geometry_order=geometry_order,
             material_aware=bool(material_aware),
             refinement_regions=len(geometry.refinements),
         ),

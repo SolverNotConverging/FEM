@@ -9,6 +9,8 @@ from numpy.typing import NDArray
 from skfem import MeshLine, MeshTri
 
 from fem.mesh.gmsh_session import gmsh_session
+from fem.mesh.curved import attach_geometry, read_geometry, retry_curved_mesh
+from fem.common.discretization import geometry_degree
 
 from ._mesh_domain import PlanarDomain, build_domain
 from ._mesh_sizing import apply_sizing, validate_sizing
@@ -28,6 +30,7 @@ class MeshInfo:
     interface_refinement: float | None = None
     boundary_refinement: float | None = None
     refinement_regions: int = 0
+    geometry_order: int = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -68,6 +71,7 @@ def discretize_1d(
     resolution: int | None = None,
     max_element_size: float | None = None,
     element_order: int = 1,
+    geometry_order: int | str = 2,
     vacuum_wavenumber: float | None = None,
     wavelength_elements: int = 10,
     material_aware: bool = True,
@@ -190,6 +194,7 @@ def discretize_1d(
         nodes=coordinates,
         info=MeshInfo(
             nodes=coordinates.size,
+            geometry_order=geometry_degree(geometry_order),
             elements=coordinates.size - 1,
             minimum_edge=float(edges.min()),
             maximum_edge=float(edges.max()),
@@ -275,10 +280,13 @@ def _facet_tags(mesh, boundary_edges, outer_boundary):
     return {name: np.asarray(values, dtype=np.int64) for name, values in kinds.items()}
 
 
+@retry_curved_mesh
 def discretize_2d(
     geometry: GeometryModel2D,
     *,
+    geometry_order: int | str = 2,
     geometry_tolerance: float | None = None,
+    _curve_density: int = 24,
     adaptive_sizes=None,
     max_element_size: float | None = None,
     resolution: tuple[int, int] | None = None,
@@ -322,12 +330,14 @@ def discretize_2d(
 
     origin = (geometry.x_span[0], geometry.y_span[0])
     scale = 1.0 / max(width, height)
+    geometry_order = geometry_degree(geometry_order)
     with gmsh_session(gmsh):
         try:
             domain = build_domain(gmsh, geometry, origin, scale)
             apply_sizing(gmsh, geometry, domain, sizing, origin=origin, scale=scale,
                          geometry_tolerance=geometry_tolerance, adaptive_sizes=adaptive_sizes)
             # Delaunay handles large gradients in the distance fields.
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", _curve_density)
             gmsh.option.setNumber("Mesh.Algorithm", 5)
             gmsh.model.mesh.generate(2)
             if adaptive_sizes is not None:
@@ -335,12 +345,13 @@ def discretize_2d(
 
                 adapt_cad_interiors(gmsh, 2, adaptive_sizes, origin, scale)
             points, triangles, material_tags, boundary_edges = _extract_mesh(gmsh, domain, origin, scale)
+            controls = read_geometry(gmsh, 2, geometry_order, origin, scale)
         except MeshError:
             raise
         except Exception as exc:
             raise MeshError(f"Gmsh failed to generate the FEM mode mesh: {exc}") from exc
 
-    mesh = MeshTri(points.T, triangles.T)
+    mesh = attach_geometry(MeshTri(points.T, triangles.T), controls)
     hmin, hmax = _edge_extrema(points, triangles)
     return FEMMesh2D(
         mesh=mesh,
@@ -358,6 +369,7 @@ def discretize_2d(
             interface_refinement=sizing.interface_factor,
             boundary_refinement=sizing.boundary_factor,
             refinement_regions=len(geometry.refinements),
+            geometry_order=geometry_order,
         ),
         geometry_revision=geometry.revision,
     )

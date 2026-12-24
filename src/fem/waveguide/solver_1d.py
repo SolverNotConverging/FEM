@@ -178,6 +178,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
         wavelength_elements: int = 4,
         material_aware: bool = True,
         element_order: int = 2,
+        geometry_order: int | str = 2,
         quadrature_order: int = DEFAULT_QUADRATURE_ORDER,
     ) -> FEMMesh1D:
         """Create an interface-conforming line mesh.
@@ -205,6 +206,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
             resolution=resolution,
             max_element_size=max_element_size,
             element_order=element_order,
+            geometry_order=geometry_order,
             vacuum_wavenumber=self.k0,
             wavelength_elements=wavelength_count,
             material_aware=bool(material_aware),
@@ -218,6 +220,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
             "wavelength_elements": wavelength_count,
             "material_aware": bool(material_aware),
             "element_order": element_order,
+            "geometry_order": mesh.info.geometry_order,
             "quadrature_order": quadrature,
         }
         self._clear_result_views()
@@ -263,6 +266,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
             wavelength_elements=wavelength_elements,
             material_aware=bool(settings["material_aware"]),
             element_order=int(settings["element_order"]),
+            geometry_order=settings["geometry_order"],
             quadrature_order=int(settings["quadrature_order"]),
         )
 
@@ -862,6 +866,7 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
                 "methods": methods,
                 "ndofs": field_dofs,
                 "element_order": self.mesh_data.info.element_order,
+                "geometry_order": self.mesh_data.info.geometry_order,
                 "residual_tolerance": residual_limit,
                 "mode_diagnostics": tuple(c.diagnostics for c in selected),
                 "rejected_candidates": tuple(rejected),
@@ -894,9 +899,9 @@ class ModeSolver1D(WaveguideScene1D, ModalSolverMixin):
             )
         return solution
 
-    def mesh(self, preset: str | None=None, *, max_element_size: float | None=None, resolution: int | None=None, wavelength_elements: int | None=None, material_aware: bool=True, element_order: int=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
+    def mesh(self, preset: str | None=None, *, max_element_size: float | None=None, resolution: int | None=None, wavelength_elements: int | None=None, material_aware: bool=True, element_order: int=2, geometry_order: int | str=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
         """Build the initial mesh; solve() may subsequently refine it."""
-        settings = {'max_element_size': max_element_size, 'resolution': resolution, 'wavelength_elements': wavelength_elements, 'material_aware': material_aware, 'element_order': element_order, 'quadrature_order': quadrature_order}
+        settings = {'max_element_size': max_element_size, 'resolution': resolution, 'wavelength_elements': wavelength_elements, 'material_aware': material_aware, 'element_order': element_order, 'geometry_order': geometry_order, 'quadrature_order': quadrature_order}
         return self._initial_mesh(preset, settings)
 
     _physical_axes = ('x',)

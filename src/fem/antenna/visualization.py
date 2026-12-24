@@ -97,12 +97,12 @@ def _phase_vectors(plotter, case, component, quantity, phase_deg):
     else:
         cells, phasors, label = case.current_facets, case.surface_current, "|Js| (A/m)"
     vertices = case.mesh_data.coordinates[cells]
-    points = vertices.mean(axis=1)
+    points = vertices.mean(axis=1) if component == "Surface current" else case.mesh_data.cell_centers
     if component == "Surface current" and case.surface_current_vertices is not None:
         # Sample inside each face so adjacent sides of a sharp edge retain
         # distinct arrows even at coincident mesh vertices.
         from fem.common.tet_hcurl import surface_vector_samples
-        points, phasors = surface_vector_samples(vertices, case.surface_current_vertices)
+        points, phasors = surface_vector_samples(case.mesh_data, cells, case.surface_current_vertices)
     return phase_glyphs(plotter, points, phasors, quantity, phase_deg, label=label, name="antenna_vectors")
 
 
@@ -116,8 +116,8 @@ def draw_3d(
     if component in VECTOR_FIELDS:
         if component == "Surface current":
             cells = case.current_facets
-            faces = np.column_stack((np.full(len(cells), 3), cells))
-            skin = pv.PolyData(case.mesh_data.coordinates, faces.ravel()).clean()
+            from fem.common._mesh_display import triangle_surface
+            skin, _ = triangle_surface(case.mesh_data.coordinates, cells, case.mesh_data.metadata.get("geometry"))
             plotter.add_mesh(skin, color="silver", opacity=0.22)
         update_phase = _phase_vectors(plotter, case, component, quantity, phase_deg)
         message = add_3d_overlays(

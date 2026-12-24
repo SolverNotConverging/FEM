@@ -18,7 +18,7 @@ from fem.common.arrays import readonly
 def sample_geometry(mesh):
     """Immutable, shared cell-center sampling geometry for a mode set or sweep."""
     return dict(
-        coordinates=readonly(mesh.nodes[mesh.elements].mean(axis=1), float, "centers"),
+        coordinates=readonly(mesh.cell_centers, float, "centers"),
         mesh_points=readonly(mesh.nodes, float, "mesh points"),
         mesh_cells=readonly(mesh.elements, np.int64, "mesh cells"),
         sample_element_indices=readonly(np.arange(len(mesh.elements)), np.int64, "sample owners"),
@@ -65,6 +65,9 @@ class EigenfrequencyModes(ModeLookup, Sequence):
         if tracking is not None:
             object.__setattr__(self, "modes", tuple(
                 replace(mode, metadata=row) for mode, row in zip(self.modes, tracking, strict=True)))
+
+        for mode in self.modes:
+            object.__setattr__(mode, "_mesh_snapshot", self.mesh_data)
 
     @property
     def metadata(self):

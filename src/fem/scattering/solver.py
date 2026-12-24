@@ -111,7 +111,7 @@ class _PlaneWaveSolver(RadiationBoxSolver):
         self.mesh_data = self.result = self._mesh = None
 
     def mesh(self, preset: str | None=None, *, max_element_size=None, wavelength_elements=None, element_order=2,
-             quadrature_order=DEFAULT_QUADRATURE_ORDER, geometry_tolerance=None, resolve_skin_depth=False):
+             geometry_order: int | str=2, quadrature_order=DEFAULT_QUADRATURE_ORDER, geometry_tolerance=None, resolve_skin_depth=False):
         """Build a conforming triangular or tetrahedral mesh with a target size in metres."""
         element_order, quadrature_order = field_orders(
             self._default_element_order if element_order is None else element_order,
@@ -128,11 +128,13 @@ class _PlaneWaveSolver(RadiationBoxSolver):
             self._physical_ranges(self._pml_profiles), self._regions, size,
             interior_box=self._surface, refinements=self._refinements, adaptive_sizes=self._adaptive_sizes,
             material_aware=material_aware, cad_point_size=size if preset else None, wavelength=self.wavelength,
+            geometry_order=geometry_order,
             geometry_tolerance=size / 64 if preset and geometry_tolerance is None else geometry_tolerance,
             resolve_skin_depth=resolve_skin_depth)
         snapshot = replace(snapshot, info={**snapshot.info, "mesh_preset": preset})
         self._attach_pml(physical, snapshot, faces, element_order, quadrature_order)
-        self._physics_mesh_options = dict(geometry_tolerance=geometry_tolerance, resolve_skin_depth=resolve_skin_depth)
+        self._physics_mesh_options = dict(geometry_order=snapshot.info["geometry_order"], geometry_tolerance=geometry_tolerance,
+                                          resolve_skin_depth=resolve_skin_depth)
         self._mesh_auto_materials = material_aware
         self._wavelength_elements = wavelength_elements
         self._mesh_preset = preset
@@ -223,7 +225,7 @@ class _PlaneWaveSolver(RadiationBoxSolver):
             else:
                 fixed = basis.get_dofs(facets=facets).all()
                 prescribed.extend(fixed)
-                if vector and order == 2:
+                if vector and (order == 2 or not mesh.affine):
                     pec_traces.append(facets)
                 elif vector:
                     # Nedelec coefficients are line integrals along oriented mesh edges.
@@ -284,7 +286,7 @@ class _PlaneWaveSolver(RadiationBoxSolver):
                            quadrature=(np.full((3, 1), .25), np.array([1 / 6])), disable_doflocs=True)
             field = sample.interpolate(coeff)
             scattered = np.asarray(field)[:, :, 0].T.copy()
-            centers = self.mesh_data.coordinates[self.mesh_data.elements].mean(axis=1).T
+            centers = sample.global_coordinates()[:, :, 0]
             incoming = phase(centers)[:, None] * self.electric_vector
             # Faraday's law applies to total E with the local permeability.
             # The incident plane wave is defined in vacuum throughout the mesh.
@@ -308,20 +310,24 @@ class _PlaneWaveSolver(RadiationBoxSolver):
             incident_transverse = transverse(incident_derivative(samples.global_coordinates()))
             scattered_transverse = (a * transverse(samples.interpolate(coeff).grad)
                                     + (a - 1) * incident_transverse)
-        current_facets = current_vertices = None
+        current_facets = current_vertices = mean_current = None
         if vector and self._faces:
             conductors = np.unique(np.concatenate(list(self._faces.values())))
             current_facets = mesh.facets[:, conductors].T
-            current_vertices = conductor_current(basis, coeff, mu, k, conductors, incident_derivative)
+            mean_current, current_vertices = conductor_current(
+                basis, coeff, mu, k, conductors, quadrature, incident_derivative
+            )
         self.result = ScatteringResult(self.frequency, self.polarization, self.direction.copy(),
                                        self.mesh_data, incoming, scattered, positions, current,
                                        moment, {"backend": selected, "ndofs": basis.N,
                                                 "element_order": order, "quadrature_order": quadrature,
+                                                "geometry_order": self.mesh_data.info["geometry_order"],
                                                 "requested_backend": str(request), **plan.diagnostics(),
                                                 "linear_backward_errors": errors,
                                                 "electric_vector": self.electric_vector.copy() if vector else None,
                                                 "method": DIRECT_SOLVE_METHODS[selected] if has_load else "zero-load"},
                                        current_facets=current_facets, surface_current_vertices=current_vertices,
+                                       surface_current=mean_current,
                                        incident_transverse=incident_transverse, scattered_transverse=scattered_transverse,
                                        scattered_h=scattered_h)
         return self.result

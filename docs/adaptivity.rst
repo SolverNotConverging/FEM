@@ -47,8 +47,10 @@ supplies a fresh constraint map.
 Manual refinement and failed-eigensolve recovery scale the local sizes on
 the current mesh, including regions refined in previous passes.
 
-Where supported, ``mesh(geometry_tolerance=...)`` sets the chord-sagitta
-target in metres. The family mesh API lists the settings and defaults.
+Each remesh retains the selected ``geometry_order`` and rebuilds the curved
+edges and faces from the CAD geometry. Q2 is the default. Where supported,
+``mesh(geometry_tolerance=...)`` sets the chord-sagitta target in metres
+for the underlying corner mesh. The family mesh API lists the settings and defaults.
 In periodic 2D, ``pml_layers`` sets the number of normal subdivisions per
 absorbing layer (default three).
 

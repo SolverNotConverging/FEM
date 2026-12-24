@@ -115,7 +115,7 @@ Key API
      - ``geometry``, ``density``, ``name=None``
      - Assign volume space charge density (C/m³) to a dielectric handle or shape.
    * - ``mesh``
-     - ``max_element_size=None``, ``element_order=2``, ``quadrature_order=5``,
+     - ``max_element_size=None``, ``element_order=2``, ``geometry_order=2``, ``quadrature_order=5``,
        ``material_aware=True``, ``interface_refinement=0.7``,
        ``boundary_refinement=0.5``
      - Generate the initial conforming mesh. Use ``element_order=1`` for linear

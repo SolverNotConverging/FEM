@@ -9,6 +9,18 @@ import numpy as np
 from .results import PeriodicMode
 
 
+def _draw_mesh(ax, mode):
+    points, cells = mode.fields.mesh_points, mode.fields.mesh_cells
+    if mode._mesh_geometry is None:
+        ax.triplot(*points.T, cells, color="black", linewidth=.25, alpha=.45)
+        return
+    from matplotlib.collections import LineCollection
+    from fem.common._mesh_display import sample_edges
+
+    lines = sample_edges(points, cells, mode._mesh_geometry)
+    ax.add_collection(LineCollection(lines, color="black", linewidth=.25, alpha=.45))
+
+
 def visualize(
     mode: PeriodicMode,
     component: str = "Ey",
@@ -37,8 +49,7 @@ def visualize(
             _, ax = plt.subplots()
         draw_mode_vectors(ax, mode, component, quantity, axes="xz", cmap=cmap, colorbar=colorbar)
         if show_mesh:
-            ax.triplot(*mode.fields.mesh_points.T, mode.fields.mesh_cells,
-                       color="black", linewidth=.25, alpha=.45)
+            _draw_mesh(ax, mode)
         if show:
             plt.show()
         return ax.figure, ax
@@ -78,6 +89,16 @@ def visualize(
             cmap=cmap,
             s=14,
         )
+        if show_mesh:
+            from mpl_toolkits.mplot3d.art3d import Line3DCollection
+            from fem.common._mesh_display import sample_edges
+
+            cells = mode.fields.mesh_cells
+            if slice_axis is not None:
+                cells = cells[np.unique(mode.fields.sample_element_indices[selected])]
+            lines = sample_edges(mode.fields.mesh_points, cells, mode._mesh_geometry)
+            ax.add_collection3d(Line3DCollection(lines, color="black", linewidth=.25, alpha=.25))
+            ax.auto_scale_xyz(*lines.reshape(-1, 3).T)
         ax.set_xlabel("x (m)")
         ax.set_ylabel("y (m)")
         ax.set_zlabel("z (m)")
@@ -101,10 +122,15 @@ def visualize(
     counts = np.bincount(owners, minlength=element_count)
     cell_values = sums / np.maximum(counts, 1)
     points = mode.fields.mesh_points
-    triangulation = mtri.Triangulation(points[:, 0], points[:, 1], mode.fields.mesh_cells)
+    cells = mode.fields.mesh_cells
+    if mode._mesh_geometry is not None:
+        from fem.common._mesh_display import triangulate
+        points, cells, parents = triangulate(points, cells, mode._mesh_geometry)
+        cell_values = cell_values[parents]
+    triangulation = mtri.Triangulation(points[:, 0], points[:, 1], cells)
     artist = ax.tripcolor(triangulation, facecolors=cell_values, shading="flat", cmap=cmap)
     if show_mesh:
-        ax.triplot(triangulation, color="black", linewidth=0.25, alpha=0.45)
+        _draw_mesh(ax, mode)
     ax.set_xlabel("x (m)")
     ax.set_ylabel("z (m)")
     ax.set_aspect("equal", adjustable="box")

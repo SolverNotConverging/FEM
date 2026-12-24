@@ -32,9 +32,7 @@ def _mask(solver, case):
 def _samples(solver, case, reference=None):
     """Compare Bloch-periodic parts on k paths and physical waves on frequency paths."""
     if hasattr(case, "kpoint"):
-        mesh = case.mesh_data
-        vertices = mesh.nodes[mesh.elements]
-        weights = abs(np.linalg.det(vertices[:, 1:] - vertices[:, :1]))
+        weights = case.mesh_data.cell_measures
         physical = _mask(solver, case)
     else:
         physical, weights = physical_quadrature(solver, case)
@@ -178,7 +176,7 @@ def _publish(case, records, next_id):
         modes=tuple(modes),
         metadata={**case.metadata, "mode_tracking": tuple(records), "next_mode_id": next_id},
     )
-    object.__setattr__(result, "_mesh_snapshot", case.mesh_data)
+    result._set_mesh_snapshot(case.mesh_data)
     return result
 
 

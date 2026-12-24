@@ -160,6 +160,7 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
     def _mesh_impl(
         self,
         *,
+        geometry_order: int | str = 2,
         geometry_tolerance: float | None = None,
         adaptive_sizes=None,
         max_element_size: float | None = None,
@@ -191,6 +192,7 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
         mesh_data = discretize_periodic_2d(
             self.geometry,
             adaptive_sizes=adaptive_sizes,
+            geometry_order=geometry_order,
             geometry_tolerance=geometry_tolerance,
             max_element_size=maximum,
             element_order=order,
@@ -207,6 +209,7 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
         self._discretized_revision = self.geometry.revision
         self._discretization_settings = {
             "max_element_size": maximum,
+            "geometry_order": geometry_order,
             "geometry_tolerance": geometry_tolerance,
             "pml_layers": pml_layers,
             "element_order": order,
@@ -243,6 +246,7 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
         return self._mesh_impl(
             adaptive_sizes=refined_size_targets(self.mesh_data, refinement, pairs),
             max_element_size=float(self._discretization_settings["max_element_size"]) / refinement,
+            geometry_order=self._discretization_settings["geometry_order"],
             geometry_tolerance=self._discretization_settings["geometry_tolerance"],
             pml_layers=self._discretization_settings["pml_layers"],
             element_order=int(self._discretization_settings["element_order"]),
@@ -333,13 +337,12 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
     ) -> tuple[FloatArray, ComplexArray, ComplexArray, ComplexArray, FloatArray]:
         """Reconstruct one complex E/H sample at every triangle barycentre."""
 
-        cells = np.asarray(system.mesh_data.mesh.t.T, dtype=np.int64)
         center = Basis(system.basis.mesh, system.basis.elem, dofs=system.basis.dofs,
                        quadrature=(np.full((2, 1), 1/3), np.array([.5])))
         sample = center.interpolate(full)
         primary = np.asarray(sample)[:, 0]
         gradient = sample.grad[:, :, 0].T
-        coordinates = np.asarray(system.mesh_data.nodes[cells].mean(axis=1), dtype=np.float64)
+        coordinates = np.asarray(center.global_coordinates()[:, :, 0].T / self.k0, dtype=np.float64)
         transformed_epsilon, transformed_mu = evaluate_material(
             system.material_at,
             coordinates[:, 0],
@@ -430,6 +433,7 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
                 "cell_mu_r": cell_mu,
                 "cell_pml_fraction": cell_pml_fraction,
                 "element_order": self.mesh_data.info.element_order,
+                "geometry_order": self.mesh_data.info.geometry_order,
                 "mesh_element_tags": self.mesh_data.element_tags,
                 "periodic_node_pairs": np.column_stack(
                     (self.mesh_data.slave_nodes, self.mesh_data.master_nodes)
@@ -638,6 +642,7 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
                 "brillouin_zone": selection.brillouin_zone,
                 "geometry_revision": self.geometry.revision,
                 "element_order": self.mesh_data.info.element_order,
+                "geometry_order": self.mesh_data.info.geometry_order,
                 "mesh_element_tags": self.mesh_data.element_tags,
                 "periodic_node_pairs": np.column_stack(
                     (self.mesh_data.slave_nodes, self.mesh_data.master_nodes)
@@ -663,9 +668,9 @@ class PeriodicModeSolver2D(PeriodicScene2D, ModalSolverMixin):
             setattr(self, component, np.stack([mode.component(component) for mode in result]))
         return result
 
-    def mesh(self, preset: str | None=None, *, geometry_tolerance: float | None=None, pml_layers: int=3, max_element_size: float | None=None, resolution: tuple[int, int] | None=None, wavelength_elements: int | None=None, element_order: int=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
+    def mesh(self, preset: str | None=None, *, geometry_tolerance: float | None=None, pml_layers: int=3, max_element_size: float | None=None, resolution: tuple[int, int] | None=None, wavelength_elements: int | None=None, element_order: int=2, geometry_order: int | str=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
         """Build the initial mesh; solve() may subsequently refine it."""
-        settings = {'geometry_tolerance': geometry_tolerance, 'pml_layers': pml_layers, 'max_element_size': max_element_size, 'resolution': resolution, 'wavelength_elements': wavelength_elements, 'element_order': element_order, 'quadrature_order': quadrature_order}
+        settings = {'geometry_order': geometry_order, 'geometry_tolerance': geometry_tolerance, 'pml_layers': pml_layers, 'max_element_size': max_element_size, 'resolution': resolution, 'wavelength_elements': wavelength_elements, 'element_order': element_order, 'quadrature_order': quadrature_order}
         return self._initial_mesh(preset, settings)
 
     _physical_axes = ('x', 'z')

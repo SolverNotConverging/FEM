@@ -611,7 +611,7 @@ class ModeSet(ModeLookup, ResultMixin, Sequence[Mode]):
             backend=self.backend,
             metadata=metadata,
         )
-        object.__setattr__(result, "_mesh_snapshot", self.mesh_data)
+        result._set_mesh_snapshot(self.mesh_data)
         return result
 
 

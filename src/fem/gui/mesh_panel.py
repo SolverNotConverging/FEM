@@ -52,8 +52,8 @@ def _heading(text):
 class MeshPanel(W.QFrame):
     """The selected row is a preview. Only an explicit choice changes the study."""
 
-    build_requested = Signal(str, int, int)
-    choose_requested = Signal(str, int, int)
+    build_requested = Signal(str, int, int, int)
+    choose_requested = Signal(str, int, int, int)
     inspect_requested = Signal()
     removed = Signal()
 
@@ -92,6 +92,10 @@ class MeshPanel(W.QFrame):
         self.size_edit.setToolTip("Enter a length in mm or an expression such as width / 6.")
         self.order = W.QComboBox()
         self.order.addItems(["Linear (1)", "Quadratic (2)"])
+        self.geometry_order = W.QComboBox()
+        self.geometry_order.addItems(["Q1 (linear)", "Q2 (quadratic)", "Q3 (cubic)"])
+        self.geometry_order.setCurrentIndex(1)
+        self.geometry_order.setToolTip("Sets the shape of curved edges and faces independently of the field order.")
         self.refinements = W.QSpinBox()
         self.refinements.setRange(0, 2**31 - 1)
         self.refinements.setToolTip(
@@ -102,7 +106,8 @@ class MeshPanel(W.QFrame):
         form.addRow("Frequency", self.frequency)
         form.addRow("Size preset", self.preset)
         form.addRow("Max. size (mm)", self.size_edit)
-        form.addRow("Element order", self.order)
+        form.addRow("Field order", self.order)
+        form.addRow("Geometry order", self.geometry_order)
         form.addRow("Max. refinements", self.refinements)
         self.note = W.QLabel()
         self.note.setWordWrap(True)
@@ -179,12 +184,13 @@ class MeshPanel(W.QFrame):
         self.size_edit.textEdited.connect(lambda: self.preset.setCurrentIndex(0))
         self.size_edit.textChanged.connect(self._buttons)
         self.order.currentIndexChanged.connect(self._buttons)
+        self.geometry_order.currentIndexChanged.connect(self._buttons)
         self.refinements.valueChanged.connect(self._buttons)
         self._sizing_changed()
 
     @property
     def options(self):
-        return tuple((size, order, c.mesh) for (size, order), c in self._candidates.items())
+        return tuple((*key, c.mesh) for key, c in self._candidates.items())
 
     @property
     def active(self):
@@ -203,7 +209,7 @@ class MeshPanel(W.QFrame):
     def sync(self, project, resolved=None):
         """Restore the study selection, retaining alternatives for the same model."""
         s = project.settings
-        self._study = (s.size, s.order)
+        self._study = (s.size, s.order, s.geometry_order)
         self._refinements = s.refinements
         self.refinements.setValue(s.refinements)
         # Both fixed and automatic PMLs expose the actual outer box in metres.
@@ -228,7 +234,7 @@ class MeshPanel(W.QFrame):
     def add(self, project, result, *, activate=True):
         """Cache an initial mesh and inspect it, optionally making it the study choice."""
         s = project.settings
-        key = (s.size, s.order)
+        key = (s.size, s.order, s.geometry_order)
         self._candidates[key] = _measure(result)
         if activate:
             self.sync(project)
@@ -259,12 +265,12 @@ class MeshPanel(W.QFrame):
         rows = []
         current = -1
         for i, (key, candidate) in enumerate(self._candidates.items()):
-            size, order = key
+            size, order, geometry = key
             if key == (selection or self._study):
                 current = i
             marker = "✓ " if key == self._study else ""
             rows.append(
-                (marker + mesh_size_label(size), str(order), f"{len(candidate.mesh.elements):,}")
+                (marker + mesh_size_label(size), f"P{order} Q{geometry}", f"{len(candidate.mesh.elements):,}")
             )
         with QSignalBlocker(self.table):
             fill_table(self.table, rows)
@@ -276,13 +282,13 @@ class MeshPanel(W.QFrame):
                     font.setBold(key == self._study)
                     item.setFont(font)
                     status = "Study mesh" if key == self._study else "Preview"
-                    item.setToolTip(f"{status} · {mesh_size_label(key[0])} · order {key[1]}")
+                    item.setToolTip(f"{status} · {mesh_size_label(key[0])} · P{key[1]} Q{key[2]}")
             self.table.setCurrentCell(current, 0)
         self._show(current)
 
     def _show(self, row):
         self._selected = list(self._candidates)[row] if row >= 0 else None
-        size, order = self._selected or self._study
+        size, order, geometry = self._selected or self._study
         physics = size.startswith("Physics:")
         if physics:
             self.physics_preset.setCurrentText(size.removeprefix("Physics:"))
@@ -290,6 +296,7 @@ class MeshPanel(W.QFrame):
             self.size_edit.setText(size)
         self.sizing.setCurrentIndex(int(physics))
         self.order.setCurrentIndex(order - 1)
+        self.geometry_order.setCurrentIndex(geometry - 1)
         self.preset.setCurrentIndex(max(0, self.preset.findData(self.size_edit.text())))
         candidate = self._candidates.get(self._selected)
         if candidate:
@@ -324,7 +331,7 @@ class MeshPanel(W.QFrame):
         self.remove_button.setVisible(bool(self._candidates))
         alternative = self._selected is not None and self._selected != self._study
         self.remove_button.setEnabled(alternative)
-        controls = (self._size(), order)
+        controls = (self._size(), order, self.geometry_order.currentIndex() + 1)
         self.choose_button.setEnabled(
             controls == self._selected
             and (alternative or self.refinements.value() != self._refinements)
@@ -339,7 +346,10 @@ class MeshPanel(W.QFrame):
             self.error.setText(str(exc))
             self.error.show()
             return
-        self.build_requested.emit(size, self.order.currentIndex() + 1, self.refinements.value())
+        self.build_requested.emit(
+            size, self.order.currentIndex() + 1, self.geometry_order.currentIndex() + 1,
+            self.refinements.value(),
+        )
 
     def _choose(self):
         self.choose_requested.emit(*self._selected, self.refinements.value())

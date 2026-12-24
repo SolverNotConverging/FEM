@@ -463,7 +463,7 @@ Returns: None.
 
 .. code-block:: python
 
-    AntennaSolver3D.mesh(preset=None, *, max_element_size=None, wavelength_elements=None, cad_point_size=None, element_order=2, quadrature_order=5, geometry_tolerance=None, resolve_skin_depth=False)
+    AntennaSolver3D.mesh(preset=None, *, max_element_size=None, wavelength_elements=None, cad_point_size=None, element_order=2, geometry_order=2, quadrature_order=5, geometry_tolerance=None, resolve_skin_depth=False)
 
 .. list-table:: Arguments
    :header-rows: 1
@@ -498,7 +498,12 @@ Returns: None.
      - ``int``
      - No
      - ``2``
-     - Finite-element polynomial order (1 or 2).
+     - Field interpolation order (1 or 2).
+   * - ``geometry_order``
+     - ``int | str``
+     - No
+     - ``2``
+     - Coordinate mapping degree, 1 (Q1), 2 (Q2, default) or 3 (Q3). Also accepts the Q labels.
    * - ``quadrature_order``
      - ``int``
      - No

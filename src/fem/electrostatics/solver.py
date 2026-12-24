@@ -112,6 +112,7 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
         *,
         max_element_size: float | None = None,
         element_order: int = 2,
+        geometry_order: int | str = 2,
         quadrature_order: int = DEFAULT_QUADRATURE_ORDER,
         material_aware: bool = True,
         interface_refinement: float | None = 0.7,
@@ -121,7 +122,9 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
         geometry_tolerance: float | None = None,
     ) -> FEMMesh:
         """Discretize after geometry; high-Dk regions and boundaries refine locally."""
+        from fem.common.discretization import geometry_degree
         self._require_conductor_potentials()
+        geometry_order = geometry_degree(geometry_order)
         element_order, quadrature_order = field_orders(element_order, quadrature_order, (1, 2))
 
         maximum = self._default_maximum_size() if max_element_size is None else positive_real(max_element_size, "max_element_size")
@@ -132,6 +135,7 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
             "boundary_refinement": boundary_refinement,
             "interface_refinement_width": interface_refinement_width,
             "boundary_refinement_width": boundary_refinement_width,
+            "geometry_order": geometry_order,
             "geometry_tolerance": geometry_tolerance,
         }
         if self.dim == 1:
@@ -146,7 +150,7 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
             )
         else:
             self.mesh_data = discretize_simplices(self.geometry, **settings)
-        self.mesh_data = replace(self.mesh_data, info=replace(self.mesh_data.info, element_order=element_order))
+        self.mesh_data = replace(self.mesh_data, info=replace(self.mesh_data.info, element_order=element_order, geometry_order=geometry_order))
         self._discretization_settings = dict(settings, element_order=element_order, quadrature_order=quadrature_order)
         self._clear_solution()
         return self.mesh_data
@@ -251,16 +255,20 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
             matrix = contribution if matrix is None else matrix + contribution
         if matrix is None:
             raise SolverError("the FEM mesh contains no material elements.")
-        centers = self.mesh_data.nodes[self.mesh_data.elements].mean(axis=1)
-        densities = self.mesh_data.charge_density
-        if densities is None:
-            densities = self.geometry.charge_at(centers)
+        densities = self._charge_density()
         rhs = np.zeros(basis.N, dtype=float)
         for density in np.unique(densities):
             if density != 0.0:
                 indices = np.flatnonzero(densities == density)
                 rhs += np.asarray(asm(source, basis.with_elements(indices), rho=float(density)), dtype=float)
         return matrix.tocsr(), rhs, basis
+
+    def _charge_density(self):
+        data = self.mesh_data
+        if data.charge_density is not None:
+            return data.charge_density
+        center = np.full((self.dim, 1), 1 / (self.dim + 1))
+        return self.geometry.charge_at(data.mesh.mapping().F(center)[:, :, 0].T)
 
     def _fields(self, basis, potential):
         from skfem import Basis
@@ -271,13 +279,16 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
         corner_e = -samples.interpolate(potential).grad.transpose(1, 2, 0)
         field = -basis.interpolate(potential).grad.transpose(1, 2, 0)
         corner_d = np.empty_like(corner_e)
+        measures = basis.dx.sum(axis=1)
+        element_e = np.einsum("cqi,cq->ci", field, basis.dx) / measures[:, None]
+        element_d = np.empty_like(element_e)
         energy = 0.0
         for tag, material in self.geometry.material_table.items():
             mask = mesh.element_tags == tag
             corner_d[mask] = EPSILON_0 * (corner_e[mask] @ material.array.T)
+            element_d[mask] = EPSILON_0 * (element_e[mask] @ material.array.T)
             displacement = EPSILON_0 * (field[mask] @ material.array.T)
             energy += .5 * np.sum(basis.dx[mask] * np.sum(field[mask] * displacement, axis=2))
-        measures = basis.dx.sum(axis=1)
         weights = np.zeros(len(mesh.nodes))
         nodal_e = np.zeros_like(mesh.nodes)
         nodal_d = np.zeros_like(mesh.nodes)
@@ -286,7 +297,7 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
             np.add.at(nodal_e, nodes, corner_e[:, local] * measures[:, None])
             np.add.at(nodal_d, nodes, corner_d[:, local] * measures[:, None])
         return (nodal_e / weights[:, None], nodal_d / weights[:, None], float(energy),
-                corner_e.mean(axis=1), corner_d.mean(axis=1), corner_d)
+                element_e, element_d, corner_d)
 
     def solve(
         self, *, linear_solver_tolerance: float = 1e-10, max_refinements: int = 2,
@@ -307,7 +318,7 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
         from fem.adaptivity.remeshing import adapt_candidate
         from fem.common._mesh_sizing import nodal_size_targets
         from fem.adaptivity._budget import RefinementLimit, check_mesh_policy
-        from .adaptive import flux_indicators, refine_marked
+        from .adaptive import refine_marked
 
         for value, name, minimum in (
             (max_refinements, "max_refinements", 0), (max_elements, "max_elements", 1),
@@ -330,17 +341,9 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
                 raise SolverError(f"{name} must be finite and positive.")
         if marking_fraction > 1.0:
             raise SolverError("marking_fraction must be in (0, 1].")
-        result = self._solve_once(linear_solver_tolerance, backend)
+        result, indicators, error = self._solve_once(linear_solver_tolerance, backend)
         history = []
         for step in range(int(max_refinements) + 1):
-            centers = result.coordinates[result.elements].mean(axis=1)
-            charge = result.mesh.charge_density
-            if charge is None:
-                charge = self.geometry.charge_at(centers)
-            indicators, error = flux_indicators(
-                result.mesh, result.element_displacement_field,
-                charge, self._prescribed_facets, self._corner_displacement,
-            )
             if not np.isfinite(error):
                 raise SolverError("The adaptive flux indicator is non-finite.")
             record = {"elements": len(result.elements), "relative_indicator": error, "residual": error,
@@ -396,7 +399,7 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
             previous_mask = self.fixed_mask
             self.mesh_data = candidate
             try:
-                result = self._solve_once(linear_solver_tolerance, backend)
+                result, indicators, error = self._solve_once(linear_solver_tolerance, backend)
             except Exception:
                 self.mesh_data = result.mesh
                 self._result = result
@@ -410,8 +413,9 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
                          quadrature_order=self._discretization_settings["quadrature_order"])
         return self._finish_result(result)
 
-    def _solve_once(self, tol: float, backend: str) -> ElectrostaticResult:
-        """Assemble and solve one linear electrostatic boundary-value problem."""
+    def _solve_once(self, tol: float, backend: str) -> tuple[ElectrostaticResult, np.ndarray, float]:
+        """Solve and estimate the residual while the assembled basis is available."""
+        from .adaptive import flux_indicators, mapped_flux_indicators
         tolerance = float(tol)
         if not np.isfinite(tolerance) or tolerance <= 0.0:
             raise SolverError("tol must be finite and positive.")
@@ -493,12 +497,21 @@ class ElectrostaticSolver(ElectrostaticSceneMixin, SolverMixin):
             element_electric_field=element_e,
             element_displacement_field=element_d,
         )
+        charge = self._charge_density()
+        if basis.mesh.affine:
+            indicators, error = flux_indicators(result.mesh, element_d, charge, prescribed, corner_d)
+        else:
+            epsilon = np.empty((basis.mesh.nelements, self.dim, self.dim))
+            for tag, material in self.geometry.material_table.items():
+                epsilon[result.mesh.element_tags == tag] = EPSILON_0 * material.array
+            indicators, error = mapped_flux_indicators(
+                basis, potential, epsilon, charge, prescribed, self._discretization_settings["quadrature_order"]
+            )
         self._result = result
         self.potential = result.potential
         self.fixed_mask = fixed[:n]
         self._prescribed_facets = prescribed
-        self._corner_displacement = corner_d
-        return result
+        return result, indicators, error
 
     def compute_electric_field(self) -> NDArray[np.float64] | tuple[NDArray[np.float64], ...]:
         if self._result is None:

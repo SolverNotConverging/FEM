@@ -323,8 +323,8 @@ class Navigation(W.QFrame):
             self.mesh_root.setText(
                 0, "Meshes" if options else f"Mesh · {mesh_size_label(settings.size)}"
             )
-            for i, (size, order, mesh) in enumerate(options):
-                label = f"Mesh {i + 1} · {mesh_size_label(size)} · P{order}"
+            for i, (size, order, geometry, mesh) in enumerate(options):
+                label = f"Mesh {i + 1} · {mesh_size_label(size)} · P{order} Q{geometry}"
                 if mesh is active:
                     label = "✓ " + label
                 node = W.QTreeWidgetItem(self.mesh_root, [label])

@@ -282,6 +282,7 @@ class ResidentSystem3D:
                 mesh=asdict(solver.mesh_data.info), mesh_element_tags=solver.mesh_data.element_tags,
                 periodic_node_pairs=solver.mesh_data.periodic_node_pairs,
                 periodic_edge_pairs=solver.mesh_data.periodic_edge_pairs, edge_nodes=solver.mesh_data.edge_nodes,
+                geometry_order=solver.mesh_data.info.geometry_order,
                 element_order=solver.mesh_data.info.element_order, cell_edges=solver.mesh_data.cell_edges, cell_edge_signs=solver.mesh_data.cell_edge_signs,
                 physical_names=dict(solver.mesh_data.physical_names), boundary_facets={
                     name: np.asarray(solver.mesh_data.mesh.facets[:, facets].T, dtype=np.int64)

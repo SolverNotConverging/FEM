@@ -28,7 +28,7 @@ Solvers retain explicit mesh settings for automatic remeshing. The operating
 `frequency` is read-only. Create a solver for a different single frequency or
 use a supported sweep. Antenna waveguide ports inherit the antenna field order.
 
-| Family | Element order | Quadrature order | Default mesh updates | Stopping tolerance |
+| Family | Field order | Quadrature order | Default mesh updates | Stopping tolerance |
 |---|---:|---:|---:|---|
 | Electrostatics, waveguide and periodic | 2 | 5 | 2 | 0.05 relative estimator |
 | Scattering and antenna | 2 | 5 | 8 including PML | 0.02 relative estimator |
@@ -56,6 +56,41 @@ same policy and return an `AntennaSweep` with a frequency selector.
 The `tqdm` bar counts completed frequencies and displays the active frequency
 in Hz. Each adaptive pass prints the element count, relative residual,
 tolerance, and decision to refine or stop.
+
+## Geometry order
+
+All solvers use quadratic geometry by default. For example, to model a curved
+material boundary with cubic geometry and a first-order field, call
+
+```python
+solver.mesh(geometry_order="Q3", element_order=1)
+```
+
+| `geometry_order` | Shape of each mesh edge |
+|---|---|
+| `"Q1"` or `1` | Straight segment between the corner vertices |
+| `"Q2"` or `2` (default) | Quadratic curve through one additional node |
+| `"Q3"` or `3` | Cubic curve through two additional nodes |
+
+Labels are case-insensitive. Gmsh places the additional nodes on the CAD
+geometry. The solver uses the corresponding polynomial map on triangles and
+tetrahedra, including face nodes for Q3. Straight-sided elements and 1D
+intervals keep their exact linear map. Changing the geometry order adds no
+field unknowns on a fixed mesh. For strongly curved cells, check convergence
+with a finer mesh and a higher `quadrature_order`.
+
+The mesher retries with finer boundary spacing if it detects a folded cell.
+The requested order persists through refinement. Check `result.solve_info["geometry_order"]`
+for its numeric value.
+
+The mesh viewer follows the curved edges and faces of Q2 and Q3 elements.
+It samples the same coordinate map as the solver and draws only the original
+element boundaries. The small triangles used to render curved surfaces leave
+the element count and field values unchanged. On saved results,
+`mesh_data.elements` records corner connectivity and `mesh_data.cell_centers`
+gives the mapped reference centers.
+
+![Circular waveguide meshes at Q1, Q2 and Q3 with a magnified boundary edge and its geometry nodes](../shared_images/mesh-geometry-orders.png)
 
 ## Mode identity
 
@@ -98,7 +133,8 @@ The same names mean the same thing in every family:
 | `neff` | Complex effective index |
 | `beta`, `alpha` | Propagation constant (rad/m) and attenuation `-Im(beta)` (1/m) |
 | `num_modes`, `neff_guess` | Number of modes requested and the shift-invert target |
-| `max_element_size`, `element_order` | Mesh size in metres and finite-element order |
+| `max_element_size`, `element_order` | Mesh size in metres and field order |
+| `geometry_order` | Coordinate map degree, Q1, Q2 (default) or Q3 |
 | `max_refinements`, `adaptive_tolerance` | Mesh update budget and relative residual stopping tolerance |
 | `backend` | [Automatic, CPU or explicit backend](acceleration.md) |
 | `solve_info`, `mesh_data` | Solver diagnostics and the mesh snapshot of a result |

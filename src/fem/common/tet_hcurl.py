@@ -1,4 +1,4 @@
-"""Hierarchical first-family Nédélec elements on affine tetrahedra."""
+"""Hierarchical first-family Nédélec elements on mapped tetrahedra."""
 
 import numpy as np
 from skfem import ElementTetN1, FacetBasis
@@ -52,19 +52,31 @@ def tetrahedral_element(order):
     return ElementTetN2() if order == 2 else ElementTetN1()
 
 
-def conductor_current(basis, coeff, mu, k, facets, incident_curl=None):
-    """One-sided n × H at the three corners of each conductor facet (A/m)."""
+def conductor_current(basis, coeff, mu, k, facets, quadrature_order, incident_curl=None):
+    """Area mean and one-sided n × H at the corners of each conducting facet (A/m)."""
+    def trace(wall):
+        curl_e = wall.interpolate(coeff).curl
+        if incident_curl is not None:
+            curl_e = curl_e + incident_curl(wall.global_coordinates())
+        h = 1j * curl_e / (k * ETA_0 * mu[wall.tind, None])
+        return np.cross(-wall.normals, h, axis=0).transpose(1, 2, 0)
+
+    corners = FacetBasis(basis.mesh, basis.elem, facets=facets, dofs=basis.dofs,
+                         quadrature=(RefTri.p, np.full(3, 1 / 6)))
+    vertices = trace(corners)
+    if basis.mesh.affine and incident_curl is None:
+        # The curl trace is at most linear on a straight tetrahedron.
+        return vertices.mean(axis=1), vertices
     wall = FacetBasis(basis.mesh, basis.elem, facets=facets, dofs=basis.dofs,
-                      quadrature=(RefTri.p, np.full(3, 1 / 6)))
-    curl_e = wall.interpolate(coeff).curl
-    if incident_curl is not None:
-        curl_e = curl_e + incident_curl(wall.global_coordinates())
-    h = 1j * curl_e / (k * ETA_0 * mu[wall.tind, None])
-    return np.cross(-wall.normals, h, axis=0).transpose(1, 2, 0)
+                      intorder=quadrature_order)
+    weights = wall.dx / wall.dx.sum(axis=1, keepdims=True)
+    return np.einsum("fqi,fq->fi", trace(wall), weights), vertices
 
 
-def surface_vector_samples(vertices, current):
+def surface_vector_samples(mesh, facets, current):
     """Three distinct samples inside each face for its linear vector interpolant."""
-    points = (vertices.mean(axis=1, keepdims=True) + vertices) / 2
+    from ._mesh_display import face_points
+    points = face_points(mesh.coordinates, facets, mesh.metadata.get("geometry"),
+                         np.eye(3) / 2 + 1 / 6)
     phasors = (current.mean(axis=1, keepdims=True) + current) / 2
     return points.reshape(-1, 3), phasors.reshape(-1, 3)

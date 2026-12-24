@@ -125,7 +125,7 @@ Key API
    * - ``mesh``
      - ``preset=None``, ``max_element_size=None``, ``resolution=None``,
        ``wavelength_elements=None``, ``material_aware=True``,
-       ``element_order=2``, ``quadrature_order=5``
+       ``element_order=2``, ``geometry_order=2``, ``quadrature_order=5``
      - Build the initial mesh. Presets run from ``'Extremely coarse'`` through
        ``'Normal'`` to ``'Extremely fine'``.
    * - ``solve``

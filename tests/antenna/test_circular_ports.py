@@ -61,12 +61,15 @@ def test_vacuum_te11_pair_below_cutoff_at_either_end(inset, height, tmp_path):
         solver.solve(backend="scipy", max_refinements=0)
 
 
-def test_capped_circular_guide_above_cutoff_transmits_power():
+@pytest.mark.parametrize("geometry_order", [1, 2, 3])
+def test_capped_circular_guide_above_cutoff_transmits_power(geometry_order):
     solver = _guide(frequency=12e9)
     _port(solver, 0.0001)
     _port(solver, 0.0099, "out")
-    solver.mesh(max_element_size=0.01, element_order=1)
+    solver.mesh(max_element_size=0.01, element_order=1, geometry_order=geometry_order)
     result = solver.solve(backend="scipy", max_refinements=0)
+    assert result.mesh_data.info["geometry_order"] == geometry_order
+    assert result.port_modes["in"].mesh_data.info["geometry_order"] == geometry_order
     expected = np.sqrt(1 - (FC / 12e9) ** 2)
     np.testing.assert_allclose(result.port_modes["in"].neff[:2], expected, rtol=0.02)
     assert abs(result.s_parameters[1, 0]) > 0.99

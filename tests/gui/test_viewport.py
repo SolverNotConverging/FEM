@@ -638,6 +638,53 @@ def test_3d_mesh_uses_physical_triangles_including_metal_and_remembers_camera(vi
     assert plot.actors["mesh"].mapper.dataset.n_cells == 2
 
 
+@pytest.mark.parametrize("order", [2, 3])
+def test_curved_object_domain_and_section_share_the_coordinate_map(viewport, order):
+    from fem.common._mesh_display import face_points
+
+    first = np.vstack((np.zeros(3), np.eye(3)))
+    points = np.vstack((first, first + [3, 0, 0])) * 1e-3
+    tetrahedra = np.arange(8).reshape(2, 4)
+    metal = np.array([[0, 1, 3]])
+    if order == 2:
+        vertices, dy = [[0, 1]], [-0.1]
+    else:
+        # Include a cubic face node which affects the cut but no original edge.
+        vertices, dy = [[0, 0, 1], [0, 1, 1], [0, 1, 3]], [-0.08, -0.07, -0.09]
+    offsets = np.zeros((len(vertices), 3))
+    offsets[:, 1] = dy
+    geometry = dict(vertices=np.asarray(vertices), offsets=offsets * 1e-3)
+    viewport.set_mesh(points, tetrahedra, tags=[0, 1], metal=metal, geometry=geometry)
+    plot = viewport.plotter
+    viewport.show_mesh()
+    surface = plot.actors["mesh"].mapper.dataset
+    edges = plot.actors["mesh_edges"].mapper.dataset
+    assert surface.n_cells > 1 and edges.n_lines == 3
+    assert set(surface.cell_data["region"]) == {2}
+    assert surface.bounds[1] == edges.bounds[1] == pytest.approx(1)
+    assert surface.bounds[2] <= edges.bounds[2] < -0.07
+    assert not plot.actors["mesh"].prop.show_edges
+
+    viewport.show_mesh(full_domain=True)
+    assert plot.actors["mesh_edges"].mapper.dataset.n_lines == 12
+    assert plot.actors["mesh"].mapper.dataset.bounds[2] == pytest.approx(surface.bounds[2])
+    assert set(plot.actors["mesh"].mapper.dataset.cell_data["region"]) == {0, 1}
+    viewport.show_mesh(section=True, normal="z", fraction=0.5)
+    section = plot.actors["mesh"].mapper.dataset
+    assert set(section.cell_data["region"]) == {0, 1}
+    np.testing.assert_allclose(section.points[:, 2], 0.5)
+    mid = face_points(points, metal, geometry, np.array([[0.25, 0.25, 0.5]]))[0, 0] * 1e3
+    assert np.min(np.linalg.norm(section.points - mid, axis=1)) < 1e-6
+    wires = plot.actors["mesh_edges"].mapper.dataset
+    ends = wires.points[wires.lines.reshape(-1, 3)[:, 1:]]
+    assert np.min(np.linalg.norm(ends - mid, axis=2)) < 1e-6
+    # Every segment of the straight tet's section lies on its perimeter.
+    x, y, _ = ends.mean(axis=1).T
+    assert not np.any((x > 3 + 1e-6) & (y > 1e-6) & (x + y < 3.5 - 1e-6))
+    viewport.show_model()
+    assert {"mesh", "mesh_edges"}.isdisjoint(plot.actors)
+
+
 def test_sections_keep_model_camera_and_invalidate_after_edit(viewport):
     plot = viewport.plotter
     viewport.orient("x")

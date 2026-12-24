@@ -5,7 +5,9 @@ import pyvista as pv
 
 from ._modal_phase import _samples, _scalar_frames, sample_points
 from ._vector_plot import aligned_components, cell_vector_samples
-from ._view_scene import _hex, _region_colours, _spatial_points, cell_materials
+from ._view_scene import (
+    _curved_plane_lines, _curved_plane_surface, _hex, _region_colours, _spatial_points, cell_materials,
+)
 
 
 def _surface(points, cells, axes):
@@ -50,6 +52,21 @@ def _field_surface(fields, points, axes):
     return pv.PolyData(_spatial_points(points, axes)), "point", np.ravel
 
 
+def _curved_projection(mesh, owners, association, project):
+    """Preserve a native cell's samples on all of its display triangles."""
+    if association == "cell":
+        return lambda values: project(values)[owners]
+
+    from ._mesh_display import triangulate
+
+    def interpolate(values):
+        _, _, _, data = triangulate(mesh.coordinates, mesh.elements, mesh.metadata["geometry"],
+                                    values=project(values))
+        return data
+
+    return interpolate
+
+
 class PlanarModeView:
     def __init__(self, plotter, mode, mesh, axes, *, port_axes=None):
         self.plotter, self.mode, self.mesh, self.axes = plotter, mode, mesh, axes
@@ -57,11 +74,23 @@ class PlanarModeView:
         self.points = sample_points(fields)
         self.grid, association, self.project = _field_surface(fields, self.points, axes)
         self.geometry = self.grid
-        if mesh is not None and (self.grid.GetNumberOfPolys() != len(mesh.elements)
-                                 or not np.array_equal(mesh.elements[:, :3], fields.mesh_cells)
-                                 or not np.array_equal(mesh.coordinates, fields.mesh_points)
-                                 or getattr(fields, "layout", None) in ("structured", "curvilinear")):
-            self.geometry = _surface(mesh.coordinates, mesh.elements[:, :3], axes)
+        self.regions = cell_materials(mesh)
+        self.curved = mesh is not None and mesh.metadata.get("geometry") is not None
+        if mesh is not None:
+            native = (self.grid.GetNumberOfPolys() == len(mesh.elements)
+                      and np.array_equal(mesh.elements[:, :3], fields.mesh_cells)
+                      and np.array_equal(mesh.coordinates, fields.mesh_points)
+                      and getattr(fields, "layout", None) not in ("structured", "curvilinear"))
+            if self.curved:
+                self.geometry, owners = _curved_plane_surface(mesh, axes)
+                if self.regions is not None:
+                    indices, labels = self.regions
+                    self.regions = indices[owners], labels
+                if native:
+                    self.grid = self.geometry
+                    self.project = _curved_projection(mesh, owners, association, self.project)
+            elif not native:
+                self.geometry = _surface(mesh.coordinates, mesh.elements[:, :3], axes)
         elif not self.grid.GetNumberOfPolys() and fields.mesh_cells is not None:
             self.geometry = _surface(fields.mesh_points, fields.mesh_cells[:, :3], axes)
         self.data = self.grid.cell_data if association == "cell" else self.grid.point_data
@@ -74,7 +103,6 @@ class PlanarModeView:
                                           title_font_size=13, label_font_size=11, fmt="%.3g", render=False)
         self.tables = {}
         self.vectors = self.cloud = self.wire = self.material = self.legend = None
-        self.regions = cell_materials(mesh)
         self.field_key = self.update_phase = None
         bounds = self.geometry.bounds
         self.span = max(bounds[1]-bounds[0], bounds[3]-bounds[2], bounds[5]-bounds[4]) or 1.
@@ -207,7 +235,8 @@ class PlanarModeView:
             self.update_phase = draw(component, quantity, angle)
             self.field_key = field_key
         if mesh_overlay and self.wire is None and self.geometry.GetNumberOfPolys():
-            self.wire = self.plotter.add_mesh(self.geometry, style="wireframe", color="black", opacity=.35,
+            wire = _curved_plane_lines(self.mesh, self.axes) if self.curved else self.geometry
+            self.wire = self.plotter.add_mesh(wire, style="wireframe", color="black", opacity=.35,
                                               name="modal_plane_mesh", lighting=False, render=False, reset_camera=False)
             # Move the wireframe just in front of the coplanar fill.
             self.wire.position = (0., 0., self.span*1e-5) if self.axes == "xy" else (0., -self.span*1e-5, 0.)

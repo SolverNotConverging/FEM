@@ -139,7 +139,7 @@ Key API
        explicit axis ranges. Omitting ``add_nf2ff`` places it automatically.
    * - ``mesh``
      - ``preset=None``, ``max_element_size=None``, ``wavelength_elements=None``,
-       ``element_order=2``, ``quadrature_order=5``, ``geometry_tolerance=None``,
+       ``element_order=2``, ``geometry_order=2``, ``quadrature_order=5``, ``geometry_tolerance=None``,
        ``resolve_skin_depth=False``
      - Build the conforming triangular (2D) or tetrahedral (3D) mesh.
    * - ``solve``

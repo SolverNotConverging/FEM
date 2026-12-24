@@ -183,8 +183,8 @@ def _material_limits(values: NDArray[np.float64]) -> tuple[float, float]:
     return minimum - padding, maximum + padding
 
 
-def _native_triangulation(fields: SampledFields) -> Any | None:
-    """Return the supplied FEM triangulation, if this is a 2D mesh sample."""
+def _native_triangulation(fields: SampledFields, geometry) -> Any | None:
+    """Display triangles and their original FEM cell indices, shared across panels."""
 
     if (
         fields.dimension != 2
@@ -196,7 +196,18 @@ def _native_triangulation(fields: SampledFields) -> Any | None:
 
     points = np.asarray(fields.mesh_points, dtype=np.float64)
     triangles = np.asarray(fields.mesh_cells[:, :3], dtype=np.int64)
-    return Triangulation(points[:, 0], points[:, 1], triangles)
+    parents = slice(None)
+    if geometry is not None:
+        from fem.common._mesh_display import triangulate
+        points, triangles, parents = triangulate(points, triangles, geometry)
+    return Triangulation(points[:, 0], points[:, 1], triangles), parents
+
+
+def _display_nodes(fields, geometry, values):
+    if geometry is None:
+        return values
+    from fem.common._mesh_display import triangulate
+    return triangulate(fields.mesh_points, fields.mesh_cells[:, :3], geometry, values=values)[3]
 
 
 def _native_sample_data(
@@ -284,6 +295,7 @@ def _draw_cell_material_interfaces(
     ax: Any,
     fields: SampledFields,
     values: NDArray[np.float64],
+    geometry,
 ) -> None:
     """Draw exact native edges separating piecewise-constant materials."""
 
@@ -301,13 +313,19 @@ def _draw_cell_material_interfaces(
             edge = tuple(sorted((int(first), int(second))))
             owners.setdefault(edge, []).append(cell_index)
 
-    segments = [
-        points[np.asarray(edge, dtype=np.int64)]
+    interfaces = [
+        edge
         for edge, adjacent in owners.items()
         if len(adjacent) == 2
         and not np.isclose(values[adjacent[0]], values[adjacent[1]], rtol=1e-9, atol=1e-12)
     ]
-    if segments:
+    if interfaces:
+        edges = np.asarray(interfaces)
+        if geometry is not None:
+            from fem.common._mesh_display import sample_edges
+            segments = sample_edges(points, edges, geometry)
+        else:
+            segments = points[edges]
         ax.add_collection(
             LineCollection(
                 segments,
@@ -319,7 +337,7 @@ def _draw_cell_material_interfaces(
         )
 
 
-def _draw_material(ax: Any, fields: SampledFields, *, opaque: bool = False) -> Any | None:
+def _draw_material(ax: Any, fields: SampledFields, display, geometry, *, opaque: bool = False) -> Any | None:
     values = _material_index(fields)
     if values is None:
         return None
@@ -375,7 +393,8 @@ def _draw_material(ax: Any, fields: SampledFields, *, opaque: bool = False) -> A
                     x, y, values, levels=levels, colors="white",
                     linewidths=0.7, alpha=0.65, zorder=8,
                 )
-        elif (triangulation := _native_triangulation(fields)) is not None:
+        elif display is not None:
+            triangulation, parents = display
             native = _native_sample_data(fields, values)
             if native is None:
                 # The supplied mesh tells us a hole/non-convex topology exists,
@@ -386,18 +405,18 @@ def _draw_material(ax: Any, fields: SampledFields, *, opaque: bool = False) -> A
             vmin, vmax = _material_limits(native_values)
             if location == "node":
                 artist = ax.tripcolor(
-                    triangulation, native_values, shading="gouraud",
+                    triangulation, _display_nodes(fields, geometry, native_values), shading="gouraud",
                     cmap=colour_map, vmin=vmin, vmax=vmax,
                     alpha=alpha, zorder=-10,
                 )
             else:
                 artist = ax.tripcolor(
-                    triangulation, facecolors=native_values, shading="flat",
+                    triangulation, facecolors=native_values[parents], shading="flat",
                     cmap=colour_map, vmin=vmin, vmax=vmax,
                     alpha=alpha, zorder=-10,
                 )
             if location == "cell" and np.unique(np.round(native_values, 12)).size <= 12:
-                _draw_cell_material_interfaces(ax, fields, native_values)
+                _draw_cell_material_interfaces(ax, fields, native_values, geometry)
             elif levels.size:
                 if location == "cell":
                     native_values = _cell_to_node(
@@ -407,7 +426,7 @@ def _draw_material(ax: Any, fields: SampledFields, *, opaque: bool = False) -> A
                     )
                 ax.tricontour(
                     triangulation,
-                    native_values,
+                    _display_nodes(fields, geometry, native_values),
                     levels=levels,
                     colors="white",
                     linewidths=0.7,
@@ -433,11 +452,10 @@ def _draw_material(ax: Any, fields: SampledFields, *, opaque: bool = False) -> A
     return artist
 
 
-def _draw_mesh(ax: Any, fields: SampledFields) -> None:
+def _draw_mesh(ax: Any, fields: SampledFields, display, segments) -> None:
     if fields.mesh_points is None or fields.mesh_cells is None:
         return
     points = fields.mesh_points
-    cells = fields.mesh_cells
     if fields.dimension == 1:
         ax.vlines(
             points[:, 0],
@@ -451,11 +469,11 @@ def _draw_mesh(ax: Any, fields: SampledFields) -> None:
         )
         return
 
-    from matplotlib.tri import Triangulation
-
-    triangles = np.asarray(cells[:, :3], dtype=np.int64)
-    triangulation = Triangulation(points[:, 0], points[:, 1], triangles)
-    ax.triplot(triangulation, color="k", alpha=0.28, linewidth=0.42, zorder=10)
+    if segments is not None:
+        from matplotlib.collections import LineCollection
+        ax.add_collection(LineCollection(segments, color="k", alpha=0.28, linewidth=0.42, zorder=10))
+    else:
+        ax.triplot(display[0], color="k", alpha=0.28, linewidth=0.42, zorder=10)
 
 
 def _draw_component(
@@ -470,6 +488,8 @@ def _draw_component(
     normalize: bool,
     material: bool,
     mesh: bool,
+    display,
+    segments,
 ) -> tuple[Any | None, Any | None]:
     fields = mode.fields
     selected_quantity = "magnitude" if component in ("E", "H") else quantity
@@ -489,7 +509,8 @@ def _draw_component(
             if fields.layout in ("structured", "curvilinear"):
                 limits = _colour_limits(data, selected_quantity)
                 artist = ax.pcolormesh(x, y, data, shading="auto", cmap=cmap, **limits)
-            elif (triangulation := _native_triangulation(fields)) is not None:
+            elif display is not None:
+                triangulation, parents = display
                 native = _native_sample_data(fields, data)
                 if native is None:
                     # Do not globally triangulate samples when native connectivity
@@ -504,12 +525,12 @@ def _draw_component(
                     limits = _colour_limits(native_values, selected_quantity)
                     if location == "node":
                         artist = ax.tripcolor(
-                            triangulation, native_values, shading="gouraud",
+                            triangulation, _display_nodes(fields, mode._mesh_geometry, native_values), shading="gouraud",
                             cmap=cmap, **limits,
                         )
                     else:
                         artist = ax.tripcolor(
-                            triangulation, facecolors=native_values, shading="flat",
+                            triangulation, facecolors=native_values[parents], shading="flat",
                             cmap=cmap, **limits,
                         )
             else:
@@ -535,9 +556,9 @@ def _draw_component(
     # Field and material are separate display modes.  In particular, field
     # mode must not retain material-interface contours from an earlier layered
     # rendering design.
-    material_artist = _draw_material(ax, fields, opaque=True) if material and not field else None
+    material_artist = _draw_material(ax, fields, display, mode._mesh_geometry, opaque=True) if material and not field else None
     if mesh:
-        _draw_mesh(ax, fields)
+        _draw_mesh(ax, fields, display, segments)
     if field:
         ax.set_title(_mode_title(mode, number, component, selected_quantity))
     else:
@@ -627,6 +648,13 @@ def visualize(
         figure = flat_axes[0].figure
 
     active_axes = flat_axes[:len(selected_components)]
+    fields = selected_mode.fields
+    geometry = selected_mode._mesh_geometry
+    display = _native_triangulation(fields, geometry)
+    segments = None
+    if mesh_enabled and display is not None and geometry is not None:
+        from fem.common._mesh_display import sample_edges
+        segments = sample_edges(fields.mesh_points, fields.mesh_cells[:, :3], geometry)
     for ax, selected_component in zip(active_axes, selected_components, strict=True):
         component_cmap = (
             "viridis"
@@ -644,6 +672,8 @@ def visualize(
             normalize=normalize,
             material=material_enabled,
             mesh=mesh_enabled,
+            display=display,
+            segments=segments,
         )
         if artist is not None:
             figure.colorbar(artist, ax=ax, shrink=0.88)

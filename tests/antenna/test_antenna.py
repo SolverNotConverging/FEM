@@ -422,15 +422,24 @@ def test_discrete_port_power_and_surface_current():
 
     solver = build_dipole()
     solver.mesh(max_element_size=0.085, element_order=1)
-    case = solver.solve(backend="cpu")
+    # Exercise the curved wall on a remeshed dipole with a bounded solve budget.
+    case = solver.solve(backend="cpu", max_refinements=1)
+    assert case.mesh_data.info["geometry_order"] == 2
     power = (case.port_voltage["feed"] * np.conj(case.port_current["feed"])).real / 2
     assert power == pytest.approx(case.accepted_power)
     assert 0 < power < case.incident_power
     assert case.radiated_power > 0
-    triangles = case.mesh_data.coordinates[case.current_facets]
-    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    from skfem import ElementTetN1, FacetBasis
+    from skfem.refdom import RefTri
+
+    # On a curved wall, tangency holds pointwise with the local surface normal.
+    facets = solver._metal_faces()[1]
+    np.testing.assert_array_equal(case.current_facets, solver._mesh.facets[:, facets].T)
+    wall = FacetBasis(solver._mesh, ElementTetN1(), facets=facets,
+                      quadrature=(RefTri.p, np.full(3, 1 / 6)))
     assert np.linalg.norm(case.surface_current) > 0
-    np.testing.assert_allclose(np.sum(normals * case.surface_current, axis=1), 0, atol=1e-12)
+    normal = np.einsum("ifq,fqi->fq", wall.normals, case.surface_current_vertices)
+    np.testing.assert_allclose(normal, 0, atol=1e-12)
 
 
 @pytest.mark.parametrize("end_radius", [.035, .025])

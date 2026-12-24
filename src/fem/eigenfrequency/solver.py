@@ -111,7 +111,9 @@ class _EigenfrequencySolver:
         self._invalidate()
         return profile
 
-    def mesh(self, *, max_element_size=None, element_order=1):
+    def mesh(self, *, max_element_size=None, element_order=1, geometry_order: int | str=2):
+        from fem.common.discretization import geometry_degree
+        geometry_order = geometry_degree(geometry_order)
         order = positive_integer(element_order, "element_order")
         if order not in (1, 2):
             raise ConfigurationError("element_order must be 1 or 2.")
@@ -120,11 +122,11 @@ class _EigenfrequencySolver:
             if max_element_size is None
             else positive_real(max_element_size, "max_element_size")
         )
-        data = self._discretize(size, order)
-        self._mesh_settings = dict(max_element_size=size, element_order=order)
+        data = self._discretize(size, order, geometry_order)
+        self._mesh_settings = dict(max_element_size=size, element_order=order, geometry_order=geometry_order)
         return data
 
-    def _discretize(self, size, order):
+    def _discretize(self, size, order, geometry_order):
         for profile in self._profiles.values():
             size = min(size, profile.thickness / 4)
         discretize = discretize_periodic_2d if len(self._physical_axes) == 2 else discretize_3d
@@ -133,6 +135,7 @@ class _EigenfrequencySolver:
             max_element_size=size,
             element_order=order,
             periodic_axes=self._axis_indices,
+            geometry_order=geometry_order,
         )
         pairs = seam_nodes(data, self._axis_indices)
         snapshot = mesh_snapshot(data, axes=self._physical_axes)
@@ -390,6 +393,7 @@ class _EigenfrequencySolver:
             mesh_settings=dict(self._mesh_settings),
             effective_max_element_size=self.mesh_data.info.requested_maximum_edge,
             element_order=self.mesh_data.info.element_order,
+            geometry_order=self.mesh_data.info.geometry_order,
             quadrature_order=self._system(self._polarizations[0], target, 1.0).quadrature_order,
             periodic_axes=self.periodic_axes,
             target_frequency=target,
@@ -461,7 +465,7 @@ class _EigenfrequencySolver:
         for step in range(budget + 1):
             if step:
                 info = self.mesh_data.info
-                self._discretize(info.requested_maximum_edge / 2, info.element_order)
+                self._discretize(info.requested_maximum_edge / 2, info.element_order, info.geometry_order)
             samples = phases[:1] if first_only and step < budget else phases
             cases = []
             try:

@@ -1,4 +1,4 @@
-"""Differentiate cell-local polynomial reconstructions on affine simplices."""
+"""Differentiate cell-local polynomial reconstructions on mapped simplices."""
 
 from itertools import combinations_with_replacement
 
@@ -40,7 +40,7 @@ def material_from_volume(basis, material):
 
 
 def derivative_operators(basis):
-    """Reference differentiation matrices and inverse affine cell Jacobians.
+    """Reference differentiation matrices and pointwise inverse cell Jacobians.
 
     Fit quadratic samples when unisolvent, otherwise use a linear fit. This
     differentiates FE polynomials exactly up to the reconstruction degree.
@@ -60,14 +60,14 @@ def derivative_operators(basis):
                 if a == axis:
                     slopes[:, j] += np.prod(x[list(term[:i] + term[i+1:])], axis=0)
         matrices.append(slopes @ inverse)
-    jac = basis.mapping.invDF(x[:, :1], tind=basis.tind)[..., 0]
+    jac = basis.mapping.invDF(x[:, :1] if basis.mesh.affine else x, tind=basis.tind)
     basis._fem_derivative_operators = np.asarray(matrices), jac
     return basis._fem_derivative_operators
 
 
 def partial(field, axis, operators):
     diff, inverse = operators
-    return sum((field @ matrix.T) * inverse[r, axis, :, None] for r, matrix in enumerate(diff))
+    return sum((field @ matrix.T) * inverse[r, axis] for r, matrix in enumerate(diff))
 
 
 def modal_volume(dfield, magnetic, neff, axes, operators, xp=np):

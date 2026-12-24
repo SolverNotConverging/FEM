@@ -12,6 +12,8 @@ from pyvistaqt import QtInteractor
 from vtkmodules.vtkRenderingCore import vtkCellPicker
 
 from fem import shapes
+from fem.common._mesh_display import edge_lines, triangle_surface
+from fem.common._mesh_section import _curved_section
 from fem.common._occ import add_shape
 from fem.common.errors import GeometryError
 from fem.mesh.gmsh_session import gmsh_session
@@ -149,7 +151,26 @@ def _sheet_hosts(solids, sheets):
     return {name for name, hit in zip(solids, hosts, strict=True) if hit} - sheets.keys()
 
 
-def _object_mesh(grid, elements, tags, background, metal, region_count):
+def _mesh_surface(points, faces, regions, geometry):
+    """Colour the mapped faces, drawing only edges of the original triangles."""
+    surface, parents = triangle_surface(points, faces, geometry)
+    if regions is not None:
+        surface.cell_data["region"] = regions[parents]
+    lines = None
+    if geometry is not None:
+        # Keep the surrounding vacuum points out of the camera bounds.
+        lines = edge_lines(points, faces, geometry).clean(point_merging=False)
+    return surface, lines
+
+
+def _skin(grid):
+    """Extract oriented faces with their original corner and material IDs."""
+    options = {"algorithm": "dataset_surface"} if pv.version_info >= (0, 47) else {}
+    skin = grid.extract_surface(**options)
+    return skin.point_data["vtkOriginalPointIds"][skin.regular_faces], skin.cell_data.get("region")
+
+
+def _object_mesh(grid, elements, tags, background, metal, region_count, geometry):
     """Show the physical object surfaces without the surrounding air box."""
     triangles, values = [], []
     if metal is not None and len(metal):
@@ -162,10 +183,9 @@ def _object_mesh(grid, elements, tags, background, metal, region_count):
             # dielectric and conductor faces even for a very thin coating.
             parts = pv.UnstructuredGrid({pv.CellType.TETRA: elements[inside]}, grid.points)
             parts.cell_data["region"] = grid.cell_data["region"][inside]
-            options = {"algorithm": "dataset_surface"} if pv.version_info >= (0, 47) else {}
-            skin = parts.extract_surface(**options)
-            triangles.append(skin.point_data["vtkOriginalPointIds"][skin.regular_faces])
-            values.append(skin.cell_data["region"])
+            faces, regions = _skin(parts)
+            triangles.append(faces)
+            values.append(regions)
     if not triangles:
         return None
     faces = np.concatenate(triangles)
@@ -174,10 +194,7 @@ def _object_mesh(grid, elements, tags, background, metal, region_count):
         # Coincident faces represent one interface. Give the wall precedence.
         _, keep = np.unique(np.sort(faces, axis=1), axis=0, return_index=True)
         faces, regions = faces[keep], regions[keep]
-    nodes, local = np.unique(faces, return_inverse=True)
-    surface = pv.PolyData.from_regular_faces(grid.points[nodes], local.reshape(-1, 3))
-    surface.cell_data["region"] = regions
-    return surface
+    return _mesh_surface(grid.points, faces, regions, geometry)
 
 
 def _port_outline(axis, position, aperture, circle=None):
@@ -285,6 +302,8 @@ class Viewport(QWidget):
         self._depth = 0.0
         self._views = {}
         self._grid = None
+        self._geometry = None
+        self._domain_mesh = None
         self._object_mesh = None
         self._domain = None
         self._auto_domain = False
@@ -349,6 +368,8 @@ class Viewport(QWidget):
         self._microstrip = {port.name for port in project.ports if port.microstrip}
         self._circles = resolved.circles
         self._grid = None
+        self._geometry = None
+        self._domain_mesh = None
         self._object_mesh = None
         # A port preview or Apply can rebuild the model before clear_port().
         # Keep the modelling camera saved before the temporary close-up.
@@ -940,17 +961,21 @@ class Viewport(QWidget):
             self.picked.emit(name)
         return False
 
-    def set_mesh(self, points, elements, tags=None, *, background=None, metal=None):
-        """Prepare the actual FEM tetrahedra, retaining per-cell material groups."""
+    def set_mesh(self, points, elements, tags=None, *, background=None, metal=None, geometry=None):
+        """Keep the tetrahedral topology for skin extraction and the map for display."""
         grid = pv.UnstructuredGrid({pv.CellType.TETRA: elements}, np.asarray(points) * _MM)
+        if geometry is not None:
+            geometry = dict(geometry, offsets=geometry["offsets"] * _MM)
         self._region_count = 1
         if tags is not None:
             regions, indices = np.unique(tags, return_inverse=True)
             grid.cell_data["region"] = indices.ravel()
             self._region_count = len(regions)
         self._object_mesh = _object_mesh(
-            grid, elements, tags, background, metal, self._region_count
+            grid, elements, tags, background, metal, self._region_count, geometry
         )
+        self._geometry = geometry
+        self._domain_mesh = None
         self._grid = grid
         self._remove_mesh()
 
@@ -960,6 +985,7 @@ class Viewport(QWidget):
 
     def _remove_mesh(self):
         self.plotter.remove_actor("mesh", reset_camera=False, render=False)
+        self.plotter.remove_actor("mesh_edges", reset_camera=False, render=False)
 
     def show_model(self):
         if self._mode != "model":
@@ -999,6 +1025,7 @@ class Viewport(QWidget):
         self.clear_domain()
         self.clear_port()
         dataset = self._grid
+        lines = None
         depth = 0.0
         mode = "mesh"
         if section:
@@ -1012,12 +1039,28 @@ class Viewport(QWidget):
             origin[axis] = depth
             # At the minimum face, VTK needs the outward normal to keep coplanar faces.
             direction = "-" + normal if fraction == 0 else normal
-            dataset = dataset.slice(normal=direction, origin=origin)
+            if self._geometry is None:
+                dataset = dataset.slice(normal=direction, origin=origin)
+            else:
+                dataset, lines = _curved_section(
+                    dataset.points,
+                    dataset.cell_connectivity.reshape(-1, 4),
+                    self._geometry,
+                    origin,
+                    direction,
+                )
+                if dataset.n_cells and "region" in self._grid.cell_data:
+                    owners = dataset.cell_data["parent"]
+                    dataset.cell_data["region"] = self._grid.cell_data["region"][owners]
             if not dataset.n_cells:
                 raise ValueError(f"The {_SECTIONS[normal]} plane does not cross the mesh.")
         elif not full_domain and self.has_object_mesh:
-            dataset = self._object_mesh
+            dataset, lines = self._object_mesh
             mode = "objects"
+        elif self._geometry is not None:
+            if self._domain_mesh is None:
+                self._domain_mesh = _mesh_surface(dataset.points, *_skin(dataset), self._geometry)
+            dataset, lines = self._domain_mesh
         options = {"color": "#dfecf6"}
         if "region" in dataset.cell_data:
             count = self._region_count
@@ -1030,9 +1073,19 @@ class Viewport(QWidget):
         self._mode = mode  # Preserve each view's camera, including the two 3D extents.
         self._depth = depth
         self._model_visible(False)
+        self._remove_mesh()
         self._add(
-            "mesh", dataset, show_edges=True, edge_color="#3d5a74", lighting=not section, **options
+            "mesh",
+            dataset,
+            show_edges=lines is None,
+            edge_color="#3d5a74",
+            lighting=not section,
+            **options,
         )
+        if lines is not None:
+            wire = self._add("mesh_edges", lines, color="#3d5a74", lighting=False)
+            wire.mapper.SetResolveCoincidentTopologyToPolygonOffset()
+            wire.mapper.SetRelativeCoincidentTopologyLineOffsetParameters(0, -1)
         self._restore_view()
 
     def _save_view(self):

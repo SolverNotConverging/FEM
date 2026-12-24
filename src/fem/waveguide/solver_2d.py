@@ -220,6 +220,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         self,
         *,
         adaptive_sizes=None,
+        geometry_order: int | str = 2,
         geometry_tolerance: float | None = None,
         max_element_size: float | None = None,
         resolution: tuple[int, int] | None = None,
@@ -259,6 +260,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             element_order=element_order,
             quadrature_order=quadrature_order,
             refinement_scale=1.0,
+            geometry_order=geometry_order,
             geometry_tolerance=geometry_tolerance,
             adaptive_sizes=adaptive_sizes,
         )
@@ -277,6 +279,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         element_order: int,
         quadrature_order: int,
         refinement_scale: float,
+        geometry_order: int | str = 2,
         geometry_tolerance: float | None = None,
         adaptive_sizes=None,
     ) -> FEMMesh2D:
@@ -344,6 +347,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         mesh_data = discretize_2d(
             self.geometry,
             adaptive_sizes=adaptive_sizes,
+            geometry_order=geometry_order,
             geometry_tolerance=geometry_tolerance,
             max_element_size=maximum,
             resolution=resolution,
@@ -366,6 +370,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
         self._discretized_revision = self.geometry.revision
         self._discretization_settings = {
             "max_element_size": maximum,
+            "geometry_order": geometry_order,
             "geometry_tolerance": geometry_tolerance,
             "resolution": resolution,
             "wavelength_elements": wavelength_count,
@@ -484,6 +489,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             element_order=int(settings["element_order"]),
             quadrature_order=int(settings["quadrature_order"]),
             adaptive_sizes=refined_size_targets(self.mesh_data, density_factor),
+            geometry_order=settings["geometry_order"],
             geometry_tolerance=settings["geometry_tolerance"],
             refinement_scale=float(settings["refinement_scale"]) / density_factor,
         )
@@ -955,6 +961,7 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             metadata={
                 **identity_metadata,
                 "ndofs": system.full_size, "element_order": self.mesh_data.info.element_order,
+                "geometry_order": self.mesh_data.info.geometry_order,
                 "quadrature_order": system.quadrature_order,
                 "requested_backend": request, **plan.diagnostics(), "gauss_convention": "amplitude",
                 "method": method,
@@ -988,9 +995,9 @@ class ModeSolver2D(WaveguideScene2D, ModalSolverMixin):
             )
         return result
 
-    def mesh(self, preset: str | None=None, *, geometry_tolerance: float | None=None, max_element_size: float | None=None, resolution: tuple[int, int] | None=None, wavelength_elements: int | None=None, material_aware: bool=True, interface_refinement: float | None=0.7, interface_refinement_width: float | None=None, boundary_refinement: float | None=0.5, boundary_refinement_width: float | None=None, element_order: int=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
+    def mesh(self, preset: str | None=None, *, geometry_tolerance: float | None=None, max_element_size: float | None=None, resolution: tuple[int, int] | None=None, wavelength_elements: int | None=None, material_aware: bool=True, interface_refinement: float | None=0.7, interface_refinement_width: float | None=None, boundary_refinement: float | None=0.5, boundary_refinement_width: float | None=None, element_order: int=2, geometry_order: int | str=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
         """Build the initial mesh; solve() may subsequently refine it."""
-        settings = {'geometry_tolerance': geometry_tolerance, 'max_element_size': max_element_size, 'resolution': resolution, 'wavelength_elements': wavelength_elements, 'material_aware': material_aware, 'interface_refinement': interface_refinement, 'interface_refinement_width': interface_refinement_width, 'boundary_refinement': boundary_refinement, 'boundary_refinement_width': boundary_refinement_width, 'element_order': element_order, 'quadrature_order': quadrature_order}
+        settings = {'geometry_order': geometry_order, 'geometry_tolerance': geometry_tolerance, 'max_element_size': max_element_size, 'resolution': resolution, 'wavelength_elements': wavelength_elements, 'material_aware': material_aware, 'interface_refinement': interface_refinement, 'interface_refinement_width': interface_refinement_width, 'boundary_refinement': boundary_refinement, 'boundary_refinement_width': boundary_refinement_width, 'element_order': element_order, 'quadrature_order': quadrature_order}
         return self._initial_mesh(preset, settings)
 
     _physical_axes = ('x', 'y')

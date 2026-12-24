@@ -782,6 +782,7 @@ class Workbench(W.QMainWindow):
                 self.project.settings,
                 size=s.size,
                 order=s.order,
+                geometry_order=s.geometry_order,
                 refinements=s.refinements,
                 modes=s.modes,
                 backend=s.backend,
@@ -1687,6 +1688,7 @@ class Workbench(W.QMainWindow):
             result.tags,
             background=result.background,
             metal=result.metal,
+            geometry=result.geometry,
         )
         self.mesh = result
 
@@ -1707,8 +1709,8 @@ class Workbench(W.QMainWindow):
             self.views.setCurrentIndex(_MODEL)
             self._enable()
 
-    def _with_mesh(self, size, order, refinements):
-        settings = replace(self.project.settings, size=size, order=order, refinements=refinements)
+    def _with_mesh(self, size, order, geometry_order, refinements):
+        settings = replace(self.project.settings, size=size, order=order, geometry_order=geometry_order, refinements=refinements)
         return replace(self.project, settings=settings)
 
     def _choose_backend(self, backend):
@@ -1723,20 +1725,20 @@ class Workbench(W.QMainWindow):
 
         self._attempt(select)
 
-    def _choose_mesh(self, size, order, refinements):
+    def _choose_mesh(self, size, order, geometry_order, refinements):
         def select():
-            choice = self._with_mesh(size, order, refinements)
-            self.change(choice, f"Study mesh selected · {mesh_size_label(size)} · order {order}")
+            choice = self._with_mesh(size, order, geometry_order, refinements)
+            self.change(choice, f"Study mesh selected · {mesh_size_label(size)} · P{order} Q{geometry_order}")
             if self.mesh_panel.active:
                 self._show_mesh(self.mesh_panel.active)
 
         self._attempt(select)
 
-    def _build_mesh(self, size, order, refinements):
+    def _build_mesh(self, size, order, geometry_order, refinements):
         def build():
-            self._job_project = self._with_mesh(size, order, refinements)
+            self._job_project = self._with_mesh(size, order, geometry_order, refinements)
             model.validate(self._job_project)
-            self.log_message(f"Building tetrahedra · {mesh_size_label(size)} · order {order}…")
+            self.log_message(f"Building tetrahedra · {mesh_size_label(size)} · P{order} Q{geometry_order}…")
             self.runner.start(self._job_project)
             self._enable()
 

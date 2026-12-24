@@ -25,6 +25,7 @@ class ScatteringResult(ResultMixin):
     metadata: dict
     current_facets: np.ndarray | None = None
     surface_current_vertices: np.ndarray | None = None
+    surface_current: np.ndarray | None = None
     incident_transverse: np.ndarray | None = None
     scattered_transverse: np.ndarray | None = None
     scattered_h: np.ndarray | None = None
@@ -46,12 +47,6 @@ class ScatteringResult(ResultMixin):
         """Complex (x, y) vectors at physical triangle centres, Et for TE or Ht for TM."""
         if self.scattered_transverse is not None:
             return self.incident_transverse + self.scattered_transverse
-
-    @property
-    def surface_current(self):
-        """Mean surface-current vector on each conducting facet, in A/m."""
-        if self.surface_current_vertices is not None:
-            return self.surface_current_vertices.mean(axis=1)
 
     @property
     def total(self):
@@ -110,10 +105,12 @@ class ScatteringResult(ResultMixin):
         grid.set_active_vectors("total_real", preference="cell")
         blocks = pv.MultiBlock({"fields": grid, "rcs": rcs_surface(self)})
         if self.current_facets is not None:
-            points = self.mesh_data.coordinates[self.current_facets].reshape(-1, 3)
-            triangles = np.arange(len(points)).reshape(-1, 3)
+            from fem.common._mesh_display import triangulate
+            points, triangles, _, current = triangulate(
+                self.mesh_data.coordinates, self.current_facets, self.mesh_data.metadata.get("geometry"),
+                corner_values=self.surface_current_vertices,
+            )
             skin = pv.PolyData.from_regular_faces(points, triangles)
-            current = self.surface_current_vertices.reshape(-1, 3)
             skin["Js_real"], skin["Js_imag"] = current.real, current.imag
             skin.set_active_vectors("Js_real")
             blocks["surface_current"] = skin

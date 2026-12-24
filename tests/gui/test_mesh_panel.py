@@ -65,7 +65,7 @@ def test_custom_size_presets_and_expressions(panel):
     panel.refinements.setValue(3)
     panel.build_button.click()
     assert not panel.error.isVisible()
-    assert builds == [("width / 6", 2, 3)]
+    assert builds == [("width / 6", 2, 2, 3)]
 
 
 def test_manual_sizes_in_auto_antenna_use_outer_pml_dimensions(panel):
@@ -112,11 +112,11 @@ def test_physics_sizing_tracks_frequency_order_and_refinements(panel):
     for index, expected in enumerate(PHYSICS_PRESETS):
         panel.physics_preset.setCurrentIndex(index)
         panel.build_button.click()
-        assert builds[-1] == (f"Physics:{expected}", 2, 1)
+        assert builds[-1] == (f"Physics:{expected}", 2, 2, 1)
     panel.sizing.setCurrentText("Manual size")
     assert panel.size_edit.text() == "width / 4"
     panel.build_button.click()
-    assert builds[-1] == ("width / 4", 2, 1)
+    assert builds[-1] == ("width / 4", 2, 2, 1)
 
 
 def test_physics_sweep_and_mixed_manual_previews(panel):
@@ -148,7 +148,7 @@ def test_physics_sweep_and_mixed_manual_previews(panel):
     choices = []
     panel.choose_requested.connect(lambda *args: choices.append(args))
     panel.choose_button.click()
-    assert choices == [("Physics:Fine", 1, 0)]
+    assert choices == [("Physics:Fine", 1, 2, 0)]
     panel.reset(insert_project())
     assert panel.sizing.isVisible() and not panel.physics_preset.isVisible()
     assert panel.size_edit.isVisible() and panel.size_edit.text() == "10"
@@ -170,10 +170,10 @@ def test_inspection_is_independent_of_study_and_replacement(panel):
     assert panel.size_edit.text() == "width / 6"
     assert panel.order.currentIndex() == 1 and panel.refinements.value() == 2
     panel.add(other, replacement, activate=False)
-    assert panel.options == (("10", 1, first), ("width / 6", 2, replacement))
+    assert panel.options == (("10", 1, 2, first), ("width / 6", 2, 2, replacement))
     assert panel.preview is replacement and not previews
     panel.choose_button.click()
-    assert chosen == [("width / 6", 2, 2)]
+    assert chosen == [("width / 6", 2, 2, 2)]
     assert panel.active is first
     panel.sync(other)
     assert panel.preview is panel.active is replacement
@@ -197,6 +197,27 @@ def test_inspection_is_independent_of_study_and_replacement(panel):
     assert len(previews) == 2
 
 
+def test_geometry_orders_are_distinct_mesh_choices(panel):
+    study = insert_project()
+    cubic = replace(study, settings=replace(study.settings, geometry_order=3))
+    first, second = _mesh(), _mesh()
+    panel.add(study, first)
+    assert panel.geometry_order.currentText() == "Q2 (quadratic)"
+    builds, chosen = [], []
+    panel.build_requested.connect(lambda *args: builds.append(args))
+    panel.choose_requested.connect(lambda *args: chosen.append(args))
+    panel.geometry_order.setCurrentIndex(2)
+    panel.build_button.click()
+    assert builds == [("10", 1, 3, 0)]
+    panel.add(cubic, second, activate=False)
+    assert panel.options == (("10", 1, 2, first), ("10", 1, 3, second))
+    assert panel.active is first and panel.preview is second
+    panel.choose_button.click()
+    assert chosen == builds
+    panel.sync(cubic)
+    assert panel.active is second
+
+
 def test_refinements_are_study_settings(panel):
     project = insert_project()
     result = _mesh()
@@ -205,7 +226,7 @@ def test_refinements_are_study_settings(panel):
     panel.choose_requested.connect(lambda *args: chosen.append(args))
     panel.refinements.setValue(4)
     panel.choose_button.click()
-    assert chosen == [("10", 1, 4)]
+    assert chosen == [("10", 1, 2, 4)]
     panel.sync(replace(project, settings=replace(project.settings, refinements=4)))
     assert panel.active is panel.preview is result
     assert not panel.choose_button.isEnabled()

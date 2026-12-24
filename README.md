@@ -30,6 +30,11 @@ modes.show()  # fields, mesh and material regions
 This quasi-TEM microstrip mode has `neff ≈ 1.887 - 0.020j` and about 36 dB/m of
 dielectric plus copper loss.
 
+All solvers default to quadratic geometry (Q2). Use `solver.mesh(geometry_order="Q1")`
+for straight edges and flat faces or `solver.mesh(geometry_order="Q3")` for cubic
+geometry. Set the field order separately with `element_order`. See the
+[geometry settings](docs/conventions.md#geometry-order) for details.
+
 ## Solvers
 
 | Class | Problem | Guide | Examples |

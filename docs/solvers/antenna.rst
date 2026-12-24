@@ -196,7 +196,7 @@ Key API
        refinement (box/sphere) near feeds and apertures.
    * - ``mesh``
      - ``preset=None``, ``max_element_size=None``, ``wavelength_elements=None``,
-       ``cad_point_size=None``, ``element_order=2``, ``quadrature_order=5``,
+       ``cad_point_size=None``, ``element_order=2``, ``geometry_order=2``, ``quadrature_order=5``,
        ``geometry_tolerance=None``, ``resolve_skin_depth=False``
      - Generate the tetrahedral mesh. ``Normal`` targets 5 quadratic elements
        per local wavelength; port faces inherit the refined triangles.
@@ -451,8 +451,9 @@ Outputs, visualization, and persistence
 ``modal_s_parameters``, ``channels``, ``outgoing``, ``port_voltage``,
 ``port_current``, ``radiated_power``, ``accepted_power``, ``incident_power``,
 cell-averaged ``electric_field`` / ``magnetic_field``, ``surface_current``
-(face mean) and ``surface_current_vertices`` (three one-sided corner vectors per
-conducting triangle at second order), and ``solve_info``. ``AntennaSweep``
+(area-weighted face mean) and ``surface_current_vertices`` (three one-sided
+corner vectors per conducting triangle for quadratic fields or curved meshes),
+and ``solve_info``. ``AntennaSweep``
 provides indexing (``sweep[i]``), ``sweep.frequencies``, and stacked
 ``sweep.s_parameters``.
 

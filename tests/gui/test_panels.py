@@ -140,7 +140,7 @@ def test_work_planes_profiles_and_physics_nodes(nav):
     assert "GHz" in find("Sweep").text(0)
     assert "mm" not in nav.mesh_root.text(0)
     mesh = SimpleNamespace(elements=[0, 1, 2])
-    nav.sync_meshes([(project.settings.size, 1, mesh), ("5", 2, mesh)], None, project.settings)
+    nav.sync_meshes([(project.settings.size, 1, 2, mesh), ("5", 2, 3, mesh)], None, project.settings)
     assert "Physics" in nav.mesh_root.child(0).text(0)
     assert "mm" not in nav.mesh_root.child(0).text(0)
     assert "5 mm" in nav.mesh_root.child(1).text(0)

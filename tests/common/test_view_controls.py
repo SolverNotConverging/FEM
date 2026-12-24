@@ -65,12 +65,17 @@ def test_eigenfrequency_scalar_material_and_diagnostics():
     try:
         view._component.setCurrentText("Ey")
         assert view._probe.isEnabled()
-        np.testing.assert_allclose(view._plane.scalars, modes[0].fields.component("Ey").real)
+        from fem.common._mesh_display import triangulate
+        mesh = modes.mesh_data
+        _, _, parent = triangulate(mesh.nodes, mesh.elements, mesh.metadata["geometry"])
+        np.testing.assert_array_equal(np.unique(parent), np.arange(len(mesh.elements)))
+        expected = modes[0].fields.component("Ey")[parent]
+        np.testing.assert_allclose(view._plane.scalars, expected.real)
         assert "TE" in view._info.text()
         assert modes.solve_info["method"] in view._info.text()
         assert "residual" in view._source.details(modes, 0)
         view._phase.setValue(90)
-        np.testing.assert_allclose(view._plane.scalars, -modes[0].fields.component("Ey").imag, atol=1e-10)
+        np.testing.assert_allclose(view._plane.scalars, -expected.imag, atol=1e-10)
     finally:
         view._clear_body()
         view._window.close()

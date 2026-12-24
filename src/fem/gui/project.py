@@ -104,6 +104,7 @@ class Settings:
     family: str = "Antenna"
     size: str = "Physics:Coarse"
     order: int = 1
+    geometry_order: int = 2
     modes: int = 1
     backend: str = "auto"
     refinements: int = 0
@@ -673,6 +674,8 @@ def _resolve_history(project: Project) -> Resolved:
     validate_backend(s.backend)
     if type(s.order) is not int or s.order not in (1, 2):
         raise ValueError("Use linear or quadratic elements.")
+    if type(s.geometry_order) is not int or s.geometry_order not in (1, 2, 3):
+        raise ValueError("Use Q1, Q2 or Q3 geometry.")
     if (
         type(s.modes) is not int
         or s.modes <= 0
@@ -827,7 +830,7 @@ def build_solver(project):
     """Build a fresh solver in the job process and generate the initial mesh."""
     model, solver = _configure(project, _resolve_history(project))
     s = project.settings
-    solver.mesh(element_order=s.order, **_mesh_options(s, model.parameters))
+    solver.mesh(element_order=s.order, geometry_order=s.geometry_order, **_mesh_options(s, model.parameters))
     return solver
 
 

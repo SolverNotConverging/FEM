@@ -131,7 +131,7 @@ Key API
      - Refine elements locally inside a 2D or 3D shape.
    * - ``mesh``
      - ``preset=None``, ``max_element_size=None``, ``wavelength_elements=None``,
-       ``element_order=2``, ``quadrature_order=5``, ``geometry_tolerance=None``
+       ``element_order=2``, ``geometry_order=2``, ``quadrature_order=5``, ``geometry_tolerance=None``
        (plus ``pml_layers=3``, ``resolution=None`` in 2D; ``material_aware=True``
        in 3D)
      - Generate a periodic conforming mesh with matched master/slave :math:`z`

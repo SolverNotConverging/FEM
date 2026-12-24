@@ -577,12 +577,12 @@ class PeriodicH5Archive:
                 dimension=mesh["dimension"],
                 metadata=result_metadata,
             )
-            object.__setattr__(result, "_mesh_snapshot", MeshSnapshot(points, mesh["cells"],
-                ("x", "z") if mesh["dimension"] == 2 else ("x", "y", "z"), {},
-                {"boundary_facets": mesh["boundaries"], "physical_names": mesh["physical_names"]}))
             snapshot = read_value(group["mesh_snapshot"], {"MeshSnapshot": MeshSnapshot}) if "mesh_snapshot" in group else None
-            if snapshot is not None:
-                object.__setattr__(result, "_mesh_snapshot", snapshot)
+            if snapshot is None:
+                snapshot = MeshSnapshot(points, mesh["cells"],
+                    ("x", "z") if mesh["dimension"] == 2 else ("x", "y", "z"), {},
+                    {"boundary_facets": mesh["boundaries"], "physical_names": mesh["physical_names"]})
+            result._set_mesh_snapshot(snapshot)
             return result
 
 

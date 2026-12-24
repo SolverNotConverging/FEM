@@ -45,7 +45,7 @@ def _page():
 
 class SettingsPane(W.QFrame):
     material_changed = Signal(str)
-    study_mesh_changed = Signal(str, int, int)
+    study_mesh_changed = Signal(str, int, int, int)
     backend_changed = Signal(str)
     port_selected = Signal(int)
 
@@ -298,14 +298,14 @@ class SettingsPane(W.QFrame):
             title = f"Linear sweep   ·   {s.sweep_points} samples\n{start:g} – {stop:g} GHz"
         self.study_type.setText(f"{title}\nPorts   ·   {len(project.ports)}")
         self.mesh_choice.clear()
-        for i, (size, order, result) in enumerate(self.mesh.options, 1):
+        for i, (size, order, geometry, result) in enumerate(self.mesh.options, 1):
             self.mesh_choice.addItem(
-                f"Mesh {i} · {mesh_size_label(size)} · P{order}", (size, order)
+                f"Mesh {i} · {mesh_size_label(size)} · P{order} Q{geometry}", (size, order, geometry)
             )
             if result is self.mesh.active:
                 self.mesh_choice.setCurrentIndex(i - 1)
         if self.mesh.active is None:
-            self.mesh_choice.insertItem(0, f"Build · {mesh_size_label(s.size)} · P{s.order}")
+            self.mesh_choice.insertItem(0, f"Build · {mesh_size_label(s.size)} · P{s.order} Q{s.geometry_order}")
             self.mesh_choice.setCurrentIndex(0)
             self.mesh_summary.setText(
                 "No preview for this size. Build and inspect the mesh first or compute directly."

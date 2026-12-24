@@ -381,7 +381,7 @@ def test_anisotropic_background_uses_cross_component_wavelength():
     assert solver.mesh().info.requested_maximum_edge == pytest.approx(.01 / 8)
 
 
-def test_curvature_tolerance_reduces_area_and_capacitance_error():
+def test_chord_tolerance_reduces_linear_geometry_area_and_capacitance_error():
     from fem import ElectrostaticSolver, EPSILON_0
     exact = 2 * np.pi * EPSILON_0 / np.log(.4 / .16)
     errors = []
@@ -393,7 +393,7 @@ def test_curvature_tolerance_reduces_area_and_capacitance_error():
         solver.set_potential(geometry=disk, potential=1., name="core")
         solver.set_potential(geometry=ground, potential=0.)
         mesh = solver.mesh(max_element_size=.15, interface_refinement=None, boundary_refinement=None,
-                           geometry_tolerance=tolerance)
+                           geometry_order=1, geometry_tolerance=tolerance)
         result = solver.solve(max_refinements=0, backend="cpu")
         owned = mesh.potential_cells[solver.geometry.potentials[0].id]
         vertices = mesh.nodes[mesh.elements[owned]]
@@ -442,6 +442,7 @@ def test_manual_refinement_preserves_coax_field_accuracy():
     solver = make_solver()
     options = dict(num_modes=1, backend="cpu", dense_linearization_limit=4, adaptive_tolerance=1e-10)
     before = solver.solve(max_refinements=3, **options)
+    before_error = field_errors(before[0], solver.system.basis.dx / solver.k0**2)
     after_mesh = solver.refine(1.5)
     after = solver.solve(max_refinements=0, **options)
 
@@ -452,7 +453,8 @@ def test_manual_refinement_preserves_coax_field_accuracy():
 
     assert after_mesh.info.elements > len(before.mesh_data.elements)
     assert near_conductor(after.mesh_data) < near_conductor(before.mesh_data)
-    assert field_errors(after[0])["electric_relative_l2_error"] < field_errors(before[0])["electric_relative_l2_error"]
+    after_error = field_errors(after[0], solver.system.basis.dx / solver.k0**2)
+    assert after_error["electric_relative_l2_error"] < before_error["electric_relative_l2_error"]
 
 
 def test_failed_periodic_solve_refines_the_accepted_local_mesh(monkeypatch):
@@ -480,12 +482,12 @@ def test_periodic_3d_curvature_controls_material_volume(shape, exact):
     errors = []
     for tolerance in (None, .00035):
         mesh = solver.mesh(geometry_tolerance=tolerance, element_order=1)
-        points = mesh.nodes[mesh.elements[mesh.element_tags == 2]]
-        volume = abs(np.linalg.det(points[:, 1:] - points[:, :1])).sum() / 6
+        assert mesh.info.geometry_order == 2
+        volume = solver.system.basis.dx[mesh.element_tags == 2].sum() / solver.k0**3
         errors.append(abs(volume / exact - 1))
         slave, master = mesh.periodic_node_pairs.T
         np.testing.assert_allclose(mesh.nodes[slave, :2], mesh.nodes[master, :2], atol=1e-12)
-    assert errors[1] < errors[0] < .04
+    assert errors[1] < errors[0] < .001
     assert solver._discretize_options["geometry_tolerance"] == tolerance
 
 
@@ -538,9 +540,8 @@ def test_default_periodic_3d_curvature_resolves_a_subcell_inclusion():
     solver.add_geometry(shape=shapes.Sphere(center=(.5, .5, .5), radius=radius),
                         material=materials.Material(epsilon=2))
     mesh = solver.mesh(element_order=1)
-    points = mesh.nodes[mesh.elements[mesh.element_tags == 2]]
-    volume = abs(np.linalg.det(points[:, 1:] - points[:, :1])).sum() / 6
-    assert volume == pytest.approx(4*np.pi*radius**3 / 3, rel=.04)
+    volume = solver.system.basis.dx[mesh.element_tags == 2].sum() / solver.k0**3
+    assert volume == pytest.approx(4*np.pi*radius**3 / 3, rel=.001)
 
 
 def test_periodic_3d_refinement_preserves_narrow_gap():

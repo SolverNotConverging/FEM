@@ -9,6 +9,48 @@ import numpy as np
 from .meshing import FEMMesh, _mesh_extrema
 
 
+def mapped_flux_indicators(basis, potential, epsilon, charge, prescribed_facets, quadrature_order):
+    """Integrate the mapped displacement residual and the two one-sided normal traces."""
+    from skfem import FacetBasis
+    from fem.adaptivity._volume import derivative_operators, partial
+
+    mesh = basis.mesh
+
+    def displacement(space):
+        tensors = epsilon if space.tind is None else epsilon[space.tind]
+        return -np.einsum("cij,jcq->icq", tensors, space.interpolate(potential).grad)
+
+    def diameter(nodes):
+        return np.maximum.reduce([
+            np.linalg.norm(mesh.p[:, i] - mesh.p[:, j], axis=0)
+            for i, j in combinations(nodes, 2)
+        ])
+
+    d = displacement(basis)
+    operators = derivative_operators(basis)
+    divergence = sum(partial(component, axis, operators) for axis, component in enumerate(d))
+    squared = diameter(mesh.t)**2 * np.sum(basis.dx * (charge[:, None] - divergence)**2, axis=1)
+    scale = np.sum(basis.dx * np.sum(d**2, axis=0))
+    for interior in (False, True):
+        active = np.flatnonzero(~prescribed_facets & ((mesh.f2t[1] >= 0) == interior))
+        for start in range(0, len(active), 4096):
+            facets = active[start:start + 4096]
+            options = dict(facets=facets, intorder=quadrature_order, dofs=basis.dofs)
+            left = FacetBasis(mesh, basis.elem, side=0, **options)
+            jump = displacement(left)
+            if interior:
+                right = FacetBasis(mesh, basis.elem, side=1, **options)
+                jump -= displacement(right)
+            normal = np.sum(jump * left.normals, axis=0)
+            size = left.dx.sum(axis=1) if mesh.dim() == 2 else diameter(mesh.facets[:, facets])
+            contribution = size * np.sum(left.dx * normal**2, axis=1)
+            if interior:
+                contribution *= .5
+                np.add.at(squared, right.tind, contribution)
+            np.add.at(squared, left.tind, contribution)
+    return squared, float(np.sqrt(squared.sum() / max(scale, np.finfo(float).tiny)))
+
+
 def flux_indicators(mesh: FEMMesh, displacement: np.ndarray, charge: np.ndarray,
                     prescribed_facets: np.ndarray, corner_displacement=None) -> tuple[np.ndarray, float]:
     """Estimate discretization error from div(D)=rho and normal-flux jumps.

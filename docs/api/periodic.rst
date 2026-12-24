@@ -506,7 +506,7 @@ Returns: the refined mesh stored in ``mesh_data``.
 
 .. code-block:: python
 
-    PeriodicModeSolver2D.mesh(preset=None, *, geometry_tolerance=None, pml_layers=3, max_element_size=None, resolution=None, wavelength_elements=None, element_order=2, quadrature_order=5)
+    PeriodicModeSolver2D.mesh(preset=None, *, geometry_tolerance=None, pml_layers=3, max_element_size=None, resolution=None, wavelength_elements=None, element_order=2, geometry_order=2, quadrature_order=5)
 
 Build the initial mesh; solve() may subsequently refine it.
 
@@ -553,7 +553,12 @@ Build the initial mesh; solve() may subsequently refine it.
      - ``int``
      - No
      - ``2``
-     - Finite-element polynomial order (1 or 2).
+     - Field interpolation order (1 or 2).
+   * - ``geometry_order``
+     - ``int | str``
+     - No
+     - ``2``
+     - Coordinate mapping degree, 1 (Q1), 2 (Q2, default) or 3 (Q3). Also accepts the Q labels.
    * - ``quadrature_order``
      - ``int``
      - No
@@ -1368,7 +1373,7 @@ Returns: the refined mesh stored in ``mesh_data``.
 
 .. code-block:: python
 
-    PeriodicModeSolver3D.mesh(preset=None, *, geometry_tolerance=None, max_element_size=None, wavelength_elements=None, material_aware=True, element_order=2, quadrature_order=5)
+    PeriodicModeSolver3D.mesh(preset=None, *, geometry_tolerance=None, max_element_size=None, wavelength_elements=None, material_aware=True, element_order=2, geometry_order=2, quadrature_order=5)
 
 Build the initial mesh; solve() may subsequently refine it.
 
@@ -1410,7 +1415,12 @@ Build the initial mesh; solve() may subsequently refine it.
      - ``int``
      - No
      - ``2``
-     - Finite-element polynomial order (1 or 2).
+     - Field interpolation order (1 or 2).
+   * - ``geometry_order``
+     - ``int | str``
+     - No
+     - ``2``
+     - Coordinate mapping degree, 1 (Q1), 2 (Q2, default) or 3 (Q3). Also accepts the Q labels.
    * - ``quadrature_order``
      - ``int``
      - No

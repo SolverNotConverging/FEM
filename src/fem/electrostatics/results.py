@@ -86,6 +86,7 @@ class ElectrostaticResult(ResultMixin):
                               method=self.method, charge_imbalance=self.charge_imbalance,
                               selection_reason=self.selection_reason, fallback_reason=self.fallback_reason,
                               element_order=self.mesh_data.info.get("element_order"),
+                              geometry_order=self.mesh_data.info.get("geometry_order"),
                               quadrature_order=self.quadrature_order,
                               max_refinements=self.max_refinements, adaptive_tolerance=self.adaptive_tolerance,
                               ndofs=len(self.potential if self.potential_coefficients is None else self.potential_coefficients),

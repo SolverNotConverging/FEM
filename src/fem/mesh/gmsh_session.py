@@ -6,7 +6,7 @@ from uuid import uuid4
 
 _LOCK = RLock()
 _OPTIONS = (
-    "General.Terminal", "Mesh.ElementOrder", "Mesh.Algorithm", "Mesh.RecombineAll",
+    "General.Terminal", "Mesh.ElementOrder", "Mesh.SecondOrderLinear", "Mesh.SecondOrderIncomplete", "Mesh.Algorithm", "Mesh.RecombineAll",
     "Mesh.MeshSizeMax", "Mesh.MeshSizeMin", "Mesh.MeshSizeFromCurvature",
     "Mesh.MeshSizeExtendFromBoundary", "Mesh.MeshSizeFromPoints",
 )
@@ -40,6 +40,9 @@ def gmsh_session(gmsh):
         name = "fem_" + uuid4().hex
         gmsh.model.add(name)
         cleanup.callback(_remove_model, gmsh, name)
+        # Read linear topology before elevating it in read_geometry.
         gmsh.option.setNumber("Mesh.ElementOrder", 1)
+        gmsh.option.setNumber("Mesh.SecondOrderLinear", 0)
+        gmsh.option.setNumber("Mesh.SecondOrderIncomplete", 0)
         gmsh.option.setNumber("Mesh.RecombineAll", 0)
         yield gmsh.model.occ

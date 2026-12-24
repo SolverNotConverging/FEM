@@ -12,7 +12,6 @@ from time import perf_counter
 import numpy as np
 from matplotlib.figure import Figure
 from scipy.constants import epsilon_0, mu_0
-from skfem.quadrature import get_quadrature_tri
 
 from fem.waveguide import ModeSolver2D
 
@@ -36,24 +35,19 @@ def make_solver():
     return solver
 
 
-def field_errors(mode):
+def field_errors(mode, weights):
     """Integrate full-vector errors on the numerical triangles, phase aligned.
 
     Both solutions carry 1 W of forward time-average power. Align only the
     arbitrary global phase, never fit the numerical amplitude to the theory.
-    Straight triangle edges approximate the circular walls, so the errors
-    include geometry approximation and are integrated on the numerical domain.
+    Integrate with the same physical quadrature as the assembled system,
+    including the pointwise Jacobian of the curved walls.
     """
     fields = mode.fields
     x, y = fields.coordinates
-    points, cells = fields.mesh_points, fields.mesh_cells
-    triangles = points[cells]
-    u, v = triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]
-    jacobian = np.abs(u[:, 0] * v[:, 1] - u[:, 1] * v[:, 0])
-    _, reference_weights = get_quadrature_tri(QUADRATURE_ORDER)
-    weights = (jacobian[:, None] * reference_weights).ravel()
-    if fields.metadata['element_quadrature_shape'] != (len(cells), len(reference_weights)):
+    if fields.metadata['element_quadrature_shape'] != weights.shape:
         raise ValueError('Unexpected field sampling; quadrature weights would not match.')
+    weights = weights.ravel()
     eta = np.sqrt(mu_0 / epsilon_0)
     impedance = eta * np.log(OUTER_RADIUS / INNER_RADIUS) / (2 * np.pi)
     voltage = np.sqrt(2 * impedance)  # Peak phasor, 1 W time-average power.
@@ -83,7 +77,7 @@ def field_errors(mode):
     )
 
 
-def compare(max_refinements=4, adaptive_tolerance=.05, *, uniform=False, field_target=None):
+def compare(max_refinements=5, adaptive_tolerance=.05, *, uniform=False, field_target=None):
     rows, histories, meshes = [], [], []
     # Repeat the same initial mesh with increasing solve budgets because the
     # public result contains final fields, not intermediate field snapshots.
@@ -102,13 +96,14 @@ def compare(max_refinements=4, adaptive_tolerance=.05, *, uniform=False, field_t
         history = result.solve_info['adaptive_history']
         row = dict(
             strategy='uniform' if uniform else 'local', ndofs=solver.system.ndofs,
+            geometry_order=solver.mesh_data.info.geometry_order,
             minimum_quality=history[-1]['minimum_quality'],
             refinement_budget=budget, completed_refinements=budget if uniform else history[-1]['refinement'],
             elements=len(mode.fields.mesh_cells), nodes=len(mode.fields.mesh_points),
             frequency_hz=FREQUENCY, inner_radius_m=INNER_RADIUS, outer_radius_m=OUTER_RADIUS,
             neff_real=mode.neff.real, neff_imag=mode.neff.imag,
             absolute_neff_error=abs(mode.neff - 1),
-            **field_errors(mode), algebraic_residual=mode.residual,
+            **field_errors(mode, solver.system.basis.dx / solver.k0**2), algebraic_residual=mode.residual,
             adaptive_residual=result.solve_info['adaptive_residual'],
             adaptive_tolerance=adaptive_tolerance,
             adaptive_converged=result.solve_info['adaptive_converged'],
@@ -191,7 +186,7 @@ def check(rows, field_target=.05):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--max-refinements', type=int, default=4)
+    parser.add_argument('--max-refinements', type=int, default=5)
     parser.add_argument('--adaptive-tolerance', type=float, default=.05)
     parser.add_argument('--field-target', type=float, help='Compare local and uniform refinement at this relative electric-field L2 error.')
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)

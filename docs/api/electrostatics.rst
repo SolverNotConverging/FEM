@@ -559,7 +559,7 @@ Returns: None.
 
 .. code-block:: python
 
-    ElectrostaticSolver.mesh(*, max_element_size=None, element_order=2, quadrature_order=5, material_aware=True, interface_refinement=0.7, boundary_refinement=0.5, interface_refinement_width=None, boundary_refinement_width=None, geometry_tolerance=None)
+    ElectrostaticSolver.mesh(*, max_element_size=None, element_order=2, geometry_order=2, quadrature_order=5, material_aware=True, interface_refinement=0.7, boundary_refinement=0.5, interface_refinement_width=None, boundary_refinement_width=None, geometry_tolerance=None)
 
 Discretize after geometry; high-Dk regions and boundaries refine locally.
 
@@ -581,7 +581,12 @@ Discretize after geometry; high-Dk regions and boundaries refine locally.
      - ``int``
      - No
      - ``2``
-     - Finite-element polynomial order (1 or 2).
+     - Field interpolation order (1 or 2).
+   * - ``geometry_order``
+     - ``int | str``
+     - No
+     - ``2``
+     - Coordinate mapping degree, 1 (Q1), 2 (Q2, default) or 3 (Q3). Also accepts the Q labels.
    * - ``quadrature_order``
      - ``int``
      - No

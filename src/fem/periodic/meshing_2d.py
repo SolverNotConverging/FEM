@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from fem.mesh.gmsh_session import gmsh_session
+from fem.mesh.curved import attach_geometry, read_geometry, retry_curved_mesh
+from fem.common.discretization import geometry_degree
 
 import numpy as np
 from fem.common._mesh_sizing import append_size_view, curve_size_fields, size_view
@@ -24,6 +26,7 @@ class MeshInfo:
     maximum_edge: float
     requested_maximum_edge: float
     element_order: int = 1
+    geometry_order: int = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -154,17 +157,20 @@ def _facet_groups(
     return output
 
 
+@retry_curved_mesh
 def discretize_periodic_2d(
     geometry: GeometryModel2D,
     *,
+    geometry_order: int | str = 2,
     geometry_tolerance: float | None = None,
+    _curve_density: int = 24,
     adaptive_sizes=None,
     max_element_size: float,
     element_order: int = 1,
     pml_layers: int = 3,
     periodic_axes=None,
 ) -> FEMPeriodicMesh2D:
-    """Create a first-order triangular mesh with a Gmsh periodic node map."""
+    """Create a triangular mesh with a Gmsh periodic node map."""
 
     label_axes = periodic_axes is not None
     if periodic_axes is None:
@@ -187,6 +193,7 @@ def discretize_periodic_2d(
     width = xmax - xmin
     period = zmax - zmin
     scale = 1.0 / max(width, period)
+    geometry_order = geometry_degree(geometry_order)
     with gmsh_session(gmsh) as occ:
         try:
             # CAD strips bound the normal cell extent independently of tangential size.
@@ -339,7 +346,7 @@ def discretize_periodic_2d(
             )
             gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
             gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
-            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 24)
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", _curve_density)
             gmsh.model.mesh.generate(2)
 
             node_tags, coordinates, _ = gmsh.model.mesh.getNodes()
@@ -397,11 +404,13 @@ def discretize_periodic_2d(
                     raise MeshError("A requested PML layer has no active triangles.")
             mesh = MeshTri(points.T, triangles.T)
             groups = _facet_groups(mesh, lookup, gmsh, curve_groups)
+            controls = read_geometry(gmsh, 2, geometry_order, (xmin, zmin), scale)
         except (MeshError, ConfigurationError):
             raise
         except Exception as exc:
             raise MeshError(f"Gmsh failed to generate the 2D periodic mesh: {exc}") from exc
 
+    mesh = attach_geometry(mesh, controls)
     # Verify the geometric correspondence independently of Gmsh's metadata.
     tolerance_physical = 2e-8 * max(width, period)
     differences = points[slave_nodes] - points[master_nodes]
@@ -433,6 +442,7 @@ def discretize_periodic_2d(
             maximum_edge=hmax,
             requested_maximum_edge=maximum,
             element_order=element_order,
+            geometry_order=geometry_order,
         ),
         geometry_revision=geometry.revision,
     )

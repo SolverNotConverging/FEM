@@ -160,6 +160,7 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         *,
         adaptive_sizes=None,
         refinement_scale: float = 1.,
+        geometry_order: int | str = 2,
         geometry_tolerance: float | None = None,
         max_element_size: float | None = None,
         preset: str | None = None,
@@ -171,6 +172,7 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         element_order, quadrature_order = field_orders(element_order, quadrature_order, (1, 2))
         options = {
             "refinement_scale": refinement_scale,
+            "geometry_order": geometry_order,
             "geometry_tolerance": geometry_tolerance,
             "max_element_size": max_element_size,
             "preset": preset,
@@ -182,6 +184,7 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
         mesh_data = discretize_3d(
             self.geometry,
             adaptive_sizes=adaptive_sizes,
+            geometry_order=geometry_order,
             geometry_tolerance=geometry_tolerance,
             max_element_size=max_element_size,
             preset=preset,
@@ -615,6 +618,7 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
                 "brillouin_zone": selection.brillouin_zone,
                 "mesh": asdict(self.mesh_data.info),
                 "element_order": self.mesh_data.info.element_order,
+                "geometry_order": self.mesh_data.info.geometry_order,
                 "mesh_element_tags": self.mesh_data.element_tags,
                 "periodic_node_pairs": self.mesh_data.periodic_node_pairs,
                 "periodic_edge_pairs": self.mesh_data.periodic_edge_pairs,
@@ -641,9 +645,9 @@ class PeriodicModeSolver3D(PeriodicScene3D, ModalSolverMixin):
     def result(self):
         return self._result
 
-    def mesh(self, preset: str | None=None, *, geometry_tolerance: float | None=None, max_element_size: float | None=None, wavelength_elements: int | None=None, material_aware: bool=True, element_order: int=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
+    def mesh(self, preset: str | None=None, *, geometry_tolerance: float | None=None, max_element_size: float | None=None, wavelength_elements: int | None=None, material_aware: bool=True, element_order: int=2, geometry_order: int | str=2, quadrature_order: int=DEFAULT_QUADRATURE_ORDER):
         """Build the initial mesh; solve() may subsequently refine it."""
-        settings = {'geometry_tolerance': geometry_tolerance, 'max_element_size': max_element_size, 'wavelength_elements': wavelength_elements, 'material_aware': material_aware, 'element_order': element_order, 'quadrature_order': quadrature_order}
+        settings = {'geometry_order': geometry_order, 'geometry_tolerance': geometry_tolerance, 'max_element_size': max_element_size, 'wavelength_elements': wavelength_elements, 'material_aware': material_aware, 'element_order': element_order, 'quadrature_order': quadrature_order}
         return self._initial_mesh(preset, settings)
 
     _physical_axes = ('x', 'y', 'z')

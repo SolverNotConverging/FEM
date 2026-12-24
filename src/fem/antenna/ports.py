@@ -149,7 +149,7 @@ class WaveguidePort:
         return boundary[conducting], boundary[~conducting]
 
     def section(self, mesh, element, candidates, length, tags, names, impedance_edges,
-                quadrature_order, *, preview=False, cut=None):
+                quadrature_order, *, preview=False, cut=None, geometry_order=2):
         axis = "xyz".index(self.axis)
         uv = [i for i in range(3) if i != axis]
         tol = length * 1e-9
@@ -174,9 +174,11 @@ class WaveguidePort:
         if not self.microstrip:
             self._check_rim(mesh, facets, candidates, axis, uv, tol)
         nodes, local = np.unique(mesh.facets[:, facets], return_inverse=True)
+        from fem.mesh.curved import section_geometry, with_geometry
         tri = MeshTri(mesh.p[:, nodes][uv], local.reshape(3, -1))
+        tri = with_geometry(tri, section_geometry(mesh, nodes, uv))
         hmin, hmax = _edge_extrema(tri.p.T, tri.t.T)
-        info = MeshInfo(tri.nvertices, tri.nelements, hmin, hmax, hmax, element.maxdeg)
+        info = MeshInfo(tri.nvertices, tri.nelements, hmin, hmax, hmax, element.maxdeg, geometry_order=geometry_order)
         if self.microstrip:
             boundary, magnetic = self._microstrip_edges(mesh, candidates, tri, nodes, axis, tol)
         else:
@@ -288,13 +290,13 @@ class PortSection:
                 "channel_methods": tuple(methods), "channel_blocks": blocks,
                 "polarization_axis": self.port.polarization_axis}
         )
-        object.__setattr__(result, "_mesh_snapshot", snapshot)
+        result._set_mesh_snapshot(snapshot)
         if tracking is not None:
             from fem.tracking.sweep import track_cases
             result, = track_cases(solver, [result], tracking, reference)
         if reference is not None:
             result = follow_channels(reference, result, self.port, solver.system.basis.dx.ravel(), tracking)
-            object.__setattr__(result, "_mesh_snapshot", snapshot)
+            result._set_mesh_snapshot(snapshot)
         return result
 
     def operators(self, modes):

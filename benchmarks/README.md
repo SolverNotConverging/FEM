@@ -18,7 +18,7 @@ The figure compares each method with its own problem’s initial mesh. A value o
 | Where did MMG help most? | Two local MMG3D passes gave 0.0808% guide transmission error, versus 20.6% for local Gmsh and 1.22% for uniform sizing. MMG used more time and memory than either control. [Two-port guide](amr_observables/multiport.md) |
 | Does every observable improve? | The eccentric capacitor’s initial charge was unusually close to theory. Its estimator decreased on refinement, but its initial capacitance error remained the smallest. [Eccentric capacitor](amr_observables/narrow_gap.md) |
 | When did the absorber matter? | Once the physical estimator passed, angular scattering-width error was still 4.57%. Increasing the shell from one to eight layers brought it to 0.355% on the same physical mesh. [Absorbing-layer convergence](pml_convergence/README.md) |
-| What did local refinement save at matched accuracy? | A 5% electric-field target in the coax required 6,260 reduced DOFs locally and 7,176 uniformly. [Coaxial TEM field](coaxial_waveguide_adaptivity/README.md) |
+| What did local refinement save at matched accuracy? | A 5% electric-field target in the coax required 4,128 reduced DOFs locally and 7,176 uniformly. [Coaxial TEM field](coaxial_waveguide_adaptivity/README.md) |
 
 ## Analytical benchmarks
 

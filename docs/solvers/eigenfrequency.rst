@@ -31,8 +31,10 @@ interest. Physical E and H are sampled at cell centers and share the arbitrary
 normalization and phase of the eigenvector. At zero frequency only the primary
 field is defined and the complementary field is stored as zero.
 
-The eigenfrequency solvers default to linear elements and quadrature order
-2p + 3 for polynomial order p. Explicit mesh settings survive geometry edits.
+The eigenfrequency solvers default to linear fields and quadrature order
+2p + 3 for field order p. Geometry defaults to quadratic. Pass
+``geometry_order="Q1"`` or ``geometry_order="Q3"`` to ``mesh()`` for linear
+or cubic geometry. Explicit mesh settings survive geometry edits.
 For a PML the effective maximum edge is capped at one quarter of its thickness.
 Inspect ``solve_info["mesh_settings"]`` and ``solve_info["effective_max_element_size"]``
 to compare the requested settings with the final mesh target.

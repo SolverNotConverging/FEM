@@ -64,17 +64,21 @@ def add_geometry(ax, case) -> bool:
     if mesh is None or mesh.coordinates.shape[1] != 2:
         return False
 
-    used = np.zeros(len(mesh.coordinates), dtype=bool)
+    from fem.common._mesh_display import sample_edges, triangulate
+    geometry = mesh.metadata.get("geometry")
+    bounds = []
     artists = []
     axis_layer = min(ax.xaxis.get_zorder(), ax.yaxis.get_zorder())
     palette = ("#adc9db", "#a3c9bf", "#c9b5d5")
     colors = {}
     for _, name, cells in _volume_regions(mesh):
-        used[cells] = True
+        vertices, faces, _ = triangulate(mesh.coordinates, cells, geometry)
+        polygons = vertices[faces]
+        bounds.append(polygons.reshape(-1, 2))
         color = colors.setdefault(name, palette[len(colors) % len(palette)])
         artists.append(
             PolyCollection(
-                mesh.coordinates[cells],
+                polygons,
                 facecolors=color,
                 edgecolors="none",
                 antialiased=False,
@@ -86,10 +90,11 @@ def add_geometry(ax, case) -> bool:
     for kind, color in (("pec", "#b96109"), ("sibc", "#566884")):
         edges = np.asarray(facets.get(kind, ()), dtype=int)
         if edges.size:
-            used[edges] = True
+            segments = sample_edges(mesh.coordinates, edges, geometry)
+            bounds.append(segments.reshape(-1, 2))
             artists.append(
                 LineCollection(
-                    mesh.coordinates[edges],
+                    segments,
                     colors=color,
                     linewidths=1.6,
                     capstyle="round",
@@ -100,7 +105,7 @@ def add_geometry(ax, case) -> bool:
     if not artists:
         return False
 
-    points = mesh.coordinates[used]
+    points = np.concatenate(bounds)
     lo, hi = points.min(axis=0), points.max(axis=0)
     diagonal = np.hypot(*(hi - lo))
     if not diagonal:

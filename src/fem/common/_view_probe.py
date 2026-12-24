@@ -67,7 +67,7 @@ def field_samples(source, case, index, component, quantity, angle=None):
                 return Samples(tuple(axes), points, case.potential, "Potential (V)")
             values = case.element_electric_field if component == "E" else case.element_displacement_field
             unit = "V/m" if component == "E" else "C/m²"
-            return Samples(tuple(axes), points[cells].mean(axis=1), np.linalg.norm(values, axis=1),
+            return Samples(tuple(axes), mesh.cell_centers, np.linalg.norm(values, axis=1),
                            f"|{component}| ({unit})")
         if component == "Surface current":
             cells = case.current_facets
@@ -85,7 +85,11 @@ def field_samples(source, case, index, component, quantity, angle=None):
                 field += "_h"
             values = getattr(case, field)
         if cells is not None:
-            points = points[cells].mean(axis=1)
+            if component == "Surface current":
+                from ._mesh_display import face_points
+                points = face_points(points, cells, mesh.metadata.get("geometry"), np.full((1, 3), 1/3))[:, 0]
+            else:
+                points = mesh.cell_centers
         values = np.asarray(values).reshape(len(points), -1)
         vector = True
     if angle is not None:

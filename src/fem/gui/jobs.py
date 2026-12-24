@@ -26,6 +26,7 @@ class JobResult:
     port: str | None = None
     background: int | None = None
     metal: np.ndarray | None = None
+    geometry: dict[str, np.ndarray] | None = None
 
 
 def _file_version(path: Path):
@@ -92,7 +93,10 @@ class JobRunner(QObject):
                 if action == "mesh" or expected_mesh.output is not None:
                     raise ValueError("Select an initial mesh preview to check before solving.")
                 signatures = mesh_signatures(
-                    expected_mesh.points, expected_mesh.elements, expected_mesh.tags
+                    expected_mesh.points,
+                    expected_mesh.elements,
+                    expected_mesh.tags,
+                    expected_mesh.geometry,
                 )
                 args.extend(("--expected-mesh", *signatures))
             # Stage the archive beside its destination so publishing is an atomic rename.
@@ -166,6 +170,12 @@ class JobRunner(QObject):
             if not isinstance(modes, fem.ModeSet):
                 raise ValueError("Expected a single waveguide port mode set.")
         with np.load(path / "mesh.npz", allow_pickle=False) as arrays:
+            geometry = None
+            if "geometry_vertices" in arrays:
+                geometry = {
+                    "vertices": arrays["geometry_vertices"],
+                    "offsets": arrays["geometry_offsets"],
+                }
             result = JobResult(
                 arrays["points"],
                 arrays["elements"],
@@ -175,6 +185,7 @@ class JobRunner(QObject):
                 port=self._port,
                 background=arrays["background"].item(),
                 metal=arrays.get("metal"),
+                geometry=geometry,
             )
         if self._output is not None:
             if _file_version(self._output) != self._version:

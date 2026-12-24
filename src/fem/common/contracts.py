@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 from dataclasses import fields, dataclass, is_dataclass
+from functools import cached_property
 from importlib import import_module
+from math import factorial
 from types import MappingProxyType
 from typing import Any, Literal, Mapping
 
@@ -40,6 +42,37 @@ class MeshSnapshot:
     def nodes(self):
         return self.coordinates
 
+    def _mapped_mesh(self):
+        from skfem import MeshTri, MeshTet
+        from fem.mesh.curved import with_geometry
+        cls = MeshTri if len(self.axes) == 2 else MeshTet
+        flat = cls(np.ascontiguousarray(self.nodes.T), np.ascontiguousarray(self.elements.T), sort_t=False)
+        return with_geometry(flat, self.metadata["geometry"])
+
+    @cached_property
+    def cell_centers(self):
+        """Map the reference barycentres through the physical coordinate map."""
+        if "geometry" not in self.metadata:
+            centers = self.nodes[self.elements].mean(axis=1)
+        else:
+            dim = len(self.axes)
+            centers = self._mapped_mesh().mapping().F(np.full((dim, 1), 1 / (dim + 1)))[:, :, 0].T
+        centers.flags.writeable = False
+        return centers
+
+    @cached_property
+    def cell_measures(self):
+        """Physical lengths, areas or volumes for weighting cell samples."""
+        dim = len(self.axes)
+        if "geometry" not in self.metadata:
+            vertices = self.nodes[self.elements]
+            measures = abs(np.linalg.det(vertices[:, 1:] - vertices[:, :1])) / factorial(dim)
+        else:
+            from fem.mesh.curved import cell_measures
+            measures = cell_measures(self._mapped_mesh())
+        measures.flags.writeable = False
+        return measures
+
     def __post_init__(self):
         points = real_array(self.coordinates, "Mesh coordinates")
         if points.ndim == 1:
@@ -52,7 +85,22 @@ class MeshSnapshot:
         object.__setattr__(self, "elements", cells)
         object.__setattr__(self, "axes", tuple(self.axes))
         object.__setattr__(self, "info", MappingProxyType(dict(self.info)))
-        object.__setattr__(self, "metadata", MappingProxyType(dict(self.metadata)))
+        metadata = dict(self.metadata)
+        if "geometry" in metadata:
+            geometry = metadata["geometry"]
+            if not isinstance(geometry, Mapping) or not {"vertices", "offsets"} <= geometry.keys():
+                raise ConfigurationError("Mesh geometry needs control vertices and offsets.")
+            vertices = connectivity(geometry["vertices"], len(points))
+            offsets = real_array(geometry["offsets"], "Mesh geometry offsets")
+            degree = vertices.shape[1]
+            if (len(self.axes) not in (2, 3) or cells.shape[1] != len(self.axes) + 1
+                    or degree not in (2, 3) or self.info.get("geometry_order") != degree
+                    or offsets.shape != (len(vertices), len(self.axes))
+                    or np.any(np.diff(vertices, axis=1) < 0) or np.any(vertices[:, 0] == vertices[:, -1])):
+                raise ConfigurationError("Mesh geometry is inconsistent with its degree or dimension.")
+            vertices.flags.writeable = offsets.flags.writeable = False
+            metadata["geometry"] = MappingProxyType(dict(vertices=vertices, offsets=offsets))
+        object.__setattr__(self, "metadata", MappingProxyType(metadata))
 
 
 def mesh_snapshot(mesh, *, axes=None):
@@ -75,6 +123,8 @@ def mesh_snapshot(mesh, *, axes=None):
         value = getattr(mesh, name, None)
         if value is not None:
             metadata[name] = value
+    if getattr(native, "geometry", None) is not None:
+        metadata["geometry"] = native.geometry
     if dimension == 3 and "boundary_facets" in metadata and hasattr(native, "facets"):
         metadata["boundary_facets"] = {
             name: np.asarray(native.facets[:, indices].T, dtype=np.int64)
@@ -168,7 +218,7 @@ class SolverMixin:
             context["pmls"] = [{"type": "PMLSpec", **p} for p in result.metadata["pml_profiles"]]
         snapshot = MeshSnapshot(snapshot.coordinates, snapshot.elements, snapshot.axes,
             snapshot.info, {**snapshot.metadata, "context": context})
-        object.__setattr__(result, "_mesh_snapshot", snapshot)
+        result._set_mesh_snapshot(snapshot)
         self._result = result
         return result
 
@@ -211,8 +261,13 @@ class ElectromagneticSolverMixin(SolverMixin):
 class IndexedMode:
     """A local position within one returned mode collection."""
 
-    __slots__ = ()
+    __slots__ = ("_mesh_snapshot",)
     index: int
+
+    @property
+    def _mesh_geometry(self):
+        mesh = getattr(self, "_mesh_snapshot", None)
+        return mesh.metadata.get("geometry") if mesh is not None else None
 
     @property
     def mode_id(self) -> int | None:
@@ -245,7 +300,7 @@ class ResultMixin:
     _diagnostic_keys = frozenset({
         "mode_tracking", "next_mode_id", "truncated_degenerate_cluster", "symmetry_group", "degeneracy_tolerance",
         "requested_backend", "selection_reason", "fallback_reason", "linear_backward_errors", "precision",
-        "ndofs", "element_order", "quadrature_order", "solve_seconds", "rejected_candidates",
+        "ndofs", "element_order", "geometry_order", "quadrature_order", "solve_seconds", "rejected_candidates",
         "mode_diagnostics", "gauss_convention", "warnings", "factorizer", "gpu_execution",
         "adaptive_history", "adaptive_residual", "adaptive_converged",
         "max_refinements", "adaptive_tolerance", "mesh_adaptation_frequency", "mesh_adaptation_frequencies", "backend", "eigensolver",
@@ -267,6 +322,12 @@ class ResultMixin:
     def _result_api(self):
         family = type(self).__module__.rsplit(".", 1)[0]
         return import_module(f"{family}.result_api")
+
+    def _set_mesh_snapshot(self, snapshot):
+        """Share the mesh with standalone mode plots without archiving it per mode."""
+        object.__setattr__(self, "_mesh_snapshot", snapshot)
+        for mode in getattr(self, "modes", ()):
+            object.__setattr__(mode, "_mesh_snapshot", snapshot)
 
     @property
     def mesh_data(self):

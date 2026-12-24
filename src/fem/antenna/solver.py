@@ -53,18 +53,17 @@ def _bulk_loss(electric, dx, eps, mu, k):
     return watts / (2 * ETA_0)
 
 
-def _recover_fields(basis, coeff, mu, k, conductors, *, electric=None):
+def _recover_fields(basis, coeff, mu, k, conductors, *, electric=None, quadrature_order=DEFAULT_QUADRATURE_ORDER):
     """Cell means and the conductor-side surface current from the FE curl."""
     if electric is None:
         electric = basis.interpolate(coeff)
-    weights = basis.W / basis.W.sum()
-    field = np.einsum("ieq,q->ei", electric, weights)
-    mean_curl = np.einsum("ieq,q->ei", electric.curl, weights)
+    weights = basis.dx / basis.dx.sum(axis=1, keepdims=True)
+    field = np.einsum("ieq,eq->ei", electric, weights)
+    mean_curl = np.einsum("ieq,eq->ei", electric.curl, weights)
     magnetic = (1j / (k * ETA_0)) * mean_curl / mu[:, None]
-    # Curl is affine at order two. Three one-sided corner values capture its
-    # entire face trace, including discontinuities at the edges of conductors.
-    vertices = conductor_current(basis, coeff, mu, k, conductors)
-    return field, magnetic, vertices.mean(axis=1), vertices if basis.elem.maxdeg == 2 else None
+    current, vertices = conductor_current(basis, coeff, mu, k, conductors, quadrature_order)
+    varying_trace = basis.elem.maxdeg == 2 or not basis.mesh.affine
+    return field, magnetic, current, vertices if varying_trace else None
 
 
 def _drive(amplitude, phase_deg):
@@ -393,7 +392,7 @@ class AntennaSolver3D(RadiationBoxSolver):
             positive_real(tolerance, "tolerance"), minimum, checks))
 
     def mesh(self, preset: str | None=None, *, max_element_size=None, wavelength_elements=None, cad_point_size=None, element_order=2,
-             quadrature_order=DEFAULT_QUADRATURE_ORDER, geometry_tolerance=None, resolve_skin_depth=False):
+             geometry_order: int | str=2, quadrature_order=DEFAULT_QUADRATURE_ORDER, geometry_tolerance=None, resolve_skin_depth=False):
         preset = mesh_preset(preset, max_element_size=max_element_size, wavelength_elements=wavelength_elements)
         if wavelength_elements is not None:
             if max_element_size is not None:
@@ -403,12 +402,12 @@ class AntennaSolver3D(RadiationBoxSolver):
             cad_point_size = positive_real(cad_point_size, "cad_point_size")
         if self._adaptive_sizes is not None:
             return self._mesh_at(self._mesh_frequency, max_element_size, element_order, quadrature_order,
-                                 self._wavelength_elements, self._cad_point_size, preset, geometry_tolerance, resolve_skin_depth)
+                                 self._wavelength_elements, self._cad_point_size, preset, geometry_tolerance, resolve_skin_depth, geometry_order)
         return self._mesh_at(self.frequency, max_element_size, element_order, quadrature_order,
-                             wavelength_elements, cad_point_size, preset, geometry_tolerance, resolve_skin_depth)
+                             wavelength_elements, cad_point_size, preset, geometry_tolerance, resolve_skin_depth, geometry_order)
 
     def _mesh_at(self, frequency, max_element_size, element_order, quadrature_order,
-                 wavelength_elements, cad_point_size, preset=None, geometry_tolerance=None, resolve_skin_depth=False):
+                 wavelength_elements, cad_point_size, preset=None, geometry_tolerance=None, resolve_skin_depth=False, geometry_order=2):
         element_order, quadrature_order = field_orders(element_order, quadrature_order, (1, 2))
         if not self._regions:
             raise GeometryError("Add antenna and feed geometry before meshing.")
@@ -436,6 +435,7 @@ class AntennaSolver3D(RadiationBoxSolver):
             material_aware=material_aware,
             cad_point_size=point_size,
             wavelength=C_0 / frequency, resolve_skin_depth=resolve_skin_depth,
+            geometry_order=geometry_order,
             geometry_tolerance=size / 64 if preset and geometry_tolerance is None else geometry_tolerance,
             port_apertures=[p.bounds for p in self._ports.values() if isinstance(p, WaveguidePort)],
             port_cuts=[shapes.Sheet(shape=p.cross_section, axis=p.axis, position=p.position)
@@ -450,7 +450,8 @@ class AntennaSolver3D(RadiationBoxSolver):
                         domain_frequency=self._domain_frequency, pml_distance=self.pml_distance)
         snapshot = replace(snapshot, info=info)
         self._attach_pml(physical, snapshot, faces, element_order, quadrature_order)
-        self._physics_mesh_options = dict(geometry_tolerance=geometry_tolerance, resolve_skin_depth=resolve_skin_depth)
+        self._physics_mesh_options = dict(geometry_order=snapshot.info["geometry_order"], geometry_tolerance=geometry_tolerance,
+                                          resolve_skin_depth=resolve_skin_depth)
         self._mesh_auto_materials = material_aware
         self._mesh_preset = preset
         self._wavelength_elements, self._mesh_frequency = wavelength_elements, frequency
@@ -507,6 +508,7 @@ class AntennaSolver3D(RadiationBoxSolver):
             self._mesh, tetrahedral_element(self._mesh_orders["element_order"]),
             conductors, length, metadata["element_tags"], metadata["physical_names"],
             impedance_edges, self._mesh_orders["quadrature_order"], preview=preview, cut=cut,
+            geometry_order=self.mesh_data.info["geometry_order"],
         )
 
     def _prepare(self, max_frequency):
@@ -811,7 +813,7 @@ class AntennaSolver3D(RadiationBoxSolver):
         electric = basis.interpolate(coeff)
         bulk_loss = _bulk_loss(electric, basis.dx, eps, mu, k)
         field, magnetic, current, current_vertices = _recover_fields(
-            basis, coeff, mu, k, conductors, electric=electric
+            basis, coeff, mu, k, conductors, electric=electric, quadrature_order=quadrature
         )
         del electric
         surface = HuygensSurface.sample(self._mesh, basis.elem, self._surface, coeff, k, quadrature)
@@ -838,6 +840,7 @@ class AntennaSolver3D(RadiationBoxSolver):
                 "backend": backend, "requested_backend": str(request), **plan.diagnostics(),
                 "linear_backward_errors": errors, "solve_seconds": perf_counter() - start,
                 "ndofs": basis.N, "element_order": self._mesh_orders["element_order"],
+                "geometry_order": self.mesh_data.info["geometry_order"],
                 "quadrature_order": quadrature,
                 "reference_impedances": {
                     p.name: p.impedance for p in ports if isinstance(p, DiscretePort)

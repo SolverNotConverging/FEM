@@ -203,7 +203,7 @@ class _Source:
                     spatial=True, plane=scalar and self.dimension == 2)
 
     def mesh_data(self, case: Any) -> Any:
-        mesh = getattr(case, "mesh_data", None)
+        mesh = getattr(case, "mesh_data", getattr(case, "_mesh_snapshot", None))
         return mesh[0] if isinstance(mesh, tuple) else mesh
 
     def selected_mode(self, case, index):

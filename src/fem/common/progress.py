@@ -38,10 +38,11 @@ def report_system(owner, mesh, quadrature_order, field_dofs, free_field_dofs, ba
     """Report the assembled field space and the independent field unknowns before solving."""
     info = owner.mesh_data.info
     order = info.element_order if hasattr(info, "element_order") else info["element_order"]
+    geometry = info.geometry_order if hasattr(info, "geometry_order") else info["geometry_order"]
     details = [type(owner).__name__, f"{mesh.dim()}D", f"backend={backend}"]
     if frequency is not None:
         details.append(f"frequency={frequency:g} Hz")
-    details.extend((f"element_order={order}", f"quadrature_order={quadrature_order}",
+    details.extend((f"element_order={order}", f"geometry_order={geometry}", f"quadrature_order={quadrature_order}",
                     f"elements={mesh.nelements}", f"field_dofs={field_dofs}",
                     f"free_field_dofs={free_field_dofs}"))
     if getattr(owner, "_pml_strength_step", 0):

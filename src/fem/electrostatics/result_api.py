@@ -57,7 +57,7 @@ def draw_field_vectors(ax, result, component, quantity="real", *, colorbar_axes=
         raise ConfigurationError("Static vector fields support real or magnitude.")
     points = result.coordinates
     vectors = field.T if field.shape[1] == 2 else np.vstack((field[:, 0], np.zeros(len(field))))
-    draw_vectors(ax, points[result.elements].mean(axis=1), vectors, points, vertical_axis="y",
+    draw_vectors(ax, result.mesh_data.cell_centers, vectors, points, vertical_axis="y",
                  quantity=quantity, label=f"|{component}| ({unit})", colorbar_axes=colorbar_axes)
     if points.shape[1] == 2:
         ax.set_xlim(points[:, 0].min(), points[:, 0].max())
@@ -78,7 +78,9 @@ def draw_planar_view(ax, result, component, *, mesh_overlay=False, material=Fals
         edges = mesh.metadata.get("boundary_facets", {}).get("pec")
         if edges is not None and len(edges):
             from matplotlib.collections import LineCollection
-            ax.add_collection(LineCollection(mesh.coordinates[edges], colors="#333333", linewidths=1.8, zorder=4))
+            from fem.common._mesh_display import sample_edges
+            segments = sample_edges(mesh.coordinates, edges, mesh.metadata.get("geometry"))
+            ax.add_collection(LineCollection(segments, colors="#333333", linewidths=1.8, zorder=4))
         elif edges is None and len(mesh.axes) == 2:
             # Earlier archives kept the electrode geometry without its mesh edges.
             from matplotlib.patches import Circle, Polygon, Rectangle
@@ -108,7 +110,9 @@ def draw_planar_view(ax, result, component, *, mesh_overlay=False, material=Fals
 
 def _draw(ax, result, component, quantity, *, colorbar_axes=None):
     import matplotlib.tri as mtri
+    from fem.common._mesh_display import sample_edges, triangulate
     points, cells = result.coordinates, result.elements
+    geometry = result.mesh_data.metadata.get("geometry")
     ax.set_xlim(points[:, 0].min(), points[:, 0].max())
     ax.set_xlabel("x (m)")
     if points.shape[1] == 2:
@@ -117,18 +121,29 @@ def _draw(ax, result, component, quantity, *, colorbar_axes=None):
         ax.set_ylabel("y (m)")
     if component == "potential":
         value, unit, location = result.potential, "V", "node"
-        if getattr(result, "potential_coefficients", None) is not None:
+        coefficients = result.potential_coefficients
+        if geometry is not None:
+            edge_values = None
+            if coefficients is not None:
+                from skfem import MeshTri
+                tri = MeshTri(points.T, cells.T, sort_t=False)
+                edge_values = coefficients[len(points) + tri.t2f.T]
+            points, cells, _, value = triangulate(points, cells, geometry, values=value, quadratic=edge_values)
+        elif coefficients is not None:
             from skfem import Basis, ElementLineP2, ElementTriP2, MeshLine, MeshTri
             line = points.shape[1] == 1
             native = (MeshLine if line else MeshTri)(points.T, cells.T)
             basis = Basis(native, ElementLineP2() if line else ElementTriP2())
-            sampled, value = basis.refinterp(result.potential_coefficients, nrefs=1)
+            sampled, value = basis.refinterp(coefficients, nrefs=1)
             points, cells = sampled.p.T, sampled.t.T
     elif component == "mesh":
         if points.shape[1] == 1:
             ax.plot(points[:, 0], np.zeros(len(points)), "|-", color="black")
-        else:
+        elif geometry is None:
             ax.triplot(points[:, 0], points[:, 1], cells, color="black", linewidth=.5)
+        else:
+            from matplotlib.collections import LineCollection
+            ax.add_collection(LineCollection(sample_edges(points, cells, geometry), colors="black", linewidths=.5))
         ax.set_title("FEM mesh")
         return
     elif component in ("Et", "Dt"):
@@ -143,6 +158,9 @@ def _draw(ax, result, component, quantity, *, colorbar_axes=None):
             raise ConfigurationError(f"{component} is not defined in one dimension.")
         unit, location = ("V/m" if component.startswith("E") else "C/m²"), "cell"
         value = np.linalg.norm(field, axis=1) if index is None else field[:, index]
+        if geometry is not None:
+            points, cells, parent = triangulate(points, cells, geometry)
+            value = value[parent]
     else:
         raise ConfigurationError("component must be potential, mesh, E, Ex, Ey, Et, D, Dx, Dy, or Dt.")
     if quantity in ("magnitude", "abs"): value = np.abs(value)
@@ -162,30 +180,55 @@ def _draw(ax, result, component, quantity, *, colorbar_axes=None):
     ax.set_title(component)
 
 
+def _scalar_sections(mesh, label, quantity, *, values=None, edge_values=None, cell_values=None):
+    """Keep field interpolation separate from the degree of the coordinate map."""
+    from fem.common._mesh_display import tetra_grid
+
+    geometry = mesh.metadata.get("geometry")
+    if geometry is None:
+        grid = tetra_grid(mesh.coordinates, mesh.elements, values=values, edge_values=edge_values)
+        if values is not None:
+            grid, samples = grid
+            grid.point_data[label] = samples
+        else:
+            grid.cell_data[label] = cell_values
+        slices = grid.slice_orthogonal()
+    else:
+        import pyvista as pv
+        from fem.common._mesh_section import _curved_section
+        center = (mesh.nodes.min(axis=0) + mesh.nodes.max(axis=0)) / 2
+        slices = pv.MultiBlock()
+        for axis in "xyz":
+            surface, _ = _curved_section(mesh.nodes, mesh.elements, geometry, center, axis,
+                                         values=values, edge_values=edge_values, compute_wires=False)
+            if not surface.n_cells:
+                continue
+            if values is not None:
+                surface.point_data[label] = surface.point_data.pop("potential")
+            else:
+                surface.cell_data[label] = cell_values[surface.cell_data["parent"]]
+            slices.append(surface)
+    dataset = slices.combine()
+    if quantity != "real":
+        dataset[label] = np.abs(dataset[label])
+    return dataset
+
+
 def draw_3d(plotter, result, component, quantity, *, mesh_overlay=False, material=False):
     """Display field arrows at tetrahedron centres or scalars on three midplanes."""
-    from fem.common.viewer import _tetra_grid, add_3d_overlays, add_arrows
+    import pyvista as pv
+    from fem.common.viewer import add_3d_overlays, add_arrows
 
     if quantity not in ("real", "magnitude", "abs"):
         raise ConfigurationError("Static fields support real or magnitude.")
     mesh = result.mesh_data
     if component == "mesh":
         return add_3d_overlays(plotter, mesh, mesh_overlay=True, material=material)
-    grid = _tetra_grid(mesh)
     if component == "potential":
-        values, label = result.potential, "Potential (V)"
+        label = "Potential (V)"
         coefficients = result.potential_coefficients
-        if coefficients is not None:
-            from skfem import Basis, ElementTetP2, MeshTet
-            import pyvista as pv
-            native = MeshTet(mesh.coordinates.T, mesh.elements.T)
-            basis = Basis(native, ElementTetP2())
-            # Both element conventions order the six edge DOFs as 01, 12, 20, 03, 13, 23.
-            cells = np.column_stack((np.full(native.nelements, 10), basis.element_dofs.T))
-            grid = pv.UnstructuredGrid(cells.ravel(), np.full(native.nelements, pv.CellType.QUADRATIC_TETRA),
-                                       basis.doflocs.T)
-            values = coefficients
-        grid.point_data[label] = np.abs(values) if quantity != "real" else values
+        edge_values = None if coefficients is None else coefficients[len(mesh.coordinates):]
+        sections = _scalar_sections(mesh, label, quantity, values=result.potential, edge_values=edge_values)
     elif component in ("E", "D", "Ex", "Ey", "Ez", "Dx", "Dy", "Dz", "|E|", "|D|"):
         symbol = component.strip("|")[0]
         field, unit = ((result.element_electric_field, "V/m") if symbol == "E"
@@ -194,18 +237,17 @@ def draw_3d(plotter, result, component, quantity, *, mesh_overlay=False, materia
             raise ConfigurationError(f"This result has no cell {symbol} field.")
         label = f"{component} ({unit})"
         if component == symbol:
-            centers = mesh.coordinates[mesh.elements].mean(axis=1)
+            centers = mesh.cell_centers
             add_arrows(plotter, centers, field.T, quantity, label=f"|{symbol}| ({unit})")
         else:
             values = (np.linalg.norm(field, axis=1) if component.startswith("|")
                       else field[:, "xyz".index(component[-1])])
-            grid.cell_data[label] = np.abs(values) if quantity != "real" else values
+            sections = _scalar_sections(mesh, label, quantity, cell_values=values)
     else:
         raise ConfigurationError(f"Unknown 3D electrostatic field {component!r}.")
     if component not in ("E", "D"):
-        slices = grid.slice_orthogonal()
-        plotter.add_mesh(slices.combine(), scalars=label, cmap="viridis")
-    plotter.add_mesh(grid.outline(), color="grey")
+        plotter.add_mesh(sections, scalars=label, cmap="viridis")
+    plotter.add_mesh(pv.PolyData(mesh.nodes).outline(), color="grey")
     if material and (voltages := _voltage_labels(mesh)):
         plotter.add_text(voltages, position="lower_left", font_size=10, name="electrode_voltages")
     return add_3d_overlays(plotter, mesh, mesh_overlay=mesh_overlay, material=material)

@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication
 import fem
 from fem.common._view_model import _Source
 from fem.gui import jobs, worker
+from fem.gui.circular import circular_project
 from fem.gui.patch import lumped_patch_project
 from fem.gui.project import antenna_project, save_project
 
@@ -155,6 +156,33 @@ def test_port_preview_rejects_invalid_combinations(runner, tmp_path):
     assert len(errors) == 4 and not runner.busy
     assert "waveguide" in errors[-1]
     assert output.read_bytes() == b"previous result"
+
+
+@pytest.mark.gmsh
+def test_preview_and_port_job_share_cubic_geometry(runner):
+    results, errors = [], []
+    runner.finished.connect(results.append)
+    runner.failed.connect(errors.append)
+    project = circular_project()
+    project = replace(project, settings=replace(project.settings, geometry_order=3))
+    runner.start(project)
+    wait_for_job(runner)
+    assert not errors
+    mesh = results.pop()
+    assert mesh.geometry["vertices"].shape[1] == 3
+    assert np.linalg.norm(mesh.geometry["offsets"]) > 0
+    runner.start(project, port="Input", expected_mesh=mesh)
+    wait_for_job(runner)
+    assert not errors
+    preview = results.pop()
+    for name in ("vertices", "offsets"):
+        np.testing.assert_array_equal(preview.geometry[name], mesh.geometry[name])
+    assert preview.port_modes.mesh_data.info["geometry_order"] == 3
+
+    changed = dict(mesh.geometry, offsets=mesh.geometry["offsets"] * 0.5)
+    runner.start(project, port="Input", expected_mesh=replace(mesh, geometry=changed))
+    wait_for_job(runner)
+    assert len(errors) == 1 and "geometry offsets" in errors[0]
 
 
 def test_non_antenna_job_rejected_before_starting_worker(runner, tmp_path):

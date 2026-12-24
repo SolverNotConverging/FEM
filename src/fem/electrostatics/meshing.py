@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from itertools import combinations
 from types import MappingProxyType
 from fem.mesh.gmsh_session import gmsh_session
+from fem.mesh.curved import attach_geometry, read_geometry, retry_curved_mesh
+from fem.common.discretization import geometry_degree
 
 import numpy as np
 from fem.common._mesh_sizing import append_size_view, curve_size_fields, size_view
@@ -31,6 +33,7 @@ class MeshInfo:
     boundary_refinement: float | None
     material_element_sizes: dict[str, float]
     element_order: int = 1
+    geometry_order: int = 2
 
 
 @dataclass(frozen=True, slots=True)
@@ -333,11 +336,14 @@ def _fragment_regions(gmsh, geometry, spans, origin, scale):
     return sorted(regions), membership
 
 
+@retry_curved_mesh
 def discretize_simplices(
     geometry: GeometryModel,
     *,
     adaptive_sizes=None,
+    geometry_order: int | str = 2,
     geometry_tolerance: float | None = None,
+    _curve_density: int = 24,
     max_element_size: float,
     material_aware: bool = True,
     interface_refinement: float | None = 0.7,
@@ -368,6 +374,7 @@ def discretize_simplices(
     scale = 1.0 / max(hi - lo for lo, hi in spans)
     gmsh = _import_gmsh()
     element_type = 2 if dim == 2 else 4
+    geometry_order = geometry_degree(geometry_order)
 
     with gmsh_session(gmsh):
         try:
@@ -464,7 +471,7 @@ def discretize_simplices(
             gmsh.option.setNumber("Mesh.MeshSizeMin", 1e-12 if geometry_tolerance is not None else max(min(target_values) * scale * 0.05, 1e-12))
             gmsh.option.setNumber("Mesh.MeshSizeExtendFromBoundary", 0)
             gmsh.option.setNumber("Mesh.MeshSizeFromPoints", 0)
-            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", 24)
+            gmsh.option.setNumber("Mesh.MeshSizeFromCurvature", _curve_density)
             gmsh.model.mesh.generate(dim)
             if adaptive_sizes is not None:
                 from fem.adaptivity.remeshing import adapt_cad_interiors
@@ -493,6 +500,7 @@ def discretize_simplices(
                 charge_density[indices] = region_charge[entity]
                 for owner in region_potentials[entity]:
                     potential_cells[owner][indices] = True
+            controls = read_geometry(gmsh, dim, geometry_order, origin, scale)
         except MeshError:
             raise
         except Exception as exc:
@@ -503,6 +511,7 @@ def discretize_simplices(
     except Exception as exc:  # pragma: no cover - depends on host installation
         raise MeshError("scikit-fem could not be imported; install the package dependencies.") from exc
     mesh = (MeshTri if dim == 2 else MeshTet)(points.T, simplices.T)
+    mesh = attach_geometry(mesh, controls)
     hmin, hmax = _mesh_extrema(points, simplices)
     return FEMMesh(
         mesh=mesh,
@@ -513,6 +522,7 @@ def discretize_simplices(
         info=MeshInfo(
             nodes=len(points),
             elements=len(simplices),
+            geometry_order=geometry_order,
             minimum_edge=hmin,
             maximum_edge=hmax,
             requested_maximum_edge=maximum,

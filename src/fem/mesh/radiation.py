@@ -2,6 +2,8 @@
 from dataclasses import asdict, replace
 from collections.abc import Mapping
 from fem.mesh.gmsh_session import gmsh_session
+from fem.mesh.curved import attach_geometry, read_geometry, retry_curved_mesh
+from fem.common.discretization import geometry_degree
 
 import numpy as np
 from skfem import MeshTet, MeshTri
@@ -26,7 +28,7 @@ class RadiationBoxSolver(RFAdaptivityMixin, ElectromagneticSolverMixin):
     def _configure_pml(self, thickness, layers):
         self._mesh_orders = {"element_order": self._default_element_order, "quadrature_order": DEFAULT_QUADRATURE_ORDER}
         self._adaptive_sizes = None
-        self._physics_mesh_options = dict(geometry_tolerance=None, resolve_skin_depth=False)
+        self._physics_mesh_options = dict(geometry_order=2, geometry_tolerance=None, resolve_skin_depth=False)
         self._mesh_auto_materials = True
         self._mesh_preset = "normal"
         self._wavelength_elements = None
@@ -234,7 +236,7 @@ class RadiationBoxSolver(RFAdaptivityMixin, ElectromagneticSolverMixin):
         if self._refinement_region is None:
             marked = self._mark_cells(indicators, len(self._ranges))
         else:
-            centers = snapshot.coordinates[cells].mean(axis=1)
+            centers = snapshot.cell_centers
             eligible = np.flatnonzero(self._refinement_region.contains(*centers.T))
             if not eligible.size:
                 raise ConfigurationError("No physical cell centers lie inside refinement_region.")
@@ -321,13 +323,15 @@ def _cut_refinements(gmsh, cuts, surfaces, origin, scale):
         yield shapes.Box(bounds=extent), gap / 2
 
 
+@retry_curved_mesh
 def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port_apertures=(), port_cuts=(), refinements=(),
-               adaptive_sizes=None, material_aware=False, cad_point_size=None, geometry_tolerance=None,
-               resolve_skin_depth=False, wavelength=None):
+               adaptive_sizes=None, material_aware=False, cad_point_size=None, geometry_order=2, geometry_tolerance=None,
+               resolve_skin_depth=False, wavelength=None, _curve_density=24):
     """Mesh the physical domain, tagging each two-sided port cut by its negative 1-based index."""
     import gmsh
 
     dim = len(ranges)
+    geometry_order = geometry_degree(geometry_order)
     if not isinstance(resolve_skin_depth, (bool, np.bool_)):
         raise ConfigurationError("resolve_skin_depth must be a boolean.")
     port_gaps = {} if port_gaps is None else port_gaps
@@ -339,7 +343,7 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port
         view = None
         # The quadratic scalar solution can resolve a curved scatterer's field
         # before a 24-segment polygon resolves its backscatter.
-        curvature_points = 48 if dim == 2 and material_aware else 24
+        curvature_points = 2 * _curve_density if dim == 2 and material_aware else _curve_density
         options = {"General.Terminal": 0, "Mesh.MeshSizeMax": size * scale,
                    "Mesh.MeshSizeMin": 0, "Mesh.MeshSizeFromCurvature": curvature_points,
                    "Mesh.ElementOrder": 1, "Mesh.RecombineAll": 0}
@@ -510,6 +514,7 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port
         xyz = xyz.reshape(-1, 3)[order[np.searchsorted(tags[order], used)], :dim]
         points = xyz / scale + origin
         elements = inverse.reshape(-1, dim + 1)
+        controls = read_geometry(gmsh, dim, geometry_order, origin, scale)
     # Canonical local vertex order fixes the tangential face frame shared by
     # the two quadratic Nédélec functions on each face.
     element_tags = np.concatenate(labels)
@@ -525,6 +530,7 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port
         face_nodes = np.sort(used[native.facets[:, boundary]].T, axis=1)
         owners = np.array([metal_faces.get(tuple(nodes), 0) for nodes in face_nodes])
         surfaces = {int(owner): boundary[owners == owner] for owner in np.unique(owners)}
+    native = attach_geometry(native, controls)
     boundaries = {}
     names = {0: "background"}
     context = []
@@ -542,5 +548,8 @@ def build_mesh(ranges, regions, size, *, interior_box=None, port_gaps=None, port
         metadata["port_gap_cells"] = {name: np.asarray(indices, dtype=int) for name, indices in gap_cells.items()}
     if gaps_in_metal:
         metadata["gaps_in_metal"] = tuple(sorted(gaps_in_metal))
-    snapshot = MeshSnapshot(points, native.t.T, tuple("xyz"[:dim]), {"size": size}, metadata)
+    if getattr(native, "geometry", None) is not None:
+        metadata["geometry"] = native.geometry
+    snapshot = MeshSnapshot(points, native.t.T, tuple("xyz"[:dim]),
+                            {"size": size, "geometry_order": geometry_order}, metadata)
     return native, snapshot, surfaces
